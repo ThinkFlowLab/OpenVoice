@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+.venv/
+__pycache__/
+*.egg-info/
+
+# build outputs
+dist/
+build/
+*.o
+*.so
+*.dylib
+*.dll
+*.exe
+
+# local models / audio / secrets
+*.gguf
+*.onnx
+*.bin
+*.wav
+*.mp3
+.env
+*.log
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

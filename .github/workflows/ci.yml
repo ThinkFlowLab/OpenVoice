@@ -1,0 +1,16 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  skeleton:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Placeholder
+        run: echo "TODO: add build / test / lint jobs per module"
+
+
+
+
+
+
+

@@ -1,5 +1,59 @@
 # Integrating Open Voice
 
-状态：待编写（TBD）。
+How a client (desktop input method, phone app, web page) talks to the Personal Host. The full API is in [reference.md](reference.md); `client/demo/index.html` is a working example of everything below.
 
-如何接入 Open Voice：作为 PC 端语音输入法、SDK 或服务调用；配置与鉴权方式。
+## Start the host
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r host/requirements.txt
+host/workers/start_local.sh          # local models (see subsystems/model-workers.md) + host on 127.0.0.1:8765
+```
+
+Open `http://127.0.0.1:8765/demo` to try it. On loopback no token is needed. On any other address the host refuses to start without `OPENVOICE_TOKEN`, and clients send `Authorization: Bearer <token>`.
+
+## The four modes
+
+One request carries one recording: WAV, 16 kHz, mono, PCM16 is fastest; other formats go through ffmpeg. It goes to `POST /v1/dictate` as multipart with `audio` and an `options` JSON:
+
+| What the user wants | `options` | `text` in the result |
+|---|---|---|
+| Dictation | `{"mode": "polish"}` | what they said, without fillers |
+| Exact words | `{"mode": "transcribe"}` | what the recognizer heard |
+| Spoken translation | `{"mode": "translate", "output_language": "zh"}` | the translation (`raw` keeps the original) |
+| Ask or rewrite (Voxt-style) | `{"mode": "respond", "output_language"?: "zh", "context"?: {"selected_text": "..."}}` | the answer or rewritten text |
+
+- **Speed:** add `"speed": "fast"` for the 4-bit speech model (about 100 ms faster, slightly more errors on mixed Chinese-English). `GET /v1/capabilities` lists the speeds this host serves.
+- **Never lose speech:** if clean-up or translation fails, `text` falls back to `raw` with a warning. If recognition fails, keep the recording and retry with the same `request_id`.
+
+## Live answers and follow-ups (respond mode)
+
+- **Stream:** add `?stream=1` and read `text/event-stream`. The events are `transcript` (what was heard), `tool` (a lookup started), `delta` (`{text}`, append it) and `final` (the whole result). Show `delta` text as it arrives. Answers start about 0.55 s after the user stops speaking.
+- **Follow-ups:** keep the conversation on the client and send it as `"history": [{"role": "user", "content": ...}, {"role": "assistant", "content": ...}]` (up to 20 turns). The host is stateless, and the model server's cache makes follow-ups start in about 0.1 s.
+- **Typed requests:** `POST /v1/respond` with JSON `{text, history?, output_language?, context?}`. It supports `?stream=1` too.
+
+Minimal browser loop (from the demo page):
+
+```js
+const r = await fetch("/v1/respond?stream=1", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ text, history }) });
+const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+for (;;) {
+  const { value, done } = await reader.read(); if (done) break;
+  buf += dec.decode(value, { stream: true });
+  for (let i; (i = buf.indexOf("\n\n")) >= 0; buf = buf.slice(i + 2)) {
+    const block = buf.slice(0, i), kind = /^event: (.*)$/m.exec(block)[1], data = JSON.parse(/^data: (.*)$/m.exec(block)[1]);
+    if (kind === "delta") output.textContent += data.text;
+    if (kind === "final") history.push({ role: "user", content: text }, { role: "assistant", content: data.text });
+  }
+}
+```
+
+## Hands-free capture
+
+Clients decide when an utterance ends; the host receives whole recordings. The demo page shows a simple version:
+- browser echo cancellation and noise suppression
+- a level-based detector with a learned background level
+- start after about 170 ms of speech, with a 0.25 s pre-roll
+- end after 0.8 s of quiet
+
+A model-based detector (Silero VAD in the browser, Apple's SoundAnalysis on macOS) is the planned upgrade.

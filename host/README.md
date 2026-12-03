@@ -1,6 +1,6 @@
 # Host
 
-Local Personal Host: the core of Open Voice.
+Local Personal Host: the core of OpenVoice.
 
 - `sessions/` — voice sessions: capture / interrupt / return results
 - `jobs/` — durable jobs: queue / resume / cancel

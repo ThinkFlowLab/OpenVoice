@@ -1,5 +1,7 @@
 # Storage
 
-状态：待编写（TBD）。
+**English** · [简体中文](storage.zh-CN.md)
 
-Host 侧自有存储：SQLite 记忆、任务状态、音频文件；记忆分层与用户可控。
+Status: to be written (TBD).
+
+Host-owned storage: SQLite memory, job state and audio files; layered memory under the user's control.

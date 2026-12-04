@@ -1,5 +1,7 @@
 # Integrating OpenVoice
 
-状态：待编写（TBD）。
+**English** · [简体中文](integrating.zh-CN.md)
 
-如何接入 OpenVoice：作为 PC 端语音输入法、SDK 或服务调用；配置与鉴权方式。
+Status: to be written (TBD).
+
+How to integrate OpenVoice: as a desktop voice input method, an SDK or a service; configuration and authentication.

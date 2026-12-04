@@ -1,5 +1,7 @@
 # Translation
 
-状态：待编写（TBD）。
+**English** · [简体中文](translation.zh-CN.md)
 
-首期：实时翻译。口语实时转准确书面外语；多语言交流场景。
+Status: to be written (TBD).
+
+Real-time translation: turn speech into accurate written text in another language, for multilingual conversations. Ships in v0.1.0.

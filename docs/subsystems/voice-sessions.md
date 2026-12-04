@@ -1,5 +1,7 @@
 # Voice Sessions
 
-状态：待编写（TBD）。
+**English** · [简体中文](voice-sessions.zh-CN.md)
 
-语音会话：采集、打断、返回结果；会话生命周期与状态机。
+Status: to be written (TBD).
+
+Voice sessions: capture, interrupt and return results; session lifecycle and state machine.

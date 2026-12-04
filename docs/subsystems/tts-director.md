@@ -1,5 +1,7 @@
 # TTS Director
 
-状态：待编写（TBD）。
+**English** · [简体中文](tts-director.zh-CN.md)
 
-后期：情感化 TTS。LLM 做导演自动规划语气情感，Reward 模型闭环优化；痛点：长文本音色漂移、Reward 不稳定、离线工作流转线上低延迟。
+Status: to be written (TBD).
+
+Expressive TTS: an LLM acts as director and plans tone and emotion, with a reward model closing the loop. Known pain points: voice drift on long text, unstable rewards, and moving an offline workflow to low-latency online use. Ships in v0.3.0.

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" role="img" aria-labelledby="t d">
+<title id="t">全双工插话时序</title>
+<desc id="d">起声后暂停，播放控制直接定位，内容提问经 LLM 回答，误触发恢复。</desc>
+<style>
+text{font-family:'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif;fill:#1d2b3a}
+.c{text-anchor:middle}.h{font-size:19px;font-weight:700}.n{font-size:14.5px;font-weight:700}.m{font-size:13px}.s{font-size:12px;fill:#4a5a6e}
+.box{fill:#fff;stroke:#a9b6c6}.ctl{fill:#fff6e8;stroke:#e0a24a}.mod{fill:#5b45c8;stroke:#3f2ea3}
+.life{stroke:#b5c0cd;stroke-width:1.5;stroke-dasharray:4 4}
+.e{fill:none;stroke:#44546a;stroke-width:1.8}.x{fill:none;stroke:#c0392b;stroke-width:1.8;stroke-dasharray:6 4}.g{fill:none;stroke:#1e8449;stroke-width:1.8}
+</style>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#44546a"/></marker>
+<marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c0392b"/></marker>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1e8449"/></marker>
+</defs>
+<rect width="960" height="700" rx="14" fill="#f7f9fb"/>
+<text x="20" y="30" class="h">全双工插话时序：先停声，再理解，最后回应</text>
+
+<!-- 参与者 -->
+<rect x="35" y="48" width="110" height="40" rx="8" class="box"/><text x="90" y="74" class="n c">用户</text>
+<rect x="185" y="48" width="130" height="40" rx="8" class="mod"/><text x="250" y="74" class="n c" style="fill:#fff">音频前端 · VAD</text>
+<rect x="345" y="48" width="110" height="40" rx="8" class="mod"/><text x="400" y="74" class="n c" style="fill:#fff">ASR</text>
+<rect x="485" y="48" width="150" height="40" rx="8" class="ctl"/><text x="560" y="74" class="n c">会话控制器</text>
+<rect x="665" y="48" width="110" height="40" rx="8" class="mod"/><text x="720" y="74" class="n c" style="fill:#fff">LLM</text>
+<rect x="805" y="48" width="130" height="40" rx="8" class="mod"/><text x="870" y="74" class="n c" style="fill:#fff">TTS · 播放</text>
+<path d="M90 88V685M250 88V685M400 88V685M560 88V685M720 88V685M870 88V685" class="life"/>
+
+<!-- 1-7 -->
+<path d="M870 122H92" class="e" marker-end="url(#a)"/><text x="480" y="116" class="m c">① 正在播报第 3 段（播放音频同时作为参考信号送往音频前端）</text>
+<path d="M90 160H248" class="e" marker-end="url(#a)"/><text x="98" y="154" class="m">② 用户实际开口（t0）</text>
+<path d="M250 200H558" class="x" marker-end="url(#r)"/><text x="405" y="194" class="m c" style="fill:#c0392b">③ VAD 检出起声</text>
+<path d="M560 240H868" class="x" marker-end="url(#r)"/><text x="715" y="234" class="m c" style="fill:#c0392b">④ 立即暂停，记录位置 §3 · 12.4 s</text>
+<text x="715" y="256" class="s c">M4 候选：实际起声到实际停声 P95 ≤ 300 ms</text>
+<path d="M250 285H398" class="e" marker-end="url(#a)"/><text x="324" y="279" class="m c">⑤ 去回声音频</text>
+<path d="M400 320H558" class="e" marker-end="url(#a)"/><text x="479" y="314" class="m c">⑥ 草稿 → 定稿</text>
+<rect x="445" y="338" width="230" height="40" rx="8" class="ctl"/><text x="560" y="363" class="m c">⑦ 判定：有效插话还是误触发？</text>
+
+<!-- alt 框 -->
+<rect x="28" y="394" width="914" height="290" rx="8" fill="none" stroke="#8a97a8" stroke-width="1.5"/>
+<path d="M28 394H140V412L130 422H28Z" fill="#e3e8ef" stroke="#8a97a8"/><text x="40" y="413" class="n">alt</text>
+<text x="150" y="413" class="m" style="fill:#1e8449">[有效插话：指令或提问]</text>
+<path d="M560 440H718" class="x" marker-end="url(#r)"/><text x="639" y="434" class="m c">⑧ 取消旧生成</text>
+<path d="M560 470H868" class="x" marker-end="url(#r)"/><text x="790" y="464" class="m c">清空待播音频</text>
+<path d="M560 502H868" class="g" marker-end="url(#g)"/><text x="90" y="502" class="m">播放控制</text><text x="710" y="495" class="m c">上一段：直接定位并重播</text>
+<path d="M28 518H942" stroke="#8a97a8" stroke-dasharray="6 4"/>
+<text x="90" y="551" class="m">内容问答</text><path d="M560 552H718" class="e" marker-end="url(#a)"/><text x="639" y="544" class="m c">问题与段落上下文</text>
+<path d="M720 584H868" class="e" marker-end="url(#a)"/><text x="794" y="576" class="m c">分句合成并播放回答</text>
+<path d="M28 606H942" stroke="#8a97a8" stroke-dasharray="6 4"/>
+<text x="40" y="628" class="m" style="fill:#c0392b">[误触发：咳嗽、残留回声、旁人说话]</text>
+<path d="M560 656H868" class="g" marker-end="url(#g)"/><text x="715" y="650" class="m c" style="fill:#1e8449">从 §3 · 12.4 s 恢复播放</text>
+<text x="40" y="664" class="s">误停率与漏检率在外放、耳机两种条件下分别评测</text>
+</svg>

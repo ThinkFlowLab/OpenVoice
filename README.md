@@ -1,8 +1,8 @@
-# Open Voice
+# OpenVoice
 
 Agent-native voice personal agent, powered by vLLM-Omni.
 
-Voice is the native modality, not a wrapper around a chatbot: Open Voice
+Voice is the native modality, not a wrapper around a chatbot: OpenVoice
 listens, understands, and acts — running durable jobs, routing across
 providers, and handing off across devices — while your voice preferences
 and knowledge stay on your device.
@@ -23,8 +23,9 @@ See `docs/subsystems/` for one doc per subsystem.
 
 ## Docs
 
+- `docs/product-definition.md` — product definition, target users, architecture, roadmap (中文: `docs/product-definition.zh-CN.md`)
 - `docs/reference.md` — configuration / CLI / API reference
-- `docs/integrating.md` — embed Open Voice as an input method or SDK
+- `docs/integrating.md` — embed OpenVoice as an input method or SDK
 - `docs/subsystems/` — one doc per subsystem
 - `docs/code-standards.md` — code standards
 

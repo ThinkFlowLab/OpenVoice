@@ -3,6 +3,8 @@ node_modules/
 .venv/
 __pycache__/
 *.egg-info/
+*.pyc
+.pytest_cache/
 
 # build outputs
 dist/
@@ -12,10 +14,12 @@ build/
 *.dylib
 *.dll
 *.exe
+.build/
 
 # local models / audio / secrets
 *.gguf
 *.onnx
+!host/sessions/models/silero_vad_16k_op15.onnx
 *.bin
 *.wav
 *.mp3

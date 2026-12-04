@@ -7,3 +7,4 @@ onnxruntime>=1.20,<2
 mcp>=1.9,<2
 # shortcut: fastapi 0.165 calls get_logger(name, version, provider), which opentelemetry-api 1.46 rejects; lift when fastapi is fixed
 opentelemetry-api<1.46
+sherpa-onnx>=1.10,<3

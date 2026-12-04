@@ -10,6 +10,13 @@ import SwiftUI
 /// third-party SVG library needed for a Swift-Package-only app like this one.
 enum BrandIcon {
     static let image: NSImage? = {
+        // The packaged .app has this at Contents/Resources (standard
+        // location — see build-app.sh) — checked first since that's what
+        // actually running via `open Something.app` is. Falls back to
+        // SwiftPM's own generated resource bundle for plain `swift build`/
+        // `swift run`, where there's no Contents/Resources at all.
+        let packaged = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/openvoice-mark.svg")
+        if let image = NSImage(contentsOf: packaged) { return image }
         guard let url = Bundle.module.url(forResource: "openvoice-mark", withExtension: "svg") else { return nil }
         return NSImage(contentsOf: url)
     }()

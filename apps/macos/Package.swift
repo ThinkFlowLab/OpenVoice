@@ -13,7 +13,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "OpenVoice",
-            path: "Sources/OpenVoice"
+            path: "Sources/OpenVoice",
+            resources: [.copy("Resources/openvoice-mark.svg")]
         )
     ]
 )

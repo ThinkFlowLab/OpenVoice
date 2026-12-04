@@ -104,15 +104,6 @@ final class DictationController: ObservableObject {
         )
     }
 
-    var statusSymbolName: String {
-        switch status {
-        case .idle: return "mic"
-        case .listening: return "mic.fill"
-        case .transcribing: return "waveform"
-        case .error: return "exclamationmark.triangle"
-        }
-    }
-
     /// Tap the hotkey to start a hands-free session, tap the same one
     /// again to stop it. A tap on a *different* hotkey while a session is
     /// already running is ignored — only one session at a time.

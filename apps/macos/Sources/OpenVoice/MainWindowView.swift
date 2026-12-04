@@ -13,10 +13,13 @@ struct MainWindowView: View {
         // title bar blank. So the product name has to live in the content
         // instead, above the TabView so it's visible on every tab.
         VStack(alignment: .leading, spacing: 0) {
-            Text("OpenVoice")
-                .font(.title2.bold())
-                .padding([.horizontal, .top], 20)
-                .padding(.bottom, 4)
+            HStack(spacing: 8) {
+                BrandIconView(size: 24)
+                Text("OpenVoice")
+                    .font(.title2.bold())
+            }
+            .padding([.horizontal, .top], 20)
+            .padding(.bottom, 4)
 
             TabView {
                 VocabularyView()

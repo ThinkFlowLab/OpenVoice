@@ -22,6 +22,16 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
+# SwiftPM's generated Bundle.module accessor looks for this bundle directly
+# under Bundle.main.bundleURL (the .app's own root, not Contents/Resources) —
+# see resource_bundle_accessor.swift under .build/. Without this, any
+# Bundle.module.path(forResource:...) lookup (e.g. the brand icon SVG) would
+# fatalError the first time this .app is actually launched via `open`.
+RESOURCE_BUNDLE="$(dirname "$BIN_PATH")/${APP_NAME}_${APP_NAME}.bundle"
+if [ -d "$RESOURCE_BUNDLE" ]; then
+    cp -R "$RESOURCE_BUNDLE" "$APP_BUNDLE/${APP_NAME}_${APP_NAME}.bundle"
+fi
+
 cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -40,6 +40,7 @@ struct OverlayContentView: View {
             // small label row as the mode, rather than its own line, to
             // keep the HUD's footprint the same as before.
             HStack(spacing: 4) {
+                BrandIconView(size: 12)
                 Text("OpenVoice")
                 if let mode = state.mode {
                     Text("· \(mode.label)")

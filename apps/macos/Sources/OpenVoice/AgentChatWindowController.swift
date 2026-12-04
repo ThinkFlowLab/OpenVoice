@@ -127,6 +127,19 @@ private struct AgentChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // The window's own title bar already says "OpenVoice — Agent",
+            // but matches the small brand row the other two modes' overlay
+            // HUD shows, for consistency across all three.
+            HStack(spacing: 4) {
+                BrandIconView(size: 12)
+                Text("OpenVoice · \(DictationMode.respond.label)")
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .padding([.horizontal, .top], 16)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {

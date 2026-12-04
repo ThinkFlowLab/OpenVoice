@@ -59,7 +59,7 @@ private struct MenuBarIcon: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        BrandIconView(size: 18)
+        Image(systemName: controller.statusSymbolName)
             .task {
                 if !AppSettings.shared.hasCompletedOnboarding {
                     openWindow(id: "onboarding")

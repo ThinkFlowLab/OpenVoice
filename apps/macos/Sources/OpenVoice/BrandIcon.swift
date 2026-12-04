@@ -2,11 +2,12 @@ import AppKit
 import SwiftUI
 
 /// The product mark (Resources/openvoice-mark.svg), loaded once and reused
-/// everywhere it's shown: the menu bar status item, the Settings window's
-/// header, and the three modes' floating surfaces (the Transcribe/Translate
-/// overlay HUD, the Agent chat window). NSImage renders SVG natively from a
-/// file URL (macOS 11+) — no asset catalog or third-party SVG library
-/// needed for a Swift-Package-only app like this one.
+/// everywhere it's shown: the Settings window's header, and the three
+/// modes' floating surfaces (the Transcribe/Translate overlay HUD, the
+/// Agent chat window). The menu bar status item uses a status-dependent SF
+/// Symbol instead (DictationController.statusSymbolName) — not this. NSImage
+/// renders SVG natively from a file URL (macOS 11+) — no asset catalog or
+/// third-party SVG library needed for a Swift-Package-only app like this one.
 enum BrandIcon {
     static let image: NSImage? = {
         guard let url = Bundle.module.url(forResource: "openvoice-mark", withExtension: "svg") else { return nil }

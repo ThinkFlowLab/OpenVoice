@@ -1,16 +1,83 @@
+# .github/workflows/ci.yml
+# Every job runs on every PR (about a minute in all), so all three can be required checks on main.
 name: CI
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  skeleton:
+  host:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Placeholder
-        run: echo "TODO: add build / test / lint jobs per module"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ffmpeg (compressed uploads)
+        if: hashFiles('host/requirements.txt') != ''
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install host
+        if: hashFiles('host/requirements.txt') != ''
+        run: pip install -r host/requirements.txt pytest ruff
+      - name: Lint (syntax errors, undefined names, unused imports)
+        if: hashFiles('host/requirements.txt') != ''
+        run: ruff check host --select E9,F
+      - name: Test (no models needed; backends are faked)
+        if: hashFiles('host/requirements.txt') != ''
+        run: python -m pytest -q host
 
+  repo-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No recordings in the repository
+        run: |
+          if git ls-files | grep -iE '\.(wav|mp3|m4a|flac|ogg|opus|webm|aiff?)$'; then
+            echo "::error::Audio files must not be committed (Local First: no voice data in the repo)."; exit 1
+          fi
+      - name: No large files
+        run: |
+          # Raise the limit here only for a reviewed, licensed model file.
+          big=$(git ls-files -z | xargs -0 du -k | awk '$1 > 5120 {print $2 " (" $1 " KB)"}')
+          if [ -n "$big" ]; then echo "::error::Files over 5 MB:"; echo "$big"; exit 1; fi
+      - name: Each bundled model has its licence and a NOTICE line
+        run: |
+          bad=0
+          for f in $(git ls-files '*.onnx' '*.safetensors' '*.gguf' '*.bin'); do
+            ls "$(dirname "$f")"/LICENSE* >/dev/null 2>&1 || { echo "::error file=$f::No LICENSE file next to $f"; bad=1; }
+            git grep -qF "$(basename "$f")" -- '*NOTICE*' || { echo "::error file=$f::$(basename "$f") is not named in a NOTICE file"; bad=1; }
+          done
+          exit $bad
 
-
-
-
-
-
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # a PR checks out its merge commit; HEAD^1 is the base
+      - name: OpenAPI file is valid
+        run: |
+          if [ -f docs/openapi.yaml ]; then pip install -q openapi-spec-validator && openapi-spec-validator docs/openapi.yaml; fi
+      - name: README.md and README.zh-CN.md change together
+        if: github.event_name == 'pull_request'
+        run: |
+          [ -f README.zh-CN.md ] || { echo "::error file=README.md::README.zh-CN.md is missing"; exit 1; }
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          en=0; zh=0
+          grep -qx README.md <<<"$changed" && en=1
+          grep -qx README.zh-CN.md <<<"$changed" && zh=1
+          if [ "$en" != "$zh" ]; then
+            echo "::error file=README.md::Only one of README.md and README.zh-CN.md changed; update both in the same PR"
+            exit 1
+          fi
+      - name: Links between repository files resolve
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress --include-fragments './**/*.md'
+          fail: true

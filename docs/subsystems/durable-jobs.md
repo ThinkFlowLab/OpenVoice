@@ -1,5 +1,5 @@
 # Durable Jobs
 
-状态：待编写（TBD）。
+Status: to be written (TBD).
 
-持久任务：排队、恢复、取消；任务状态持久化与断点续跑。对应 #3276 类问题：停止必须是执行侧中断，不是排队消息。
+Durable jobs: queue, resume and cancel; persisted job state and resume after interruption. Stopping must interrupt execution itself, not just queue a message (see #3276).

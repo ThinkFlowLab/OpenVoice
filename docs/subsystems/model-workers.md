@@ -1,5 +1,7 @@
 # Model Workers
 
-状态：待编写（TBD）。
+**English** · [简体中文](model-workers.zh-CN.md)
 
-本地模型 workers：识别（ASR）、文本模型、合成（TTS）；长文本下的音色一致性。
+Status: to be written (TBD).
+
+Local model workers: ASR, text models, TTS and, later, vision models; voice consistency on long text.

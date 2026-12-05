@@ -9,20 +9,20 @@
 <text x="37" y="107" class="body">Drafts drive live feedback. Stable segments carry a source revision and meeting transcripts retain timestamps.</text>
 <path d="M38 121V346" fill="none" stroke="#536979" stroke-width="2"/>
 <path d="M38 163H66" fill="none" stroke="#536979" stroke-width="2" marker-end="url(#a)"/>
-<text x="79" y="161" class="name">M1  Dictation</text>
+<text x="79" y="161" class="name">v0.1 Dictation</text>
 <text x="79" y="183" class="body">Review source → confirm once → insert into the target app</text>
 <path d="M38 224H66" fill="none" stroke="#536979" stroke-width="2" marker-end="url(#a)"/>
-<text x="79" y="222" class="name">M1  Translation</text>
+<text x="79" y="222" class="name">v0.1 Translation</text>
 <text x="79" y="244" class="body">LLM translates stable segments → review alongside source → confirm insertion</text>
 <path d="M38 285H66" fill="none" stroke="#536979" stroke-width="2" marker-end="url(#a)"/>
-<text x="79" y="283" class="name">M2  Meetings</text>
+<text x="79" y="283" class="name">v0.2 Meetings</text>
 <text x="79" y="305" class="body">LLM drafts cited minutes → user approves → Host saves → optional local embedding index</text>
 <path d="M38 346H66" fill="none" stroke="#536979" stroke-width="2" marker-end="url(#a)"/>
-<text x="79" y="344" class="name">M4  Barge-in</text>
+<text x="79" y="344" class="name">v1.0 Barge-in</text>
 <text x="79" y="366" class="body">Playback command → player control. Open question → LLM answer → TTS</text>
 <rect x="24" y="395" width="912" height="62" rx="9" fill="#e4f3ed" stroke="#a3b4c3"/>
-<text x="37" y="420" class="name">Content input    M3 scheduled job → authorized text</text>
+<text x="37" y="420" class="name">Content input    v0.3 scheduled job → authorized text</text>
 <text x="37" y="443" class="body">Read the source or request a summary → synthesize by paragraph → play and track position. The mic can stay off.</text>
 <text x="28" y="497" class="body">Private terminology and retrieved passages stay local. Cloud translation receives only selected text and target language.</text>
-<text x="28" y="522" class="body">M4 candidate target: actual speech onset → audible stop, P95 ≤ 300 ms. Measure VAD detection latency separately.</text>
+<text x="28" y="522" class="body">v1.0 candidate target: actual speech onset → audible stop, P95 ≤ 300 ms. Measure VAD detection latency separately.</text>
 </svg>

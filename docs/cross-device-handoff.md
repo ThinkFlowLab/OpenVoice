@@ -1,5 +1,7 @@
 # Cross-Device Handoff
 
-状态：待编写（TBD）。
+**English** · [简体中文](cross-device-handoff.zh-CN.md)
 
-跨设备接力：手机与桌面端在一定范围内连接时，长内容的无缝接力收听。对应 magpie 的 session-relocation，讲状态如何在设备间迁移、断线后如何恢复。
+Status: to be written (TBD).
+
+Cross-device handoff: when a phone and the desktop are connected nearby, long content continues seamlessly on the other device. Modelled on magpie's session relocation: how state moves between devices and how it recovers after a disconnect. Ships in v1.0.0.

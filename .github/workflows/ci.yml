@@ -6,11 +6,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Placeholder
-        run: echo "TODO: add build / test / lint jobs per module"
-
-
-
-
-
-
-
+        run: |
+          echo "TODO: add build / test / lint jobs per module"

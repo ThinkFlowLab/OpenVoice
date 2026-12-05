@@ -1,5 +1,7 @@
 # Full-Duplex
 
-状态：待编写（TBD）。
+**English** · [简体中文](full-duplex.zh-CN.md)
 
-后期：全双工打断插话。用户随时打断或回退播报内容；打断时延与状态恢复。
+Status: to be written (TBD).
+
+Full-duplex barge-in: users can interrupt or rewind playback at any time. Covers barge-in latency and state recovery. Ships in v1.0.0.

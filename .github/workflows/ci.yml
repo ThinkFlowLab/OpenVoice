@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: No recordings in the repository
         run: |
-          if git ls-files | grep -iE '\.(wav|mp3|m4a|flac|ogg|opus|webm|aiff?)$'; then
+          if git ls-files -z | grep -ziE '\.(wav|mp3|m4a|flac|ogg|opus|webm|aiff?)$' >/dev/null; then
             echo "::error::Audio files must not be committed (Local First: no voice data in the repo)."; exit 1
           fi
       - name: No large files
@@ -49,10 +49,10 @@ jobs:
       - name: Each bundled model has its licence and a NOTICE line
         run: |
           bad=0
-          for f in $(git ls-files '*.onnx' '*.safetensors' '*.gguf' '*.bin'); do
+          while IFS= read -r -d '' f; do
             ls "$(dirname "$f")"/LICENSE* >/dev/null 2>&1 || { echo "::error file=$f::No LICENSE file next to $f"; bad=1; }
-            git grep -qF "$(basename "$f")" -- '*NOTICE*' || { echo "::error file=$f::$(basename "$f") is not named in a NOTICE file"; bad=1; }
-          done
+            git grep -qF -e "${f##*/}" -- '*NOTICE*' || { echo "::error file=$f::${f##*/} is not named in a NOTICE file"; bad=1; }
+          done < <(git ls-files -z -- '*.onnx' '*.safetensors' '*.gguf' '*.bin')
           exit $bad
 
   docs:
@@ -70,8 +70,8 @@ jobs:
           [ -f README.zh-CN.md ] || { echo "::error file=README.md::README.zh-CN.md is missing"; exit 1; }
           changed=$(git diff --name-only HEAD^1 HEAD)
           en=0; zh=0
-          grep -qx README.md <<<"$changed" && en=1
-          grep -qx README.zh-CN.md <<<"$changed" && zh=1
+          grep -Fxq README.md <<<"$changed" && en=1
+          grep -Fxq README.zh-CN.md <<<"$changed" && zh=1
           if [ "$en" != "$zh" ]; then
             echo "::error file=README.md::Only one of README.md and README.zh-CN.md changed; update both in the same PR"
             exit 1

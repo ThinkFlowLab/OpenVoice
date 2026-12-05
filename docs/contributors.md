@@ -1,5 +1,5 @@
 # Contributors
 
-状态：待编写（TBD）。
+Status: to be written (TBD).
 
-如何参与贡献：提 issue、PR 流程、行为准则。
+How to contribute: filing issues, the PR process and the code of conduct.

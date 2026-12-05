@@ -1,16 +1,45 @@
 # Subsystems
 
-One doc per subsystem. Map of the Personal Host architecture:
+One doc per subsystem, grouped by the layers in the [architecture overview](../architecture-overview.svg). “Release” is the version where each one first ships.
 
-- `voice-sessions.md` — 语音会话：采集 / 打断 / 返回结果
-- `durable-jobs.md` — 持久任务：排队 / 恢复 / 取消
-- `provider-router.md` — 模型路由：按语言 / 能力 / 隐私策略选模型
-- `device-registry.md` — 设备注册：配对 / 授权 / 吊销
-- `model-workers.md` — 本地模型 workers：识别 / 文本模型 / 合成
-- `storage.md` — Host 侧存储：SQLite 记忆 / 任务状态 / 音频文件
-- `cloud-provider.md` — 可选云端：按阶段 opt-in，只传所选内容
-- `paired-executor.md` — 配对执行器：在目标设备上执行限定范围的操作
-- `asr-pipeline.md` — 首期：ASR 链路
-- `translation.md` — 首期：实时翻译
-- `tts-director.md` — 后期：情感化 TTS（LLM 导演 + Reward 闭环）
-- `full-duplex.md` — 后期：全双工打断插话
+## Endpoints
+
+| Doc | Covers | Release |
+| --- | --- | --- |
+| [Voice Sessions](voice-sessions.md) | Capture, interrupt, return results | v0.1 |
+| [Paired Executor](paired-executor.md) | Scoped actions on a paired device | v1.0 |
+
+## Personal Host · voice processing
+
+| Doc | Covers | Release |
+| --- | --- | --- |
+| [ASR Pipeline](asr-pipeline.md) | Recognize, clean up, insert | v0.1 |
+| [Speaker Labels](speaker-labels.md) | Diarization and voiceprint enrolment | v0.2 |
+| [TTS Director](tts-director.md) | Expressive TTS with an LLM director | v0.3 |
+| [Full-Duplex](full-duplex.md) | Barge-in, rewind, resume | v1.0 |
+
+## Personal Host · context & memory
+
+| Doc | Covers | Release |
+| --- | --- | --- |
+| [Knowledge Base](knowledge-base.md) | Lexicon, local index and retrieval | v0.1 |
+| [Storage](storage.md) | SQLite memory, job state, audio files | v0.1 |
+
+## Personal Host · agent orchestration
+
+| Doc | Covers | Release |
+| --- | --- | --- |
+| [Translation](translation.md) | Real-time translation | v0.1 |
+| [MCP Tools](mcp-tools.md) | MCP tools that ask before acting | v0.1 |
+| [Durable Jobs](durable-jobs.md) | Queue, resume, cancel | v0.1 |
+| [Provider Router](provider-router.md) | Local or cloud, per-stage consent | v0.1 |
+| [Device Registry](device-registry.md) | Pairing, grants, revocation | v1.0 |
+
+## Inference
+
+| Doc | Covers | Release |
+| --- | --- | --- |
+| [Model Workers](model-workers.md) | ASR, LLM, TTS and vision workers | v0.1 |
+| [Cloud Provider](cloud-provider.md) | Optional cloud, selected content only | v0.1 |
+
+The end-to-end design for handoff is in [cross-device-handoff](../cross-device-handoff.md) (v1.0).

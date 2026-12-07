@@ -1,5 +1,5 @@
 # Device Registry
 
-状态：待编写（TBD）。
+Status: to be written (TBD).
 
-设备注册：配对、授权、吊销；设备间本地调用 / IPC 与加密链路。
+Device registry: pairing, grants and revocation; local calls and IPC between devices over an encrypted link. Needed for cross-device handoff in v1.0.0.

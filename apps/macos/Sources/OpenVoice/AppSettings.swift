@@ -26,16 +26,28 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage) }
     }
 
-    /// The local host (host/sessions), started on this Mac; see host/README.md.
+    /// The host (host/sessions), on this Mac by default; see host/README.md.
+    /// Settings saves only an address HostAddress accepts.
     @Published var hostBaseURL: String {
         didSet { UserDefaults.standard.set(hostBaseURL, forKey: Keys.hostBaseURL) }
+    }
+
+    /// The one host that isn't on this Mac the user agreed to send
+    /// microphone audio to, as its hostBaseURL text.
+    @Published var approvedRemoteHost: String? {
+        didSet { UserDefaults.standard.set(approvedRemoteHost, forKey: Keys.approvedRemoteHost) }
     }
 
     static let defaultHostBaseURL = "http://127.0.0.1:8765"
 
     /// hostBaseURL as a URL, or the default when the text isn't one.
     var hostURL: URL {
-        URL(string: hostBaseURL).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(string: Self.defaultHostBaseURL)!
+        HostAddress.parse(hostBaseURL) ?? URL(string: Self.defaultHostBaseURL)!
+    }
+
+    /// Whether audio may go to hostURL: it is on this Mac, or the user agreed.
+    var hostIsAllowed: Bool {
+        HostAddress.isLoopback(hostURL) || approvedRemoteHost == hostURL.absoluteString
     }
 
     /// The key that starts and stops dictation. Left Option by default:
@@ -44,16 +56,31 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(transcribeHotkey.rawValue, forKey: Keys.transcribeHotkey) }
     }
 
+    /// How long a pause ends a sentence: the host's `vad.end_silence_ms`.
+    /// Shorter pastes sooner but can cut a slow speaker off mid-sentence.
+    @Published var endSilenceMs: Int {
+        didSet { UserDefaults.standard.set(endSilenceMs, forKey: Keys.endSilenceMs) }
+    }
+
+    /// The host's accepted range and default for `vad.end_silence_ms`.
+    static let endSilenceRange = 200...2000
+    static let defaultEndSilenceMs = 512
+
     private enum Keys {
         static let appLanguage = "appLanguage"
         static let hostBaseURL = "hostBaseURL"
+        static let approvedRemoteHost = "approvedRemoteHost"
         static let transcribeHotkey = "transcribeHotkey"
+        static let endSilenceMs = "endSilenceMs"
     }
 
     private init() {
         let defaults = UserDefaults.standard
         appLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .english
         hostBaseURL = defaults.string(forKey: Keys.hostBaseURL) ?? Self.defaultHostBaseURL
+        approvedRemoteHost = defaults.string(forKey: Keys.approvedRemoteHost)
         transcribeHotkey = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
+        let stored = defaults.object(forKey: Keys.endSilenceMs) as? Int ?? Self.defaultEndSilenceMs
+        endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
     }
 }

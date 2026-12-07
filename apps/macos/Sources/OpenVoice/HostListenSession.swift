@@ -58,31 +58,25 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     private var task: URLSessionWebSocketTask?
 
     /// Connects at once; `ready` follows when the host accepted the session.
-    init(hostBaseURL: URL, onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
+    /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
+    init(hostBaseURL: URL, endSilenceMs: Int, onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
         let start: [String: Any] = [
             "type": "start",
             "audio": ["encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1],
             "options": ["mode": "transcribe", "language": "auto"],
-            "vad": ["model": "silero", "partials": true],
+            "vad": ["model": "silero", "end_silence_ms": endSilenceMs, "partials": true],
         ]
         let data = try! JSONSerialization.data(withJSONObject: start)
         startMessage = String(decoding: data, as: UTF8.self)
         super.init()
 
         let session = URLSession(configuration: .default, delegate: self, delegateQueue: queue)
-        let task = session.webSocketTask(with: Self.listenURL(hostBaseURL))
+        let task = session.webSocketTask(with: HostAddress.listenURL(hostBaseURL))
         self.session = session
         self.task = task
         task.resume()
         receive()
-    }
-
-    /// http(s)://host:port → ws(s)://host:port/v1/listen
-    static func listenURL(_ base: URL) -> URL {
-        var components = URLComponents(url: base, resolvingAgainstBaseURL: false) ?? URLComponents()
-        components.scheme = components.scheme == "https" ? "wss" : "ws"
-        return (components.url ?? base).appendingPathComponent("v1/listen")
     }
 
     /// Audio from before the handshake finishes is kept and sent right

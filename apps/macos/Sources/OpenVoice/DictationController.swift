@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import os
 
@@ -33,10 +34,15 @@ final class DictationController: ObservableObject {
     private var sessionID = 0
     private var streamer: PCMStreamer?
     private var timer: Task<Void, Never>?
+    private var hotkeyChange: AnyCancellable?
 
     init() {
         Permissions.requestMissing()
-        hotkey = HotkeyMonitor(option: AppSettings.shared.transcribeHotkey) { [weak self] in self?.toggle() }
+        // A new hotkey takes effect at once, without a relaunch.
+        hotkeyChange = AppSettings.shared.$transcribeHotkey.sink { [weak self] option in
+            self?.hotkey?.invalidate()
+            self?.hotkey = HotkeyMonitor(option: option) { [weak self] in self?.toggle() }
+        }
         escape = EscapeKeyMonitor { [weak self] in
             if self?.status == .listening { self?.stop() }
         }
@@ -53,9 +59,17 @@ final class DictationController: ObservableObject {
     }
 
     private func start() {
+        let settings = AppSettings.shared
+        // Settings asks before saving a host that isn't on this Mac; this
+        // also covers one written to the defaults some other way.
+        guard settings.hostIsAllowed else {
+            fail(tr("The host isn't on this Mac. Confirm it in Settings → Host first.",
+                    "Host 不在本机。请先在 设置 → Host 中确认。"))
+            return
+        }
         sessionID += 1
         let id = sessionID
-        let session = HostListenSession(hostBaseURL: AppSettings.shared.hostURL) { [weak self] event in
+        let session = HostListenSession(hostBaseURL: settings.hostURL, endSilenceMs: settings.endSilenceMs) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }

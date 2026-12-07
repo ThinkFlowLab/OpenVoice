@@ -1,5 +1,5 @@
 # Reference
 
-状态：待编写（TBD）。
+Status: to be written (TBD).
 
-配置 / CLI / API 参考：Host 配置项、会话接口、任务接口、路由策略。
+Configuration, CLI and API reference: Host settings, session API, job API and routing policy.

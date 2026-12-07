@@ -5,9 +5,9 @@
 | Item | Description |
 | --- | --- |
 | Product | OpenVoice |
-| Positioning | Agent-native voice personal agent: an open-source, local-first, full-duplex “voice sprite” |
+| Positioning | Open-source voice input method and voice sprite: local-first, starting as a voice input method on macOS and growing release by release toward full-duplex conversation |
 | Foundation | **Powered by vLLM-Omni** |
-| Phase 1 scope (M1) | Desktop dictation + real-time translation (multilingual; Chinese → English is the primary evaluated direction) |
+| First release (v0.1.0) | Listen on macOS: voice input, filler clean-up, real-time translation (multilingual; Chinese → English is the primary evaluated direction), summary and a local knowledge base |
 
 ---
 
@@ -15,9 +15,9 @@
 
 ### 1.1 Positioning
 
-OpenVoice aims to be an agent-native voice personal agent: open-source, local-first and full-duplex. The first release (M1, i.e. Phase 1) focuses on desktop dictation and real-time translation, with Chinese → English as the primary direction. Users hold a hotkey, speak, review the text in an overlay, and insert the original or translation into a supported app.
+OpenVoice is an open-source, local-first voice input method that grows into a voice sprite. The first release, v0.1.0 (Listen), is a voice input method for macOS. It covers voice input with filler clean-up, real-time translation (Chinese → English is the primary direction), summaries and a local knowledge base. Users hold a hotkey or talk hands-free, review the text in an overlay, and insert the original or translation into a supported app.
 
-Later releases will add meeting minutes, long-form reading and full-duplex interaction. In full duplex, the assistant keeps listening during playback so users can rewind, ask a question and resume where they left off.
+Later releases grow the input method into a voice sprite: meetings and more platforms (v0.2.0), expressive reading (v0.3.0), multimodal input (v0.4.0), then full-duplex interaction (v1.0.0). In full duplex, the sprite keeps listening during playback so users can rewind, ask a question and resume where they left off.
 
 ### 1.2 Vision
 

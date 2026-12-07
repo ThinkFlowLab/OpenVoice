@@ -9,20 +9,20 @@
 <text x="37" y="107" class="body">草稿用于实时反馈；稳定分句带原文版本，会议转写同时保留时间点。</text>
 <path d="M38 121V346" fill="none" stroke="#536979" stroke-width="2"/>
 <path d="M38 163H66" fill="none" stroke="#536979" stroke-width="2" marker-end="url(#a)"/>
-<text x="79" y="161" class="name">v0.1 听写</text>
+<text x="79" y="161" class="name">听写（“听”）</text>
 <text x="79" y="183" class="body">校对原文 → 确认一次 → 写入目标应用</text>
 <path d="M38 224H66" fill="none" stroke="#536979" stroke-width="2" marker-end="url(#a)"/>
-<text x="79" y="222" class="name">v0.1 翻译</text>
+<text x="79" y="222" class="name">翻译（“听”）</text>
 <text x="79" y="244" class="body">LLM 翻译稳定分句 → 原译文对照 → 确认写入</text>
 <path d="M38 285H66" fill="none" stroke="#536979" stroke-width="2" marker-end="url(#a)"/>
-<text x="79" y="283" class="name">v0.2 会议</text>
+<text x="79" y="283" class="name">会议纪要（“会议”）</text>
 <text x="79" y="305" class="body">LLM 草拟带出处的纪要 → 用户确认 → Host 保存 → 可选本地向量索引</text>
 <path d="M38 346H66" fill="none" stroke="#536979" stroke-width="2" marker-end="url(#a)"/>
-<text x="79" y="344" class="name">v1.0 插话</text>
+<text x="79" y="344" class="name">插话（“对话”）</text>
 <text x="79" y="366" class="body">播放指令直接执行；开放式提问 → LLM 回答 → TTS</text>
 <rect x="24" y="395" width="912" height="62" rx="9" fill="#e4f3ed" stroke="#a3b4c3"/>
-<text x="37" y="420" class="name">内容入口　v0.3 定时任务 → 获准读取的文本</text>
+<text x="37" y="420" class="name">内容入口　定时任务（“说”） → 获准读取的文本</text>
 <text x="37" y="443" class="body">直接读取原文或按需生成摘要 → 分段 TTS → 播放并保存位置。麦克风可以保持关闭。</text>
 <text x="28" y="497" class="body">私人术语和知识片段仅用于本地推理。云翻译只接收选定原文和目标语言。</text>
-<text x="28" y="522" class="body">v1.0 候选目标：用户实际起声 → 实际停声，P95 ≤ 300 ms；VAD 检测耗时单独测量。</text>
+<text x="28" y="522" class="body">“对话”候选目标：用户实际起声 → 实际停声，P95 ≤ 300 ms；VAD 检测耗时单独测量。</text>
 </svg>

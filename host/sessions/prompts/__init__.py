@@ -1,5 +1,6 @@
 """What the host asks the text model, and how it checks the answer."""
 import re
+from datetime import datetime
 
 
 # Target languages for translate (Hy-MT2's documented set, by name, so any chat model can follow the prompt too).
@@ -72,9 +73,25 @@ def tidy(answer):
     return body or text
 
 
+# Common words ("may", "now", "day", "current", "old") count only in a time phrase: "may I", "do it now" and "how old
+# is this code" would otherwise get the date and lose the arithmetic it breaks.
+DATED = re.compile(r"\b(?:today|tonight|tomorrow|yesterday|date|days|week|weekend|month|year|ago|until|deadline|age|"
+                   r"(?:what|which) day|day (?:after|before)|right now|current (?:date|day|week|month|year)|"
+                   r"how old (?:am|are|is|was|will) (?:i|you|he|she|they|we)|born|"
+                   r"(?:in|on|of|since|until|by|before|after|early|late|mid|next|last|this) may|may \d|"
+                   r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|june|"
+                   r"july|august|september|october|november|december|christmas|holiday|birthday)\b"
+                   r"|今天|明天|昨天|后天|前天|今晚|日期|几号|几月|星期|周[一二三四五六日末几]|礼拜|今年|明年|去年|本周|下周|上周|"
+                   r"这个月|下个月|上个月|现在几|几天|多久|节日|生日|春节|圣诞", re.I)
+
+
 def respond(raw, options):
     """Messages for respond mode: answer the request, or rewrite the selected text."""
     system = RESPOND
+    # The model has no clock (asked the date, it said April 2025), but a date in the prompt also broke its arithmetic
+    # ("15% of 80" -> 10.4), so it is given only when the request or the conversation is about time.
+    if any(DATED.search(t) for t in [raw, *(turn.content for turn in options.history)]):
+        system += f" Today is {datetime.now():%A %d %B %Y}."
     if options.output_language:
         system += f" Write the answer in {LANGUAGES[options.output_language]}."
     else:

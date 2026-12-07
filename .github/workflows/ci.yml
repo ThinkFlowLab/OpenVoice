@@ -20,9 +20,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # ffmpeg is not on the runner image, and its ~70 MB of packages came from the runner's Ubuntu mirror at
+      # anywhere from 10 s to 24 min. The packages are cached once per Ubuntu release, so a run only unpacks them.
+      - name: Ubuntu release (cache key)
+        id: ubuntu
+        run: . /etc/os-release && echo "release=$VERSION_CODENAME" >> "$GITHUB_OUTPUT"
+      - name: Restore the ffmpeg packages
+        if: hashFiles('host/requirements.txt') != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/apt-archives
+          key: apt-ffmpeg-${{ runner.arch }}-${{ steps.ubuntu.outputs.release }}
       - name: Install ffmpeg (compressed uploads)
         if: hashFiles('host/requirements.txt') != ''
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: |
+          mkdir -p ~/apt-archives/partial
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends -o Dir::Cache::Archives="$HOME/apt-archives" ffmpeg
+          sudo chown -R "$USER" ~/apt-archives  # apt's lock file is root-only, and the cache must read every file
       - name: Install host
         if: hashFiles('host/requirements.txt') != ''
         run: pip install -r host/requirements.txt pytest ruff

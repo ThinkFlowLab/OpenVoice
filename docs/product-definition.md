@@ -7,7 +7,7 @@
 | Product | OpenVoice |
 | Positioning | Open-source voice input method and voice sprite: local-first, starting as a voice input method on macOS and growing milestone by milestone toward full-duplex conversation |
 | Foundation | **Powered by vLLM-Omni** |
-| First milestone: Listen | A voice input method for macOS: voice input, filler clean-up, real-time translation (multilingual; Chinese → English is the primary evaluated direction), summary and a local knowledge base |
+| First milestone: Listen | A voice input method, on macOS first: voice input, filler clean-up, real-time translation (multilingual; Chinese → English is the primary evaluated direction), summary and a local knowledge base |
 
 ---
 
@@ -15,7 +15,7 @@
 
 ### 1.1 Positioning
 
-OpenVoice is an open-source, local-first voice input method that grows into a voice sprite. The first milestone, Listen, is a voice input method for macOS. It covers voice input with filler clean-up, real-time translation (Chinese → English is the primary direction), summaries and a local knowledge base. Users hold a hotkey or talk hands-free, review the text in an overlay, and insert the original or translation into a supported app.
+OpenVoice is an open-source, local-first voice input method that grows into a voice sprite. The first milestone, Listen, is a voice input method, shipped on macOS first. It covers voice input with filler clean-up, real-time translation (Chinese → English is the primary direction), summaries and a local knowledge base. Users hold a hotkey or talk hands-free, review the text in an overlay, and insert the original or translation into a supported app.
 
 Later milestones grow the input method into a voice sprite: Meetings (meetings and more platforms), Speak (expressive reading), See (multimodal input), then Converse (full-duplex interaction). In full duplex, the sprite keeps listening during playback so users can rewind, ask a question and resume where they left off.
 
@@ -119,7 +119,7 @@ Later milestones grow the input method into a voice sprite: Meetings (meetings a
 
 | Layer | Responsibilities and state |
 | --- | --- |
-| Endpoints | macOS first (Listen), Windows and HarmonyOS (Meetings), iOS and Android later. Own microphone access, hotkeys, the overlay, app insertion and screen context. The audio front-end runs here; in Converse it uses actual playback audio as the echo reference and pauses local playback on speech detection. |
+| Endpoints | macOS first; Windows and HarmonyOS next, also starting with Listen; iOS and Android later. Own microphone access, hotkeys, the overlay, app insertion and screen context. The audio front-end runs here; in Converse it uses actual playback audio as the echo reference and pauses local playback on speech detection. |
 | Personal Host · voice processing | VAD and segmentation, streaming ASR, opt-in speaker labels and voiceprints, and speech output with TTS from Speak. |
 | Personal Host · context & memory | Personal lexicon, session memory, the local knowledge base, and cross-device context for handoff (Converse). Approved minutes are saved here. |
 | Personal Host · agent orchestration | Clean-up, translation and summary skills; app-aware rules; MCP tools that ask before acting; task planning and durable jobs that recover after restart. The model router checks task data, stage consent and provider before assembling a request. The device registry checks pairing, permissions and revocation before handoff. Keys live in the OS credential store. |
@@ -179,6 +179,6 @@ When both stages have consent, each sends only its listed payload. Either stage 
 
 ## 5. Roadmap
 
-The release plan lives in the [README](../README.md). Every commit on `main` that passes CI is released as `0.1.N`, so version numbers say nothing about features. Features are planned as milestones: **Listen** (macOS), **Meetings** (adds Windows and HarmonyOS), **Speak**, **See** (multimodal input), then **Converse** (full-duplex barge-in and cross-device handoff). `1.0.0` marks a compatibility promise, not a feature.
+The release plan lives in the [README](../README.md). Every commit on `main` that passes CI is released as `0.1.N`, so version numbers say nothing about features. Features are planned as milestones: **Listen**, **Meetings**, **Speak**, **See** (multimodal input), then **Converse** (full-duplex barge-in and cross-device handoff). `1.0.0` marks a compatibility promise, not a feature. Milestones are features, not platforms: macOS comes first, Windows and HarmonyOS follow starting with Listen, and iOS and Android come later.
 
 Earlier drafts used M1–M4, then versions v0.1.0–v1.0.0. M1 is Listen, M2 is Meetings and M3 is Speak; M4 became Converse.

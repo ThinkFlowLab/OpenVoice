@@ -3,13 +3,14 @@
 name: CI
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   host:
@@ -63,7 +64,7 @@ jobs:
           fetch-depth: 2 # a PR checks out its merge commit; HEAD^1 is the base
       - name: OpenAPI file is valid
         run: |
-          if [ -f docs/openapi.yaml ]; then pip install -q openapi-spec-validator && openapi-spec-validator docs/openapi.yaml; fi
+          if [ -f docs/openapi.yaml ]; then pipx run openapi-spec-validator docs/openapi.yaml; fi
       - name: README.md and README.zh-CN.md change together
         if: github.event_name == 'pull_request'
         run: |

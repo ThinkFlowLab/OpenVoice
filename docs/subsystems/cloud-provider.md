@@ -1,5 +1,5 @@
 # Cloud Provider
 
-状态：待编写（TBD）。
+Status: to be written (TBD).
 
-可选云端：按阶段 opt-in，只传所选内容；本地模型能力上限时由用户自行权衡隐私与效果。
+Optional cloud: opt in per stage and send only the selected content. When local models reach their limits, users weigh privacy against quality themselves.

@@ -1,5 +1,5 @@
 # Paired Executor
 
-状态：待编写（TBD）。
+Status: to be written (TBD).
 
-配对执行器：在目标设备上执行限定范围的操作；权限收敛到单次任务。
+Paired executor: run scoped actions on a target device, with permissions narrowed to a single task.

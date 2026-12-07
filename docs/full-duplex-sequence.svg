@@ -30,7 +30,7 @@ text{font-family:'Segoe UI','Helvetica Neue',Arial,'Microsoft YaHei',sans-serif;
 <path d="M90 160H248" class="e" marker-end="url(#a)"/><text x="98" y="154" class="m">② User starts speaking (t0)</text>
 <path d="M250 200H558" class="x" marker-end="url(#r)"/><text x="405" y="194" class="m c" style="fill:#c0392b">③ VAD detects speech</text>
 <path d="M560 240H868" class="x" marker-end="url(#r)"/><text x="715" y="234" class="m c" style="fill:#c0392b">④ Pause now, save position §3 · 12.4 s</text>
-<text x="715" y="256" class="s c">M4 candidate: speech onset to audible stop, P95 ≤ 300 ms</text>
+<text x="715" y="256" class="s c">v1.0 candidate: speech onset to audible stop, P95 ≤ 300 ms</text>
 <path d="M250 285H398" class="e" marker-end="url(#a)"/><text x="324" y="279" class="m c">⑤ Echo-free audio</text>
 <path d="M400 320H558" class="e" marker-end="url(#a)"/><text x="479" y="314" class="m c">⑥ Draft → final</text>
 <rect x="420" y="338" width="280" height="40" rx="8" class="ctl"/><text x="560" y="363" class="m c">⑦ Real barge-in or false trigger?</text>

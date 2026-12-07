@@ -113,24 +113,27 @@ Later releases grow the input method into a voice sprite: meetings and more plat
 
 ## 4. Architecture
 
-### 4.1 Runtime Boundaries and Ownership
+### 4.1 Layers and Ownership
 
-![Runtime boundaries for the desktop client, Personal Host, local inference and optional cloud providers](architecture.svg)
+![OpenVoice architecture: endpoints stream to an on-device Personal Host with voice processing, context and memory, and agent orchestration layers; inference runs locally on vLLM-Omni by default, and cloud inference needs per-stage consent](architecture-overview.svg)
 
-| Runtime | Responsibilities and state |
+| Layer | Responsibilities and state |
 | --- | --- |
-| Desktop client | Owns microphone access, hotkeys, the overlay and app insertion. The audio front-end runs here. In M4 it uses actual playback audio as the echo reference and pauses local playback on speech detection. |
-| Personal Host (on device) | Owns sessions and turns, persists jobs and playback positions, and recovers scheduled work after restart. The device registry checks pairing, permissions and revocation before handoff. The router checks task data, stage consent and provider before assembling a request. Storage saves approved minutes locally. Keys live in the OS credential store. |
-| Local inference service | Model workers provide ASR and LLM inference, with TTS and embeddings in later phases. vLLM-Omni is the default runtime. Device compatibility, streaming support and resource use need validation for each candidate. |
+| Endpoints | macOS first (v0.1), Windows and HarmonyOS (v0.2), iOS and Android later. Own microphone access, hotkeys, the overlay, app insertion and screen context. The audio front-end runs here; from v1.0 it uses actual playback audio as the echo reference and pauses local playback on speech detection. |
+| Personal Host · voice processing | VAD and segmentation, streaming ASR, opt-in speaker labels and voiceprints, and speech output with TTS from v0.3. |
+| Personal Host · context & memory | Personal lexicon, session memory, the local knowledge base, and cross-device context for handoff (v1.0). Approved minutes are saved here. |
+| Personal Host · agent orchestration | Clean-up, translation and summary skills; app-aware rules; MCP tools that ask before acting; task planning and durable jobs that recover after restart. The model router checks task data, stage consent and provider before assembling a request. The device registry checks pairing, permissions and revocation before handoff. Keys live in the OS credential store. |
+| Inference | Local by default: model workers serve ASR and LLM, with TTS, embeddings and vision models in later releases. vLLM-Omni is the default runtime, and any OpenAI-compatible local server can be plugged in. Device compatibility, streaming support and resource use need validation for each candidate. Cloud model APIs are optional and authorized per stage. |
 
 See the [subsystem map](subsystems/README.md) for ownership.
 
-### 4.2 Model Roles: Hear → Understand → Think → Speak → Remember
+### 4.2 Model Roles: Hear → Understand → See → Think → Speak → Remember
 
 | Model | Role | Input → output | What it does in the product | Local candidates | Local execution location | Key metrics |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Audio front-end** (AEC / denoise / VAD) | Hear | Raw audio → clean audio + speech-onset events | Removes the assistant's own playback echo and detects when the user starts talking; **the trigger for full duplex** | WebRTC AEC3, Silero VAD, FSMN-VAD | Client | Barge-in detection rate, echo false triggers, detection latency |
 | **ASR** speech recognition | Understand | Audio stream → draft / final text | All of dictation; sets input quality for translation, meetings and Q&A | SenseVoice, streaming Paraformer, Whisper turbo | Local inference service | Character error rate, first-token latency, name recall |
+| **VLM** vision-language model (v0.4) | See | Screen, image or video + text → text | Understands what is on screen for multimodal requests and smart completion | Qwen-VL family, small quantized | Local inference service | Grounding accuracy, latency |
 | **LLM** large language model | Think | Text + context → text | Translation, spoken-to-written, correction, meeting summaries, Q&A, briefing scripts | Qwen family 4B–8B quantized; cloud LLMs optional | Local inference service | Usable-translation rate, factual consistency, first-token latency |
 | **TTS** speech synthesis | Speak | Text + tone → audio stream | Expressive reading and spoken answers, with a personal voice | CosyVoice, Kokoro, etc. | Local inference service | Naturalness, misreading rate, first-packet latency |
 | **Embedding** | Remember | Text → vector | Indexes and retrieves the local knowledge base to give the LLM personal context | bge-m3, etc. | Local inference service | Retrieval recall |

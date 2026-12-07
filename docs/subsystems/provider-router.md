@@ -1,5 +1,5 @@
 # Provider Router
 
-状态：待编写（TBD）。
+Status: to be written (TBD).
 
-模型路由：按语言、能力、隐私策略选择本地模型或云端模型；派活前做能力校验。
+Model routing: choose a local or cloud model by language, capability and privacy policy; check capability and stage consent before dispatching.

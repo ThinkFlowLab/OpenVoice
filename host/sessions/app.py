@@ -1,18 +1,113 @@
+import asyncio
 import hmac
+import io
+import json
 import os
+import time
+import uuid
+import wave
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException
 
 from .. import router
+from .options import Options
+
+# Transcription only for now; clean-up, translation and answers arrive with the PRs that follow.
+MODES = ("transcribe",)
 
 
 class Fault(Exception):
     def __init__(self, status, code, message):
         self.status = status
         self.detail = dict(code=code, message=message, retryable=status >= 500 or status == 429)
+
+
+def invalid():
+    return Fault(400, "bad_request", "Invalid request or options.")
+
+
+UPLOAD_SECONDS = 60  # longest a request body may take to arrive
+
+
+class BodyLimit:
+    """Stops a request body at `limit` bytes or UPLOAD_SECONDS while it arrives. Multipart parsing would
+    otherwise write the whole upload to temporary files before any check on the audio runs."""
+
+    def __init__(self, app, limit):
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        length = dict(scope["headers"]).get(b"content-length", b"0")
+        if length.isdigit() and int(length) > self.limit:
+            return await JSONResponse({"error": too_long().detail}, status_code=413)(scope, receive, send)
+        size, done, deadline = 0, False, time.monotonic() + UPLOAD_SECONDS
+
+        async def limited():
+            nonlocal size, done
+            if done:  # the body is in; later receives only watch for a disconnect
+                return await receive()
+            try:
+                async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                    message = await receive()
+            except TimeoutError:
+                raise Fault(408, "upload_timeout", "The upload took too long.") from None
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > self.limit:
+                    raise too_long()
+                done = not message.get("more_body", False)
+            return message
+
+        await self.app(scope, limited, send)
+
+
+def too_long():
+    return Fault(413, "audio_too_long", "Audio exceeds the configured duration.")
+
+
+def options(data):
+    if isinstance(data, dict) and data.get("mode", "transcribe") not in MODES:
+        raise Fault(400, "unsupported_option", "Unsupported mode.")
+    try:
+        opts = Options.model_validate(data)
+    except ValueError:
+        raise invalid() from None
+    if opts.output_language:
+        raise Fault(400, "unsupported_option", "output_language needs translate or respond mode.")
+    if not opts.request_id:
+        opts.request_id = uuid.uuid4().hex
+    return opts
+
+
+def wav(pcm):
+    out = io.BytesIO()
+    with wave.open(out, "wb") as stream:
+        stream.setparams((1, 2, 16000, 0, "NONE", ""))
+        stream.writeframes(pcm)
+    return out.getvalue()
+
+
+async def decode(source, seconds):
+    """PCM16 from a 16 kHz mono 16-bit WAV, the contract's preferred format."""
+    cap = seconds * 32000 + 65536
+    data = await source.read(cap + 1)
+    try:
+        with wave.open(io.BytesIO(data)) as stream:
+            if stream.getparams()[:3] == (1, 2, 16000) and stream.getcomptype() == "NONE":
+                pcm = stream.readframes(stream.getnframes())
+                if len(data) > cap or len(pcm) > seconds * 32000:
+                    raise Fault(413, "audio_too_long", "Audio exceeds the configured duration.")
+                return pcm
+    except (wave.Error, EOFError):
+        pass
+    raise Fault(415, "bad_audio", "Cannot decode audio.")
 
 
 def create_app(transport=None):
@@ -23,6 +118,9 @@ def create_app(transport=None):
     routes = router.load()
     urls = {k: r.url for k, r in routes.items()}
     models = {k: r.model for k, r in routes.items()}
+    limit = int(os.getenv("OPENVOICE_MAX_AUDIO_SECONDS", "600"))
+    if limit < 1:
+        raise ValueError("The duration limit must be positive.")
 
     @asynccontextmanager
     async def lifespan(app):
@@ -31,6 +129,7 @@ def create_app(transport=None):
             yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(BodyLimit, limit=limit * 32000 + 1024 * 1024)  # PCM at the duration limit, plus room for the form
 
     def auth(conn, query=False):
         header = conn.headers.get("authorization", "")
@@ -68,5 +167,68 @@ def create_app(transport=None):
                 return False
         backends = {k: dict(ok=await probe(k), model=models[k]) for k in ("asr",)}
         return dict(status="ok" if backends["asr"]["ok"] else "down", version="0.1.0", backends=backends)
+
+    @app.get("/v1/capabilities")
+    async def capabilities(request: Request):
+        auth(request)
+        return dict(contract="0.7", modes=list(MODES), listen=dict(available=False, speakers=False, speaker_model=None),
+                    speeds=["accurate"], languages=["auto", "en", "zh"], max_audio_seconds=limit,
+                    max_dictionary_terms=500, audio_formats=["wav"])
+
+    async def process(opts, pcm, start, decode_ms):
+        if opts.speed == "fast":
+            raise Fault(400, "unsupported_option", "This host has no fast speech model.")
+        warnings = []
+        raw, language = "", opts.language
+        timings = dict(decode=decode_ms, asr=0)
+        if pcm and pcm.count(0) != len(pcm):
+            t = time.monotonic()
+            data = {"model": models["asr"]}
+            if opts.language != "auto":
+                data["language"] = opts.language
+            if opts.dictionary:
+                data["prompt"] = ", ".join(item.term for item in opts.dictionary)
+            try:
+                r = await app.state.client.post(urls["asr"] + "/v1/audio/transcriptions", data=data,
+                                                files={"file": ("audio.wav", wav(pcm), "audio/wav")})
+                if r.status_code == 503:
+                    raise Fault(503, "backend_unavailable", "Recognizer is unavailable.")
+                r.raise_for_status()
+                body = r.json()
+                raw = body["text"]
+                if not isinstance(raw, str):
+                    raise ValueError
+                if "<asr_text>" in raw and raw.startswith("language "):
+                    prefix, raw = raw.split("<asr_text>", 1)
+                    language = {"English": "en", "Chinese": "zh"}.get(prefix[9:].strip(), language)
+                raw = raw.strip()
+                if isinstance(body.get("language"), str):
+                    language = body["language"]
+            except httpx.RequestError:
+                raise Fault(503, "backend_unavailable", "Recognizer could not be reached.") from None
+            except (httpx.HTTPStatusError, ValueError, KeyError, TypeError):
+                raise Fault(502, "asr_failed", "Recognizer returned an invalid response.") from None
+            timings["asr"] = round((time.monotonic()-t)*1000)
+            if language == "auto":
+                warnings.append("language_uncertain")
+        timings["total"] = round((time.monotonic()-start)*1000)
+        return dict(request_id=opts.request_id, mode=opts.mode, raw=raw, text=raw, language=language,
+                    warnings=warnings, timings_ms=timings, models=dict(asr=models["asr"]))
+
+    @app.post("/v1/dictate")
+    async def dictate(request: Request):
+        auth(request)
+        start = time.monotonic()
+        try:
+            async with request.form(max_files=1, max_fields=1) as form:
+                audio = form.get("audio")
+                if not isinstance(audio, UploadFile):
+                    raise invalid()
+                opts = options(json.loads(form.get("options", "{}")))
+                t = time.monotonic()
+                pcm = b"" if audio.size == 0 else await decode(audio, limit)
+                return await process(opts, pcm, start, round((time.monotonic()-t)*1000))
+        except (ValueError, TypeError, HTTPException):
+            raise invalid() from None
 
     return app

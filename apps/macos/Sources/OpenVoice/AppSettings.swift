@@ -38,14 +38,22 @@ final class AppSettings: ObservableObject {
         URL(string: hostBaseURL).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(string: Self.defaultHostBaseURL)!
     }
 
+    /// The key that starts and stops dictation. Left Option by default:
+    /// every Mac keyboard has one.
+    @Published var transcribeHotkey: HotkeyOption {
+        didSet { UserDefaults.standard.set(transcribeHotkey.rawValue, forKey: Keys.transcribeHotkey) }
+    }
+
     private enum Keys {
         static let appLanguage = "appLanguage"
         static let hostBaseURL = "hostBaseURL"
+        static let transcribeHotkey = "transcribeHotkey"
     }
 
     private init() {
         let defaults = UserDefaults.standard
         appLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .english
         hostBaseURL = defaults.string(forKey: Keys.hostBaseURL) ?? Self.defaultHostBaseURL
+        transcribeHotkey = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
     }
 }

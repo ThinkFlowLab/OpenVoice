@@ -16,6 +16,9 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         /// The sentence being spoken so far, about every 0.6 s.
         case partial(String)
         case speechEnd
+        /// What sounded like speech was too short or quiet to be a sentence;
+        /// no transcript follows.
+        case speechDropped
         /// The finished sentence's transcript.
         case transcript(String)
         /// One sentence failed; the session goes on.
@@ -161,6 +164,8 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
             deliver(.partial(object["text"] as? String ?? ""))
         case "speech_end":
             deliver(.speechEnd)
+        case "speech_dropped":
+            deliver(.speechDropped)
         case "final":
             let result = object["result"] as? [String: Any]
             deliver(.transcript(result?["text"] as? String ?? ""))
@@ -176,7 +181,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         case "done":
             finish(.done)
         default:
-            break  // speech_dropped, transcript: not used yet
+            break  // transcript: not used yet
         }
     }
 

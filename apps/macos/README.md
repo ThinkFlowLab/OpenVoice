@@ -3,7 +3,29 @@
 A native SwiftUI menu bar app: the macOS client of the local host
 (`host/`). It talks to the host's API on `http://127.0.0.1:8765`.
 
-Status: a menu bar app skeleton. Dictation arrives in the next client PRs.
+## Use
+
+Start the host first (see `host/README.md`). Then, in any app, tap Left
+Option and speak: each sentence is pasted at the cursor when you pause, and
+OpenVoice keeps listening. Tap Left Option again, or press Esc, to stop; it
+also stops after 8 seconds without speech. The menu bar icon shows the
+state, and its menu any error.
+
+A tap is the key pressed and released on its own within half a second:
+Option shortcuts such as ⌥2 or ⌥-click don't start dictation. What the
+clipboard held, text, images or files, is put back after each paste.
+
+## Permissions
+
+macOS asks for each one the first time it is needed. If a hotkey or a paste
+does nothing, check them in System Settings → Privacy & Security, then quit
+and reopen OpenVoice.
+
+| Permission | What for |
+| --- | --- |
+| Microphone | Streaming your voice to the host |
+| Input Monitoring | Seeing the hotkey while another app is focused |
+| Accessibility | Pasting at the cursor (posting ⌘V) |
 
 ## Build and run
 

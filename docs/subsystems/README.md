@@ -4,42 +4,42 @@ One doc per subsystem, grouped by the layers in the [architecture overview](../a
 
 ## Endpoints
 
-| Doc | Covers | Release |
+| Doc | Covers | Milestone |
 | --- | --- | --- |
-| [Voice Sessions](voice-sessions.md) | Capture, interrupt, return results | v0.1 |
-| [Paired Executor](paired-executor.md) | Scoped actions on a paired device | v1.0 |
+| [Voice Sessions](voice-sessions.md) | Capture, interrupt, return results | Listen |
+| [Paired Executor](paired-executor.md) | Scoped actions on a paired device | Converse |
 
 ## Personal Host · voice processing
 
-| Doc | Covers | Release |
+| Doc | Covers | Milestone |
 | --- | --- | --- |
-| [ASR Pipeline](asr-pipeline.md) | Recognize, clean up, insert | v0.1 |
-| [Speaker Labels](speaker-labels.md) | Diarization and voiceprint enrolment | v0.2 |
-| [TTS Director](tts-director.md) | Expressive TTS with an LLM director | v0.3 |
-| [Full-Duplex](full-duplex.md) | Barge-in, rewind, resume | v1.0 |
+| [ASR Pipeline](asr-pipeline.md) | Recognize, clean up, insert | Listen |
+| [Speaker Labels](speaker-labels.md) | Diarization and voiceprint enrolment | Meetings |
+| [TTS Director](tts-director.md) | Expressive TTS with an LLM director | Speak |
+| [Full-Duplex](full-duplex.md) | Barge-in, rewind, resume | Converse |
 
 ## Personal Host · context & memory
 
-| Doc | Covers | Release |
+| Doc | Covers | Milestone |
 | --- | --- | --- |
-| [Knowledge Base](knowledge-base.md) | Lexicon, local index and retrieval | v0.1 |
-| [Storage](storage.md) | SQLite memory, job state, audio files | v0.1 |
+| [Knowledge Base](knowledge-base.md) | Lexicon, local index and retrieval | Listen |
+| [Storage](storage.md) | SQLite memory, job state, audio files | Listen |
 
 ## Personal Host · agent orchestration
 
-| Doc | Covers | Release |
+| Doc | Covers | Milestone |
 | --- | --- | --- |
-| [Translation](translation.md) | Real-time translation | v0.1 |
-| [MCP Tools](mcp-tools.md) | MCP tools that ask before acting | v0.1 |
-| [Durable Jobs](durable-jobs.md) | Queue, resume, cancel | v0.1 |
-| [Provider Router](provider-router.md) | Local or cloud, per-stage consent | v0.1 |
-| [Device Registry](device-registry.md) | Pairing, grants, revocation | v1.0 |
+| [Translation](translation.md) | Real-time translation | Listen |
+| [MCP Tools](mcp-tools.md) | MCP tools that ask before acting | Listen |
+| [Durable Jobs](durable-jobs.md) | Queue, resume, cancel | Listen |
+| [Provider Router](provider-router.md) | Local or cloud, per-stage consent | Listen |
+| [Device Registry](device-registry.md) | Pairing, grants, revocation | Converse |
 
 ## Inference
 
-| Doc | Covers | Release |
+| Doc | Covers | Milestone |
 | --- | --- | --- |
-| [Model Workers](model-workers.md) | ASR, LLM, TTS and vision workers | v0.1 |
-| [Cloud Provider](cloud-provider.md) | Optional cloud, selected content only | v0.1 |
+| [Model Workers](model-workers.md) | ASR, LLM, TTS and vision workers | Listen |
+| [Cloud Provider](cloud-provider.md) | Optional cloud, selected content only | Listen |
 
-The end-to-end design for handoff is in [cross-device-handoff](../cross-device-handoff.md) (v1.0).
+The end-to-end design for handoff is in [cross-device-handoff](../cross-device-handoff.md) (Converse).

@@ -53,7 +53,7 @@ def test_health_down(monkeypatch):
 def test_dictate(backend):
     with connect(backend) as c:
         caps = c.get("/v1/capabilities").json()
-        assert caps["contract"] == "0.7" and caps["modes"] == ["transcribe"] and caps["audio_formats"] == ["wav"]
+        assert caps["contract"] == "0.7" and caps["modes"] == ["transcribe"] and caps["audio_formats"] == ["wav", "m4a", "webm", "mp3"]
         assert not caps["listen"]["available"] and caps["speeds"] == ["accurate"]
         opts = {"dictionary": [{"term": "OpenVoice", "aliases": ["open voice"]}], "language": "en"}
         result = post(c, opts).json()
@@ -116,6 +116,17 @@ def test_a_slow_upload_times_out(backend, monkeypatch):
     monkeypatch.setattr(app_module, "UPLOAD_SECONDS", 0.3)
     status, code, read = upload(create_app(backend[0]), pieces=10, pause=0.1)
     assert (status, code) == (408, "upload_timeout") and read < 6
+
+
+def test_compressed_upload(backend):
+    import subprocess
+    encoded = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-f", "mp3", "pipe:1"],
+        input=wav(b"\0\x40" * 8000), capture_output=True, check=True).stdout
+    with connect(backend) as c:
+        assert post(c, data=encoded).json()["text"] == "um hi there"
+        assert b"RIFF" in backend[1][0].content  # the speech model always gets WAV
+
 
 def test_silence_and_bad_forms(backend):
     with connect(backend) as c:

@@ -176,6 +176,11 @@ components:
           type: array
           maxItems: 500
           items: { $ref: "#/components/schemas/DictTerm" }
+        replacements:
+          type: array
+          maxItems: 500
+          description: "The user's shortcuts. Applied in transcribe, polish and translate; not in respond. raw keeps what was said."
+          items: { $ref: "#/components/schemas/Replacement" }
         context: { $ref: "#/components/schemas/AppContext" }
     Turn:
       type: object
@@ -194,6 +199,14 @@ components:
           type: array
           maxItems: 10
           items: { type: string, maxLength: 100 }
+    Replacement:
+      type: object
+      required: [say, write]
+      additionalProperties: false
+      description: "Whenever say is heard as whole words (any case), write is written instead"
+      properties:
+        say: { type: string, minLength: 1, maxLength: 100, example: btw }
+        write: { type: string, minLength: 1, maxLength: 2000, example: by the way }
     AppContext:
       type: object
       additionalProperties: false

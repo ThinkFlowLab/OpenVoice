@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 
 from ..options import Options, Turn
-from . import chinese, respond, tidy, unfill
+from . import chinese, respond, text_call, tidy, unfill
 
 
 @pytest.mark.parametrize("raw, clean", [
@@ -49,3 +49,17 @@ def test_the_date_is_given_only_for_time_questions():
                     "Make it a one-day trip plan.", "现在帮我写一封邮件。"):
         assert today not in ask(request), request
     assert today in ask("And after that?", [Turn(role="user", content="What day is it?"), Turn(role="assistant", content="Monday.")])
+
+
+URL = {"open_url": {"type": "object", "properties": {"url": {"type": "string"}}}}
+
+
+@pytest.mark.parametrize("text,call", [
+    ('open_url("https://a.org")', ("open_url", {"url": "https://a.org"})),
+    ('open_url{"url": "https://a.org"}', ("open_url", {"url": "https://a.org"})),
+    ("open_url(url='https://a.org')", ("open_url", {"url": "https://a.org"})),
+    ('Sure: open_url("https://a.org")', None),            # prose around it: an answer, not a call
+    ('delete_all("x")', None),                              # not an offered tool
+])
+def test_text_call(text, call):
+    assert text_call(text, URL) == call

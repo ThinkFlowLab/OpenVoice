@@ -151,7 +151,7 @@ Response: `200 DictateResult`, or an error as above. This is the whole MVP: reco
 ### Respond mode, streaming and follow-ups
 
 - **`mode: "respond"`** on `/v1/dictate`: the spoken request is answered or carried out, or the selected text is rewritten.
-  - With tools enabled (`OPENVOICE_TOOLS=1` on the host, off by default because the query leaves the device), the model may call `get_weather` (wttr.in) and `web_search` (Wikipedia API; set `OPENVOICE_CONTACT` to a project URL or email, as Wikimedia's robot policy asks). `GET /v1/capabilities` reports `tools.enabled`.
+  - With tools enabled (`OPENVOICE_TOOLS=1` on the host, off by default because the query leaves the device), the model may call `get_weather` (wttr.in) and `web_search` (Wikipedia API; set `OPENVOICE_CONTACT` to a project URL or email, as Wikimedia's robot policy asks). They are not offered when the request has `context.selected_text`, so the model cannot copy the selection into a lookup. Lookups use the system proxy if one is set. `GET /v1/capabilities` reports `tools.enabled`.
   - With MCP servers configured (`OPENVOICE_MCP`, see below), their tools are offered too.
   - Options: `output_language` (optional reply language) and `context.selected_text` (text the request is about).
   - The result adds `tool_calls: [{name, arguments, ms, approved?}]`; `approved` is present for actions that needed confirmation. If no answer is produced, `text` is empty and the warning is `respond_failed`.

@@ -42,6 +42,14 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate {
     /// "Socket is not connected" error; a few milliseconds of leading
     /// audio is harmless to lose.
     private var isOpen = false
+    /// Set once the "done" event has been handled — the host closes the
+    /// socket right after sending it (confirmed: a plain WebSocket close,
+    /// code 1000), so the *next* receive() in the loop fails with "Socket
+    /// is not connected". Without this guard, that spurious failure fired
+    /// a .connectionError right after the correct .done, stomping
+    /// DictationController's status back from .idle to .error every single
+    /// time a session ended normally — not a real connection problem.
+    private var isDone = false
 
     init(mode: DictationMode, targetLanguage: String?, onEvent: @escaping (Event) -> Void) {
         self.usesAnswerSlot = mode == .translate || mode == .respond
@@ -98,9 +106,8 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
-            onEvent(.connectionError(error.localizedDescription))
-        }
+        guard !isDone, let error else { return }
+        onEvent(.connectionError(error.localizedDescription))
     }
 
     func sendAudio(_ data: Data) {
@@ -130,15 +137,18 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate {
 
     private func receiveLoop() {
         task?.receive { [weak self] result in
-            guard let self else { return }
+            guard let self, !self.isDone else { return }
             switch result {
             case .failure(let error):
+                guard !self.isDone else { return }
                 self.onEvent(.connectionError(error.localizedDescription))
             case .success(let message):
                 if case .string(let text) = message {
                     self.handle(text)
                 }
-                self.receiveLoop()
+                if !self.isDone {
+                    self.receiveLoop()
+                }
             }
         }
     }
@@ -174,6 +184,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate {
             let message = (obj["error"] as? [String: Any])?["message"] as? String ?? "Unknown error."
             onEvent(.utteranceError(utterance: utterance, message: message))
         case "done":
+            isDone = true
             onEvent(.done)
         default:
             break  // speech_dropped, transcript, confirm, reset, tool, delta — not used by transcribe/translate yet

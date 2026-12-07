@@ -11,16 +11,18 @@ Guidance for agents working in this repo.
   (CI checks this).
 - Local First: no voice data or personal knowledge leaves the device
   unless the user opts in to a cloud provider for that stage.
-- Releases follow the release plan in `README.md`:
-  - v0.1.0 Listen (macOS): voice input, filler clean-up, translation,
+- Every commit on `main` that passes CI is released as `0.1.N`.
+  Features are planned as milestones in the `README.md` release plan:
+  - Listen (macOS): voice input, filler clean-up, translation,
     summary, local knowledge base, hands-free listening, voice answers
     (text output) and MCP tools that ask before acting.
-  - v0.2.0 Meetings: diarization and minutes; adds Windows and
+  - Meetings: diarization and minutes; adds Windows and
     HarmonyOS.
-  - v0.3.0 Speak: TTS and expressive reading.
-  - v0.4.0 See: multimodal input.
-  - v1.0.0 Converse: full-duplex barge-in and cross-device handoff.
-- Do not build TTS into v0.1.0 or v0.2.0 code paths, or full duplex
-  into anything before v1.0.0.
+  - Speak: TTS and expressive reading.
+  - See: multimodal input.
+  - Converse: full-duplex barge-in and cross-device handoff.
+- Work for a later milestone may land early, but only behind a Labs
+  switch that is off by default. TTS stays behind it until Speak, and
+  full duplex until Converse.
 - MCP tools that change anything must ask the user first. Speaker labels
   are advisory and never authorize an action.

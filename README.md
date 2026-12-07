@@ -132,6 +132,67 @@ A voice input method: speak instead of type, in any app.
 
 Platforms: macOS on Apple Silicon first; Windows and HarmonyOS next.
 
+### Meetings
+
+Keep up with a meeting while it is still happening.
+
+- **Live meeting transcription** from the microphone and system audio,
+  with bilingual captions.
+- **Speaker diarization.** Label who said what across the whole
+  meeting, and enrol voices (with consent) so labels show names. Labels
+  are advisory and never authorise an action.
+- **Live summary.** A rolling topic list that updates as the discussion
+  moves.
+- **Minutes.** Topics, decisions, action items, owners and due dates
+  when the meeting ends. Each item links back to the moment it was
+  said, and owners stay blank unless someone was clearly named.
+- **Meeting memory.** Approved minutes are saved to the local knowledge
+  base, so you can ask questions across past meetings.
+- **Audio and video files.** Transcribe and summarize recordings you
+  already have.
+- **Consent first.** A visible recording indicator, plus a reminder to
+  get participants' consent before meeting mode starts.
+
+### Speak
+
+The agent reads to you in a natural, fitting voice.
+
+- **Expressive reading** of audiobooks (EPUB, TXT), news, articles,
+  papers and email, with tone suited to headlines, body text, quotes
+  and dialogue.
+- **Read anything.** Read the current selection or a web page aloud.
+- **Listening controls.** Speed, voice, paragraph navigation and resume
+  from where you stopped, including after a restart.
+- **Scheduled briefings** from news feeds, paper subscriptions or email
+  digests that you authorize.
+- **Spoken answers** to questions about your local knowledge base.
+- **Pronunciation from your lexicon**, so your names and terms are read
+  correctly.
+
+### See
+
+Voice combined with what is on your screen, so the agent understands
+what you mean.
+
+- **Multimodal input.** Combine speech with the screen, images and
+  video: “summarize this chart”, “reply to this email”, “what is wrong
+  in this screenshot?”.
+- **Context fusion.** Speech, the current app, the selection, what is on
+  screen and the local knowledge base form one request context, and
+  private context stays on local models.
+- **Smart completion.** Suggest how to finish a sentence or phrase as
+  you speak, drawn from your own writing and knowledge.
+- **Live intent.** Tell dictation, commands and questions apart as you
+  speak, then route each to the right action or tool.
+
+### Converse
+
+- **Full-duplex barge-in.** The agent listens while it speaks. Say
+  “stop”, “go back” or “what does that mean?” and it stops at once,
+  answers, then resumes.
+- **Cross-device handoff.** Continue long content on your phone from
+  where the desktop stopped.
+
 ## Docs
 
 - `docs/product-definition.md` — product definition, target users, architecture, roadmap (中文: `docs/product-definition.zh-CN.md`)

@@ -169,7 +169,7 @@ components:
           type: array
           maxItems: 20
           items: { $ref: "#/components/schemas/Turn" }
-        clean_up: { type: boolean, default: true, description: "translate: drop um, uh, ah, er, hmm, 呃, 嗯 and resolve spoken self-corrections (2 p.m. No, 3 p.m.) before translating" }
+        clean_up: { type: boolean, default: true, description: "translate: drop um, uh, ah, er, hmm, 呃, 嗯 (English and Chinese speech) and resolve spoken self-corrections (2 p.m. No, 3 p.m.) before translating" }
         style: { type: string, enum: [as_is, casual, neutral, formal], default: neutral }
         instructions: { type: string, maxLength: 2000 }
         dictionary:

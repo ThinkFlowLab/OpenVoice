@@ -13,14 +13,15 @@ Guidance for agents working in this repo.
   unless the user opts in to a cloud provider for that stage.
 - Every commit on `main` that passes CI is released as `0.1.N`.
   Features are planned as milestones in the `README.md` release plan:
-  - Listen (macOS): voice input, filler clean-up, translation,
+  - Listen: voice input, filler clean-up, translation,
     summary, local knowledge base, hands-free listening, voice answers
     (text output) and MCP tools that ask before acting.
-  - Meetings: diarization and minutes; adds Windows and
-    HarmonyOS.
+  - Meetings: diarization and minutes.
   - Speak: TTS and expressive reading.
   - See: multimodal input.
   - Converse: full-duplex barge-in and cross-device handoff.
+- Milestones are features, not platforms. macOS comes first; Windows
+  and HarmonyOS follow, starting with Listen; iOS and Android later.
 - Work for a later milestone may land early, but only behind a Labs
   switch that is off by default. TTS stays behind it until Speak, and
   full duplex until Converse.

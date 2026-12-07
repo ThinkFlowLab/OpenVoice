@@ -24,6 +24,7 @@ final class DictationController: ObservableObject {
 
     private let log = Logger(subsystem: "dev.openvoice.app", category: "dictation")
     private let injector = TextInjector()
+    private let overlay = OverlayWindowController.shared
     private var hotkey: HotkeyMonitor?
     private var escape: EscapeKeyMonitor?
     private var session: HostListenSession?
@@ -69,6 +70,7 @@ final class DictationController: ObservableObject {
         self.session = session
         self.streamer = streamer
         status = .listening
+        overlay.show(.listening)
         expire(after: Self.silenceTimeout) { $0.stop() }
     }
 
@@ -77,14 +79,17 @@ final class DictationController: ObservableObject {
         streamer?.stop()
         streamer = nil
         status = .finishing
+        overlay.show(.finishing)
         session?.stop()
         expire(after: Self.finishTimeout) { $0.fail(tr("The host didn't finish in time.", "Host 未能及时完成。")) }
     }
 
     private func handle(_ event: HostListenSession.Event) {
         switch event {
-        case .ready, .partial:
+        case .ready:
             break
+        case .partial(let text):
+            if status == .listening, !text.isEmpty { overlay.show(.live(text)) }
         case .speechStart:
             timer?.cancel()
         case .speechEnd, .speechDropped:
@@ -92,7 +97,16 @@ final class DictationController: ObservableObject {
             if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
         case .transcript(let text):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { injector.paste(text) }
+            guard !text.isEmpty else { break }
+            injector.paste(text)
+            // Then back to what the session is doing; `done` hides the card.
+            overlay.flash(.result(text), for: 2) { [weak self] in
+                switch self?.status {
+                case .listening: .listening
+                case .finishing: .finishing
+                default: nil
+                }
+            }
         case .sentenceFailed(let message):
             log.error("A sentence failed: \(message, privacy: .public)")
         case .failed(let message):
@@ -100,6 +114,7 @@ final class DictationController: ObservableObject {
         case .done:
             end()
             status = .idle
+            if !overlay.isFlashing { overlay.hide() }
         }
     }
 
@@ -107,6 +122,7 @@ final class DictationController: ObservableObject {
         log.error("Dictation failed: \(message, privacy: .public)")
         end()
         status = .error(message)
+        overlay.flash(.error(message), for: 4) { nil }
     }
 
     /// Releases the microphone and the session.

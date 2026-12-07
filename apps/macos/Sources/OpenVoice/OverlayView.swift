@@ -1,0 +1,75 @@
+import SwiftUI
+
+enum OverlayContent: Equatable {
+    case listening
+    /// The sentence being spoken so far (the host's partial text).
+    case live(String)
+    case finishing
+    /// A sentence's transcript, just pasted.
+    case result(String)
+    case error(String)
+}
+
+@MainActor
+final class OverlayState: ObservableObject {
+    @Published var content: OverlayContent = .listening
+}
+
+/// The card: fixed width, as tall as its content.
+struct OverlayView: View {
+    static let width: CGFloat = 400
+    /// Transparent space around the card, inside the window, so the card's
+    /// shadow is drawn whole. A window just the card's size cut the shadow
+    /// off in a straight line past the rounded corners.
+    static let shadowMargin: CGFloat = 24
+    static let windowWidth: CGFloat = width + 2 * shadowMargin
+
+    @ObservedObject var state: OverlayState
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                BrandIconView(size: 12)
+                Text("OpenVoice")
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            content
+        }
+        .padding(16)
+        .frame(width: Self.width, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(radius: 12)
+        .padding(Self.shadowMargin)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch state.content {
+        case .listening:
+            row("mic.fill", tr("Listening…", "正在聆听…"), .accentColor)
+        case .live(let text):
+            row("mic.fill", text, .accentColor, lines: 6)
+        case .finishing:
+            row("waveform", tr("Finishing…", "正在完成…"), .accentColor)
+        case .result(let text):
+            Text(text)
+                .lineLimit(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .error(let message):
+            row("exclamationmark.triangle.fill", message, .red, lines: 4)
+        }
+    }
+
+    private func row(_ icon: String, _ text: String, _ tint: Color, lines: Int = 2) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(tint)
+                .font(.title2)
+            Text(text)
+                .lineLimit(lines)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

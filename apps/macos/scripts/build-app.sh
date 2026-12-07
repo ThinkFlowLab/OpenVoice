@@ -48,6 +48,9 @@ elif [ -d "$RESOURCE_BUNDLE" ]; then
     cp -R "$RESOURCE_BUNDLE"/. "$APP_BUNDLE/Contents/Resources/"
 fi
 
+# The product mark, shared with the docs rather than copied into the sources.
+cp ../../docs/assets/openvoice-mark.svg "$APP_BUNDLE/Contents/Resources/"
+
 cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

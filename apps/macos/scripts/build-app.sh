@@ -69,6 +69,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>OpenVoice listens to the microphone to transcribe what you say, on this Mac.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

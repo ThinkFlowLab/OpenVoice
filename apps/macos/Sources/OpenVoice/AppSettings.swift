@@ -26,12 +26,26 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage) }
     }
 
+    /// The local host (host/sessions), started on this Mac; see host/README.md.
+    @Published var hostBaseURL: String {
+        didSet { UserDefaults.standard.set(hostBaseURL, forKey: Keys.hostBaseURL) }
+    }
+
+    static let defaultHostBaseURL = "http://127.0.0.1:8765"
+
+    /// hostBaseURL as a URL, or the default when the text isn't one.
+    var hostURL: URL {
+        URL(string: hostBaseURL).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(string: Self.defaultHostBaseURL)!
+    }
+
     private enum Keys {
         static let appLanguage = "appLanguage"
+        static let hostBaseURL = "hostBaseURL"
     }
 
     private init() {
         let defaults = UserDefaults.standard
         appLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .english
+        hostBaseURL = defaults.string(forKey: Keys.hostBaseURL) ?? Self.defaultHostBaseURL
     }
 }

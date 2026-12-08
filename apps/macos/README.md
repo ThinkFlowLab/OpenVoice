@@ -16,6 +16,11 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
 
 - **Vocabulary**: names and jargon the speech model should expect, sent as
   `options.dictionary`.
+- **History**: off until **Keep history** is turned on. Then what was
+  pasted, newest first; click an entry to expand it, or copy it. It stays
+  on this Mac, in `~/Library/Application Support/OpenVoice/history.json`
+  (the latest 200), left out of Time Machine backups; Clear, or turning
+  it off, deletes it. The menu shows the latest five under Recent.
 - **Settings**: the hotkey, how long a pause ends a sentence, the host URL,
   the permissions walkthrough and the app's language.
 

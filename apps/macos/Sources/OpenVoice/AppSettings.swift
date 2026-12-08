@@ -64,6 +64,12 @@ final class AppSettings: ObservableObject {
 
     /// Whether the permissions walkthrough was closed once; until then it
     /// opens at launch.
+    /// Whether History keeps what was dictated. Off by default: like the
+    /// host, the app stores nothing unless asked to.
+    @Published var keepHistory: Bool {
+        didSet { UserDefaults.standard.set(keepHistory, forKey: Keys.keepHistory) }
+    }
+
     @Published var hasCompletedOnboarding: Bool {
         didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
     }
@@ -79,6 +85,7 @@ final class AppSettings: ObservableObject {
         static let transcribeHotkey = "transcribeHotkey"
         static let endSilenceMs = "endSilenceMs"
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
+        static let keepHistory = "keepHistory"
     }
 
     private init() {
@@ -90,5 +97,6 @@ final class AppSettings: ObservableObject {
         let stored = defaults.object(forKey: Keys.endSilenceMs) as? Int ?? Self.defaultEndSilenceMs
         endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
         hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
+        keepHistory = defaults.bool(forKey: Keys.keepHistory)
     }
 }

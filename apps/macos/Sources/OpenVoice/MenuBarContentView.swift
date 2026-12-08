@@ -1,11 +1,12 @@
 import SwiftUI
 
 /// The menu bar dropdown: what dictation is doing (or the hotkey it waits
-/// for), Settings… and Quit.
+/// for), the latest results, Settings… and Quit.
 struct MenuBarContentView: View {
     @ObservedObject var controller: DictationController
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var permissions = Permissions.shared
+    @ObservedObject private var history = History.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -29,6 +30,29 @@ struct MenuBarContentView: View {
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 .foregroundStyle(.orange)
+            }
+
+            // History can grow long and the popover has a fixed size: without
+            // a ScrollView and a capped height, a long "Recent" list pushes
+            // Settings/Quit past the popover's edge, where they are clipped.
+            if !history.entries.isEmpty {
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(tr("Recent", "最近记录"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(history.entries.prefix(5)) { entry in
+                            Text(entry.text)
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                }
+                .frame(maxHeight: 180)
             }
 
             Divider()

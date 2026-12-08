@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The OpenVoice window's root view: one tabbed window instead of separate
-/// dialogs, so vocabulary and settings live in one place the user can move
-/// between without reopening anything.
+/// dialogs, so vocabulary, history and settings live in one place the user
+/// can move between without reopening anything.
 struct MainWindowView: View {
     var body: some View {
         // A TabView as a Window's root takes over the title bar with its tab
@@ -20,6 +20,9 @@ struct MainWindowView: View {
             TabView {
                 VocabularyView()
                     .tabItem { Label(tr("Vocabulary", "词库"), systemImage: "text.book.closed") }
+
+                HistoryView()
+                    .tabItem { Label(tr("History", "历史"), systemImage: "clock.arrow.circlepath") }
 
                 SettingsView()
                     .tabItem { Label(tr("Settings", "设置"), systemImage: "gearshape") }

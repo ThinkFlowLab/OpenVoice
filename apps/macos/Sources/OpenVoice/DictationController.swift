@@ -125,6 +125,7 @@ final class DictationController: ObservableObject {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { break }
             injector.paste(text)
+            History.shared.add(text)
             // Then back to what the session is doing; `done` hides the card.
             overlay.flash(.result(text), for: 2) { [weak self] in
                 switch self?.status {

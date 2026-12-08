@@ -103,7 +103,7 @@ struct SettingsView: View {
                 .foregroundStyle(.orange)
         }
         ForEach(HostSupervisor.Service.allCases) { service in
-            if let (text, color) = describe(supervisor.states[service] ?? .off) {
+            if let (text, color) = describe(service, supervisor.states[service] ?? .off) {
                 LabeledContent(service.label) {
                     HStack {
                         Text(text).foregroundStyle(color)
@@ -122,13 +122,16 @@ struct SettingsView: View {
     }
 
     /// A state's words and color; nil for one not worth a line.
-    private func describe(_ state: HostSupervisor.State) -> (String, Color)? {
+    private func describe(_ service: HostSupervisor.Service, _ state: HostSupervisor.State) -> (String, Color)? {
         switch state {
+        case .notDownloaded where service == .asrFast: (tr("Not installed: Model tab", "未安装：见「模型」标签页"), .orange)
         case .off: nil
-        case .starting: (tr("Starting…", "正在启动…"), .secondary)
+        case .starting where service == .host: (tr("Starting…", "正在启动…"), .secondary)
+        case .starting: (tr("Loading the model…", "正在加载模型…"), .secondary)
         case .running: (tr("Running", "运行中"), .green)
         case .external: (tr("Already running", "已在运行"), .green)
         case .notDownloaded: (tr("Not downloaded", "未下载"), .orange)
+        case .installing: (tr("Installing…", "正在安装…"), .secondary)
         case .failed(let why): (tr("Couldn't start: ", "无法启动：") + why, .red)
         }
     }

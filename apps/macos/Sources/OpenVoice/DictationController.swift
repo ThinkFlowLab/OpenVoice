@@ -80,7 +80,8 @@ final class DictationController: ObservableObject {
         }
         sessionID += 1
         let id = sessionID
-        let session = HostListenSession(hostBaseURL: settings.hostURL, endSilenceMs: settings.endSilenceMs) { [weak self] event in
+        let session = HostListenSession(hostBaseURL: settings.hostURL, endSilenceMs: settings.endSilenceMs,
+                                        dictionary: Vocabulary.shared.words) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }

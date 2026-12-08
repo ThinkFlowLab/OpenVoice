@@ -12,8 +12,12 @@ also stops after 8 seconds without speech. A card near the bottom of the
 screen shows what it hears and what it pasted; the menu bar icon and its
 menu show the state and any error.
 
-Settings (menu bar → Settings…): the hotkey, how long a pause ends a
-sentence, the host URL and the app's language.
+The OpenVoice window (menu bar → Settings…) has a tab for each area:
+
+- **Vocabulary**: names and jargon the speech model should expect, sent as
+  `options.dictionary`.
+- **Settings**: the hotkey, how long a pause ends a sentence, the host URL,
+  the permissions walkthrough and the app's language.
 
 The host URL can be http, https, ws or wss; https and wss connect over TLS.
 A host that isn't on this Mac (not `localhost`, `127.x.x.x` or `::1`)

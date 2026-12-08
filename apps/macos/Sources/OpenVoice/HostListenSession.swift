@@ -59,12 +59,18 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     /// Connects at once; `ready` follows when the host accepted the session.
     /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
-    init(hostBaseURL: URL, endSilenceMs: Int, onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
+    /// `dictionary`: words the speech model should expect (at most 500).
+    init(hostBaseURL: URL, endSilenceMs: Int, dictionary: [String],
+         onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
+        var options: [String: Any] = ["mode": "transcribe", "language": "auto"]
+        if !dictionary.isEmpty {
+            options["dictionary"] = dictionary.map { ["term": $0] }
+        }
         let start: [String: Any] = [
             "type": "start",
             "audio": ["encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1],
-            "options": ["mode": "transcribe", "language": "auto"],
+            "options": options,
             "vad": ["model": "silero", "end_silence_ms": endSilenceMs, "partials": true],
         ]
         let data = try! JSONSerialization.data(withJSONObject: start)

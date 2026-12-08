@@ -62,6 +62,12 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(endSilenceMs, forKey: Keys.endSilenceMs) }
     }
 
+    /// Whether the permissions walkthrough was closed once; until then it
+    /// opens at launch.
+    @Published var hasCompletedOnboarding: Bool {
+        didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
+    }
+
     /// The host's accepted range and default for `vad.end_silence_ms`.
     static let endSilenceRange = 200...2000
     static let defaultEndSilenceMs = 512
@@ -72,6 +78,7 @@ final class AppSettings: ObservableObject {
         static let approvedRemoteHost = "approvedRemoteHost"
         static let transcribeHotkey = "transcribeHotkey"
         static let endSilenceMs = "endSilenceMs"
+        static let hasCompletedOnboarding = "hasCompletedOnboarding"
     }
 
     private init() {
@@ -82,5 +89,6 @@ final class AppSettings: ObservableObject {
         transcribeHotkey = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
         let stored = defaults.object(forKey: Keys.endSilenceMs) as? Int ?? Self.defaultEndSilenceMs
         endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
+        hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
     }
 }

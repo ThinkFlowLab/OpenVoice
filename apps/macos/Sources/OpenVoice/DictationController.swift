@@ -35,14 +35,25 @@ final class DictationController: ObservableObject {
     private var streamer: PCMStreamer?
     private var timer: Task<Void, Never>?
     private var hotkeyChange: AnyCancellable?
+    private var inputMonitoringChange: AnyCancellable?
 
     init() {
-        Permissions.requestMissing()
         // A new hotkey takes effect at once, without a relaunch.
-        hotkeyChange = AppSettings.shared.$transcribeHotkey.sink { [weak self] option in
-            self?.hotkey?.invalidate()
-            self?.hotkey = HotkeyMonitor(option: option) { [weak self] in self?.toggle() }
+        hotkeyChange = AppSettings.shared.$transcribeHotkey.sink { [weak self] _ in
+            // @Published fires before the property changes: read it after.
+            DispatchQueue.main.async { self?.watchKeys() }
         }
+        // So does Input Monitoring: monitors made before it was granted
+        // see nothing until they are made again.
+        inputMonitoringChange = Permissions.shared.$inputMonitoring.dropFirst().filter { $0 }.sink { [weak self] _ in
+            self?.watchKeys()
+        }
+    }
+
+    private func watchKeys() {
+        hotkey?.invalidate()
+        hotkey = HotkeyMonitor(option: AppSettings.shared.transcribeHotkey) { [weak self] in self?.toggle() }
+        escape?.invalidate()
         escape = EscapeKeyMonitor { [weak self] in
             if self?.status == .listening { self?.stop() }
         }

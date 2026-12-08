@@ -5,6 +5,7 @@ import SwiftUI
 struct MenuBarContentView: View {
     @ObservedObject var controller: DictationController
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var permissions = Permissions.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -18,6 +19,17 @@ struct MenuBarContentView: View {
             }
             .padding([.horizontal, .top])
             .padding(.bottom, 8)
+
+            // A permission missing or revoked would otherwise leave the
+            // hotkey or the paste doing nothing, with no hint why.
+            if !permissions.missing.isEmpty {
+                Divider()
+                MenuRow(title: "⚠︎ " + tr("Missing permission: ", "缺少权限：") + permissions.missing.joined(separator: ", ")) {
+                    openWindow(id: "onboarding")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .foregroundStyle(.orange)
+            }
 
             Divider()
 
@@ -37,6 +49,7 @@ struct MenuBarContentView: View {
             .padding(.vertical, 6)
         }
         .frame(width: 320)
+        .onAppear { permissions.refresh() }
     }
 
     /// When idle, a row for the hotkey: an icon and the mode on the left, the

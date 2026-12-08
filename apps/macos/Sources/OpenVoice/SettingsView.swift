@@ -4,6 +4,7 @@ import SwiftUI
 /// rest from the next dictation session.
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.openWindow) private var openWindow
     /// The Host URL being typed: saved on Return or when the field loses
     /// focus, if it is a host URL; one not on this Mac is confirmed first.
     @State private var hostDraft = AppSettings.shared.hostBaseURL
@@ -75,6 +76,17 @@ struct SettingsView: View {
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
                 Text(hostCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(tr("Permissions", "权限")) {
+                Button(tr("Check system permissions…", "检查系统权限…")) {
+                    openWindow(id: "onboarding")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                Text(tr("Opens the Microphone / Input Monitoring / Accessibility permission walkthrough.",
+                        "打开麦克风 / 输入监控 / 辅助功能权限引导。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -10,12 +10,16 @@ struct OpenVoiceApp: App {
         MenuBarExtra {
             MenuBarContentView(controller: controller)
         } label: {
-            Image(systemName: statusSymbol)
+            MenuBarIcon(symbol: statusSymbol)
         }
         .menuBarExtraStyle(.window)
 
         Window("OpenVoice", id: "settings") {
             MainWindowView()
+        }
+
+        Window(tr("OpenVoice Permissions", "OpenVoice 权限"), id: "onboarding") {
+            OnboardingView()
         }
     }
 
@@ -26,5 +30,23 @@ struct OpenVoiceApp: App {
         case .finishing: return "waveform"
         case .error: return "exclamationmark.triangle"
         }
+    }
+}
+
+/// The menu bar icon. Unlike the dropdown's content, which is built only
+/// when clicked, it is drawn at launch: the one reliable place to open the
+/// permissions walkthrough on first launch.
+private struct MenuBarIcon: View {
+    let symbol: String
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: symbol)
+            .task {
+                if !AppSettings.shared.hasCompletedOnboarding {
+                    openWindow(id: "onboarding")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
     }
 }

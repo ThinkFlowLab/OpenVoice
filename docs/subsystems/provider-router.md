@@ -4,7 +4,7 @@ Status: Listen milestone, on `main`. Code: `host/router/__init__.py`.
 
 **Owns:** which server and model serve each stage. **Used by:** [voice-sessions](voice-sessions.md), which calls the routes and probes them for `GET /v1/health`.
 
-Each stage goes to one local OpenAI-compatible server, read from the environment so a model can be swapped without code changes:
+Each stage goes to one OpenAI-compatible server. The defaults use loopback, and environment settings can override the server and model.
 
 | Stage | Settings | Default |
 |---|---|---|
@@ -14,6 +14,6 @@ Each stage goes to one local OpenAI-compatible server, read from the environment
 | `mt` (translation) | `OPENVOICE_MT_URL`, `OPENVOICE_MT_MODEL` | the `llm` route |
 
 - **Health:** `asr` down makes the host `down`; `llm` down makes it `degraded`, because transcription still works. A separate `mt` route is probed too.
-- **Local only:** model servers are called without any proxy (`trust_env=False`); only the opt-in built-in lookups go to the internet.
+- **Local by default.** Model requests ignore environment proxy settings (`trust_env=False`). A non-loopback `OPENVOICE_*_URL` can send the stage's audio or text off the device. Under Local First, configure an off-device server only with the user's opt-in for that stage.
 
-Every route is local; no cloud provider is wired in yet. Routing by language, capability or privacy, and per-stage cloud opt-in ([cloud-provider](cloud-provider.md)), will build on this table.
+The dedicated [cloud provider](cloud-provider.md) and its per-stage consent controls are planned. Routing by language, capability or privacy will build on this table.

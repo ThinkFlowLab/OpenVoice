@@ -11,7 +11,7 @@ Machine-readable form of the HTTP part: [`openapi.yaml`](openapi.yaml). The one 
 1. **Never lose what the user said.** If polishing fails, the host still returns the raw transcript (`text = raw`, plus a warning). If recognition fails, it returns an error, and the app keeps the audio for retry.
 2. **Thin apps.** Prompts, the dictionary merge and model choice live in the host. Apps send audio plus context and insert `text`.
 3. **Context is opt-in.** Every context field is optional. Apps send only what the user allowed (for example, no surrounding text unless the user turned it on).
-4. **No storage by default.** The host keeps no audio or text after the response. Logs hold ids, sizes, timings and error codes, never content.
+4. **No persistent history.** Multipart uploads can use temporary files, and finished `/v1/dictate` results are cached in memory for retries. See [storage](subsystems/storage.md) for retention and cleanup. Logs hold ids, sizes, timings and error codes, never content.
 5. **Versioned and additive.** All paths start with `/v1`. New fields may appear in v0.x; clients ignore unknown fields. A breaking change means `/v2`.
 
 ## Auth
@@ -165,8 +165,8 @@ Response: `200 DictateResult`, or an error as above. This is the whole MVP: reco
 - **Servers:** `OPENVOICE_MCP` names a JSON file in the common `mcpServers` format: stdio `{"command", "args", "env"?, "cwd"?}` or streamable HTTP `{"url", "headers"?}`. See `host/mcp.example.json` and the example server `host/mcp_servers/mac.py`. A server that fails to start is skipped with a warning.
   - Tools keep their own names; when two servers share a name, the later one is called `server__tool`.
   - `GET /v1/capabilities` lists them in `tools.mcp`.
-- **Which tools ask first:** a tool runs straight away if it declares `readOnlyHint`. Any other tool sends a `confirm` event and waits.
-  - Per server, `"confirm"` is `"auto"` (the default, as above) or `"always"` (every tool of that server asks first, read-only or not). There is no way to turn asking off: any other value is ignored with a warning in the host log, and the server keeps `"auto"`.
+- **Which tools ask first:** with `"confirm": "auto"` (the default), the host trusts the server's `readOnlyHint`. A tool marked read-only runs without a prompt. Other tools send a `confirm` event and wait.
+  - Set `"confirm": "always"` to prompt for every call to that server, even if its annotations mark the tool read-only. Unsupported values log a warning and fall back to `"auto"`.
 - **Answering:**
   - `POST /v1/confirm` with `{"id", "approve": true|false}`.
   - In a listening session, `{"type": "confirm", "id", "approve"}`, or simply say yes or no.

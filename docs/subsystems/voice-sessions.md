@@ -33,8 +33,8 @@ The text model answers the request, or rewrites `context.selected_text`, streami
 ## Invariants
 
 - **Never lose what was said** (reference.md, principle 1): `raw` is always returned; later stages fall back to it.
-- **Nothing is stored** ([storage](storage.md)). A finished result is held in memory for 10 minutes (at most 1,000) by `request_id`, only so a client can retry after a dropped connection without a second recognition.
+- **No persistent history.** An HTTP `/v1/dictate` result can be replayed from the in-memory cache for up to 10 minutes by `request_id`. Multipart uploads can use temporary files. See [storage](storage.md) for retention and cleanup.
 - **Logs hold names, sizes, timings and error types, never content.**
 - **Loopback by default.** Without `OPENVOICE_TOKEN` the host refuses to listen beyond `127.0.0.1` and refuses other web pages' origins (DNS rebinding), because any page the user opens can reach localhost.
 - **Interrupt** is closing the connection: an HTTP stream or the socket. The model request is cancelled with it.
-- **Limits:** `OPENVOICE_MAX_SESSIONS` concurrent requests or sessions (429 above), and the request body is cut off at the audio limit or after 60 s of upload (`408 upload_timeout`) before multipart parsing writes it to disk.
+- **Limits:** `OPENVOICE_MAX_SESSIONS` limits concurrent requests or sessions (429 above). The host enforces a request-body byte cap and a 60 s upload timeout (`408 upload_timeout`) as the multipart parser reads the body.

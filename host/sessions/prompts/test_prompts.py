@@ -3,7 +3,8 @@ from datetime import datetime
 import pytest
 
 from ..options import Options, Replacement, Term, Turn
-from . import accepted, chinese, corrected, needs_polish, replaced, respond, text_call, tidy, unfill
+from . import (accepted, chinese, corrected, needs_polish, numbers, replaced, respond, spoken_language, summarized, summary,
+               text_call, tidy, unfill, worth_summarizing)
 
 
 @pytest.mark.parametrize("raw, clean", [
@@ -151,3 +152,102 @@ def test_replacements(text, out):
     table = [Replacement(say=s, write=w) for s, w in [("btw", "by the way"), ("asap", "ASAP"), ("my email", "sam@example.com"),
                                                         ("我的邮箱", "sam@example.com"), ("open voice", "OpenVoice")]]
     assert replaced(text, table) == out
+
+
+# --- summarize mode ---
+
+def test_worth_summarizing_needs_40_words_or_80_han():
+    assert not worth_summarizing("one two three " * 13)  # 39 words
+    assert worth_summarizing("one two three four " * 10)  # 40 words
+    assert not worth_summarizing("交" * 79) and worth_summarizing("交" * 80)
+
+
+def test_summary_prompt_names_the_form_and_keeps_terms():
+    m = summary("long text", "bullets", [Term(term="OpenVoice")])
+    assert m[-1]["content"].endswith("long text") and "OpenVoice" in m[0]["content"] and "bullet" in m[0]["content"].lower()
+    assert "bullet" not in summary("long text", "paragraph")[0]["content"].lower()
+    assert "questions as questions" in m[0]["content"]  # a summary once answered "10 or 11?" with "10"
+    # mixed speech once lost "deadline" to 截止日期; told about Chinese, English dictations came back in Chinese
+    assert summary("这个 sprint 的 deadline 是周五，API 没 merge", "paragraph")[0]["content"].endswith(
+        "as spoken: sprint, deadline, API, merge.")
+    assert "English" not in summary("周五放假，导出 PDF 会崩溃。", "paragraph")[0]["content"]
+    assert "Chinese" not in m[0]["content"]
+
+
+SOURCE = "We moved delivery to Friday and the budget stays at 1,500 dollars, " * 3
+
+
+def test_summarized_accepts_a_shorter_faithful_summary():
+    assert summarized(SOURCE, "Delivery moves to Friday; budget stays 1500 dollars.")
+    mixed = "我们把 delivery 改到周五，预算还是一千五百，" * 6
+    assert summarized(mixed, "delivery 改到周五，预算不变。")  # Chinese with an English word stays Chinese
+
+
+@pytest.mark.parametrize("candidate", [
+    "Delivery moves to Friday; budget is 2000 dollars.",  # an invented number
+    SOURCE + " Extra.",  # not shorter
+    "交付改到周五，预算一千五百美元。",  # another language
+    "", "   ", None])
+def test_summarized_rejects(candidate):
+    assert not summarized(SOURCE, candidate)
+
+
+@pytest.mark.parametrize("source, candidate", [
+    ("It ships on the first of March and costs fifteen hundred dollars.", "Ships March 1, costs 1500 dollars."),
+    ("We need twenty-five chairs and two hundred and forty cups.", "25 chairs, 240 cups."),
+    ("文件超过五十页会崩溃，预算十五万，下个月一号开始，两个客户反馈。", "超过50页崩溃，预算150000，1号开始，2个客户。"),
+])
+def test_numbers_count_spelled_out_numbers(source, candidate):
+    assert numbers(candidate) <= numbers(source)
+
+
+def test_numbers_still_catch_a_changed_number():
+    assert not numbers("Budget 2000.") <= numbers("The budget is fifteen hundred.")
+    assert not numbers("预算160000") <= numbers("预算十五万")
+    assert numbers("costs 1,500, then 2,3") == {1500, 2, 3}  # only a thousands comma joins digits
+
+
+@pytest.mark.parametrize("source, candidate", [
+    ("The budget is 2 million dollars.", "Budget: 2 billion dollars."),
+    ("预算是3万元。", "预算3亿元。"),
+    ("We expect about fifty people.", "About a hundred people."),
+    ("会议定在二零二六年。", "会议在二零一六年。"),
+    ("Between five and ten people came.", "15 people came."),
+])
+def test_numbers_catch_a_changed_magnitude_or_a_sum(source, candidate):
+    assert not numbers(candidate) <= numbers(source)
+
+
+@pytest.mark.parametrize("source, candidate", [
+    ("Between five and ten people came.", "5 to 10 people came."),
+    ("Use rooms one, two and three.", "Rooms 1, 2 and 3."),
+    ("We meet at eleven thirty.", "Meet at 11:30."),
+    ("价格是一千五，另一个三百五，总共一万五。", "1500、350，共15000。"),
+    ("一百零五个人。", "105人。"),
+    ("Doors open at 09:00 and it costs 3.50.", "Opens 9:00, costs 3.5."),
+    ("It costs two million dollars.", "Costs 2 million dollars."),
+    ("a dozen eggs", "12 eggs"),
+    ("周三下午三点半开会。", "周三下午3:30开会。"),
+    ("We meet at half past three.", "Meet at 3:30."),
+])
+def test_numbers_accept_the_same_number_written_another_way(source, candidate):
+    assert numbers(candidate) <= numbers(source)
+
+
+@pytest.mark.parametrize("text, language", [
+    ("Um, so we meet on Friday and the budget is fine.", "en"),
+    ("嗯，我们周五见，预算不变。", "zh"),
+    ("我们把 delivery 改到周五。", "zh"),
+    ("Er kommt morgen und bringt das Buch mit.", None),  # German: "er" is "he", never a filler
+    ("Voy a la casa con mi madre.", None),
+    ("Er ist in Berlin, so wie immer.", None),  # German sharing "in" and "so" with English (review on #137)
+    ("Er is een probleem in de code.", None),  # Dutch sharing "is" and "in"; "er" is "there"
+    ("El problema no es grave, a veces pasa.", None),  # Spanish sharing "no" and "a"
+    ("Was ist das? Er will an die See, so wie letztes Jahr.", None),  # German "was", "will", "an"
+    ("Send it to me before Wednesday.", "en"),
+    ("Let's meet at the café on Friday, it would be fine with me.", None),  # accented letters: not sure, so auto
+    ("OK.", None),  # too short to tell
+    ("", None),
+])
+def test_spoken_language_from_the_transcript(text, language):
+    assert spoken_language(text) == language

@@ -169,13 +169,18 @@ components:
           type: array
           maxItems: 20
           items: { $ref: "#/components/schemas/Turn" }
-        clean_up: { type: boolean, default: true, description: "translate: drop um, uh, ah, er, hmm, 呃, 嗯 and resolve spoken self-corrections (2 p.m. No, 3 p.m.) before translating" }
+        clean_up: { type: boolean, default: true, description: "translate: drop um, uh, ah, er, hmm, 呃, 嗯 (English and Chinese speech) and resolve spoken self-corrections (2 p.m. No, 3 p.m.) before translating" }
         style: { type: string, enum: [as_is, casual, neutral, formal], default: neutral }
         instructions: { type: string, maxLength: 2000 }
         dictionary:
           type: array
           maxItems: 500
           items: { $ref: "#/components/schemas/DictTerm" }
+        replacements:
+          type: array
+          maxItems: 500
+          description: "The user's shortcuts. Applied in transcribe, polish and translate; not in respond. raw keeps what was said."
+          items: { $ref: "#/components/schemas/Replacement" }
         context: { $ref: "#/components/schemas/AppContext" }
     Turn:
       type: object
@@ -194,6 +199,14 @@ components:
           type: array
           maxItems: 10
           items: { type: string, maxLength: 100 }
+    Replacement:
+      type: object
+      required: [say, write]
+      additionalProperties: false
+      description: "Whenever say is heard as whole words (any case), write is written instead"
+      properties:
+        say: { type: string, minLength: 1, maxLength: 100, example: btw }
+        write: { type: string, minLength: 1, maxLength: 2000, example: by the way }
     AppContext:
       type: object
       additionalProperties: false

@@ -40,7 +40,7 @@ One request carries one recording: WAV, 16 kHz, mono, PCM16 is fastest; other fo
 
 | What the user wants | `options` | `text` in the result |
 |---|---|---|
-| Exact words | `{"mode": "transcribe"}` | what the recognizer heard |
+| Exact words | `{"mode": "transcribe"}` | what the recognizer heard (with the user's `replacements`, if sent) |
 | Dictation | `{"mode": "polish"}` | what they said, without fillers |
 | Spoken translation | `{"mode": "translate", "output_language": "zh"}` | the translation (`raw` keeps the original) |
 | Ask or rewrite | `{"mode": "respond", "output_language"?: "zh", "context"?: {"selected_text": "..."}}` | the answer or rewritten text |

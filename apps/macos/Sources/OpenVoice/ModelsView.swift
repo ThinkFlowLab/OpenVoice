@@ -8,6 +8,7 @@ import SwiftUI
 struct ModelsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var host = HostStatus.shared
+    @ObservedObject private var supervisor = HostSupervisor.shared
 
     var body: some View {
         Form {
@@ -22,6 +23,9 @@ struct ModelsView: View {
                 Text(host.fastAvailable
                      ? tr("Fast uses the host's smaller speech model for lower latency; Accurate uses the full model.",
                           "快速使用 host 的较小语音模型以降低延迟；精确使用完整模型。")
+                     : isLoading("asr_fast")
+                     ? tr("The fast speech model is loading into memory, as at every launch; Fast can be chosen in a moment.",
+                          "快速语音模型正在加载到内存（每次启动都会加载），稍后即可选择「快速」。")
                      : host.fastConfigured
                      ? tr("The host's fast speech model isn't answering, so Accurate is used.",
                           "host 的快速语音模型没有响应，所以使用精确模式。")
@@ -29,15 +33,20 @@ struct ModelsView: View {
                           "这个 Host 启动时没有配置快速语音模型（OPENVOICE_ASR_FAST_URL），所以目前只能用精确模式。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                fastModel
             }
 
             Section(tr("Backend status", "后端状态")) {
                 if let health = host.health {
                     ForEach(health.backends.sorted(by: { $0.key < $1.key }), id: \.key) { key, backend in
                         HStack {
-                            Image(systemName: backend.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(backend.ok ? .green : .red)
-                            Text(label(for: key))
+                            if !backend.ok && isLoading(key) {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: backend.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                    .foregroundStyle(backend.ok ? .green : .red)
+                            }
+                            Text(label(for: key) + (!backend.ok && isLoading(key) ? tr(" — loading…", " — 加载中…") : ""))
                             Spacer()
                             Text(backend.model ?? "—")
                                 .font(.caption)
@@ -66,6 +75,43 @@ struct ModelsView: View {
         .formStyle(.grouped)
         .frame(minWidth: 480, minHeight: 360)
         .task { await host.refresh() }
+    }
+
+    /// Installing the fast speech model, when this Mac doesn't have it yet.
+    @ViewBuilder private var fastModel: some View {
+        if supervisor.states[.asrFast] == .installing {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(tr("Installing the fast speech model, about a minute…",
+                        "正在安装快速语音模型，约需一分钟…"))
+                    .font(.caption)
+            }
+        } else if supervisor.canInstallFastModel {
+            HStack {
+                Text(tr("The fast speech model isn't installed. It is built on this Mac from the speech model, without downloading anything, and takes 2.1 GB.",
+                        "快速语音模型尚未安装。它由语音模型在本机构建，不用下载，占用 2.1 GB。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(tr("Install Fast Model", "安装快速模型")) { supervisor.installFastModel() }
+            }
+        } else if case .failed(let why) = supervisor.states[.asrFast] {
+            Text(tr("Fast speech model: ", "快速语音模型：") + why)
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
+    }
+
+    /// Whether the app is still loading the model behind a /v1/health
+    /// backend: loaded again at every launch, so not answering yet.
+    private func isLoading(_ key: String) -> Bool {
+        let service: HostSupervisor.Service? = switch key {
+        case "asr": .asr
+        case "asr_fast": .asrFast
+        case "llm": .llm
+        default: nil
+        }
+        return service.map { supervisor.states[$0] == .starting } ?? false
     }
 
     private func label(for key: String) -> String {

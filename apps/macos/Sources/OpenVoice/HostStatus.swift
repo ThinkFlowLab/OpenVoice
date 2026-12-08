@@ -1,24 +1,17 @@
-import Combine
 import Foundation
 
 /// What the host reports about its models (`/v1/health`): whether each
 /// answers, and which it is. Read at launch, after each session, when the
-/// Model tab opens and when the Host URL changes.
+/// Model tab opens and once the built-in host answers.
 @MainActor
 final class HostStatus: ObservableObject {
     static let shared = HostStatus()
 
-    private var hostChange: AnyCancellable?
     /// Counts refreshes, so an older one that ends last can't overwrite a
     /// newer one's result.
     private var generation = 0
 
-    private init() {
-        hostChange = AppSettings.shared.$hostBaseURL.dropFirst().sink { _ in
-            // @Published fires before the property changes: read it after.
-            DispatchQueue.main.async { Task { await HostStatus.shared.refresh() } }
-        }
-    }
+    private init() {}
 
     struct Backend: Decodable, Sendable {
         let ok: Bool
@@ -47,7 +40,7 @@ final class HostStatus: ObservableObject {
         generation += 1
         let id = generation
         do {
-            let url = HostAddress.httpURL(AppSettings.shared.hostURL).appending(path: "v1/health")
+            let url = HostAddress.httpURL(AppSettings.hostURL).appending(path: "v1/health")
             let (data, response) = try await URLSession.shared.data(from: url)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 throw URLError(.badServerResponse)

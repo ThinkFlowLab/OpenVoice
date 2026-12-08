@@ -32,7 +32,7 @@ fi
 
 echo "==> OpenVoice $VERSION"
 # Notarization requires the hardened runtime and a secure timestamp.
-OPENVOICE_VERSION="$VERSION" OPENVOICE_BUILD="$BUILD" OPENVOICE_WITH_HOST=1 \
+OPENVOICE_VERSION="$VERSION" OPENVOICE_BUILD="$BUILD" OPENVOICE_WITH_RUNTIME=1 \
     OPENVOICE_HARDENED="$([ -n "$NOTARY" ] && echo 1 || echo 0)" ./scripts/build-app.sh release
 
 echo "==> $DMG"

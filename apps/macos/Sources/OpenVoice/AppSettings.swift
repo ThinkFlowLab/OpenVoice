@@ -33,29 +33,10 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage) }
     }
 
-    /// The host (host/sessions), on this Mac by default; see host/README.md.
-    /// Settings saves only an address HostAddress accepts.
-    @Published var hostBaseURL: String {
-        didSet { UserDefaults.standard.set(hostBaseURL, forKey: Keys.hostBaseURL) }
-    }
-
-    /// The one host that isn't on this Mac the user agreed to send
-    /// microphone audio to, as its hostBaseURL text.
-    @Published var approvedRemoteHost: String? {
-        didSet { UserDefaults.standard.set(approvedRemoteHost, forKey: Keys.approvedRemoteHost) }
-    }
-
-    static let defaultHostBaseURL = "http://127.0.0.1:8765"
-
-    /// hostBaseURL as a URL, or the default when the text isn't one.
-    var hostURL: URL {
-        HostAddress.parse(hostBaseURL) ?? URL(string: Self.defaultHostBaseURL)!
-    }
-
-    /// Whether audio may go to hostURL: it is on this Mac, or the user agreed.
-    var hostIsAllowed: Bool {
-        HostAddress.isLoopback(hostURL) || approvedRemoteHost == hostURL.absoluteString
-    }
+    /// The host: the one inside the app (HostSupervisor), or one already
+    /// running here, such as one started from the sources. Always on this
+    /// Mac, so audio never leaves it.
+    nonisolated static let hostURL = URL(string: "http://127.0.0.1:8765")!
 
     /// The key that starts and stops dictation. Left Option by default:
     /// every Mac keyboard has one.
@@ -109,8 +90,6 @@ final class AppSettings: ObservableObject {
 
     private enum Keys {
         static let appLanguage = "appLanguage"
-        static let hostBaseURL = "hostBaseURL"
-        static let approvedRemoteHost = "approvedRemoteHost"
         static let transcribeHotkey = "transcribeHotkey"
         static let translateHotkey = "translateHotkey"
         static let respondHotkey = "respondHotkey"
@@ -124,8 +103,6 @@ final class AppSettings: ObservableObject {
     private init() {
         let defaults = UserDefaults.standard
         appLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .english
-        hostBaseURL = defaults.string(forKey: Keys.hostBaseURL) ?? Self.defaultHostBaseURL
-        approvedRemoteHost = defaults.string(forKey: Keys.approvedRemoteHost)
         let transcribe = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
         let translate = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.translateHotkey) ?? "") ?? .leftCommand,
                                   taken: [transcribe])

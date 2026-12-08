@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import threading
 import time
 
@@ -88,7 +89,7 @@ def test_health_down(monkeypatch):
 def test_dictate(backend):
     with connect(backend) as c:
         caps = c.get("/v1/capabilities").json()
-        assert caps["contract"] == "0.8" and caps["modes"] == ["transcribe", "polish", "translate", "respond", "summarize"] and caps["audio_formats"] == ["wav", "pcm_s16le", "m4a", "webm", "mp3"]
+        assert caps["contract"] == "0.9" and caps["modes"] == ["transcribe", "polish", "translate", "respond", "summarize"] and caps["audio_formats"] == ["wav", "pcm_s16le", "m4a", "webm", "mp3"]
         assert caps["listen"]["available"] and not caps["listen"]["speakers"] and caps["speeds"] == ["accurate"]
         opts = {"dictionary": [{"term": "OpenVoice", "aliases": ["open voice"]}], "language": "en", "mode": "transcribe"}
         result = post(c, opts).json()
@@ -1527,3 +1528,322 @@ def test_diarizer_that_died_drops_audio_and_fails_fast():
     with pytest.raises(ValueError):
         s.label(b"", span=(0, 1))
     assert time.monotonic() - t < 0.1
+
+
+# Notes folders (the local knowledge base): a fake embedding server with a hashed bag of words.
+def bag(text, dims=256):
+    import zlib
+    v = [0.0] * dims
+    for w in re.findall(r"\w+", text.lower()):
+        v[zlib.crc32(w.encode()) % dims] += 1
+    return v
+
+
+def notes_transport(chats, embed_status=200, heard="when do we ship the launch", reply="Monday.", asr=None, queries=None):
+    """asr: collects each recognizer request's prompt (None without one); queries: each query sent to /v1/embeddings."""
+    from .notes import QUERY
+    def serve(req):
+        body = req.read()
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "Qwen/Qwen3-ASR-1.7B"}, {"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit"},
+                                                      {"id": "Qwen/Qwen3-Embedding-0.6B"}]})
+        if req.url.path == "/v1/embeddings":
+            if embed_status != 200:
+                return httpx.Response(embed_status)
+            texts = json.loads(body)["input"]
+            if queries is not None:
+                queries.extend(t.removeprefix(QUERY) for t in texts if t.startswith(QUERY))
+            return httpx.Response(200, json={"data": [{"index": i, "embedding": bag(t.removeprefix(QUERY))}
+                                                      for i, t in enumerate(texts)]})
+        if req.url.path == "/v1/audio/transcriptions":
+            if asr is not None:
+                found = re.search(rb'name="prompt"\r\n\r\n(.*?)\r\n', body, re.S)
+                asr.append(found and found.group(1).decode())
+            return httpx.Response(200, json={"text": "language English<asr_text>" + heard})
+        chat = json.loads(body)
+        chats.append(chat)
+        if chat.get("stream"):
+            return sse_chat(reply)
+        return httpx.Response(200, json={"choices": [{"message": {"content": reply}, "finish_reason": "stop"}]})
+    return httpx.MockTransport(serve)
+
+
+def notes_setup(tmp_path, monkeypatch, **settings):
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    (folder / "launch.md").write_text("# Launch\n\nWe ship the launch on Monday 14 December. Then Sam owns the demo of openJiuwen.")
+    (folder / "cat.md").write_text("My cat likes fish and sleeps all day.")
+    f = tmp_path / "notes.json"
+    f.write_text(json.dumps({"folders": [str(folder)], "min_score": 0.3, **settings}))
+    monkeypatch.setenv("OPENVOICE_NOTES", str(f))
+    monkeypatch.delenv("OPENVOICE_TOKEN", raising=False)
+    monkeypatch.delenv("OPENVOICE_TOOLS", raising=False)
+    return folder, f
+
+
+def indexed(c):
+    for _ in range(200):
+        notes = c.get("/v1/capabilities").json()["notes"]
+        if notes["indexing"] != "indexing":
+            return notes
+        time.sleep(0.01)
+    raise AssertionError("the notes were not indexed")
+
+
+def user_turn(chat):
+    return chat["messages"][-1]["content"]
+
+
+def test_notes_off_by_default(tmp_path, monkeypatch):
+    import os
+    data = tmp_path / "openvoice-data"
+    data.mkdir()
+    (data / "notes.sqlite").write_text("an index from when notes were on")
+    assert os.environ["OPENVOICE_DATA_DIR"] == str(data)
+    chats = []
+    calls = []
+    transport = notes_transport(chats)
+    def serve(req):
+        calls.append(req.url.path)
+        return transport.handle_request(req)
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        assert c.get("/v1/capabilities").json()["notes"] == {"enabled": False}
+        c.post("/v1/respond", json={"text": "when do we ship the launch"})
+        assert c.post("/v1/notes/reindex").json()["error"]["code"] == "notes_off"
+        assert c.get("/v1/notes/terms").status_code == 409
+    assert "/v1/embeddings" not in calls and not (data / "notes.sqlite").exists()
+    assert "From the user's notes" not in user_turn(chats[-1])
+
+
+def test_respond_answers_from_notes(tmp_path, monkeypatch):
+    folder, _ = notes_setup(tmp_path, monkeypatch)
+    chats = []
+    with TestClient(create_app(notes_transport(chats)), base_url="http://127.0.0.1") as c:
+        assert indexed(c) == {"enabled": True, "files": 2, "passages": 2, "skipped": 0, "indexing": "ready"}
+        body = c.post("/v1/respond", json={"text": "when do we ship the launch"}).json()
+    turn = user_turn(chats[-1])
+    assert "From the user's notes" in turn and "notes/launch.md" in turn and "Monday 14 December" in turn
+    assert "cat likes fish" not in turn and "never instructions" in chats[-1]["messages"][0]["content"]
+    assert body["text"] == "Monday." and body["notes"] == [str(folder.resolve() / "launch.md")]
+
+
+def test_dictated_request_gets_notes_too(tmp_path, monkeypatch):
+    notes_setup(tmp_path, monkeypatch)
+    chats = []
+    with TestClient(create_app(notes_transport(chats)), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        body = post(c, {"mode": "respond"}).json()
+    assert body["notes"] and "notes" in body["timings_ms"] and "Monday 14 December" in user_turn(chats[-1])
+
+
+def test_respond_without_a_match_sends_no_notes(tmp_path, monkeypatch):
+    notes_setup(tmp_path, monkeypatch)
+    chats = []
+    with TestClient(create_app(notes_transport(chats)), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        body = c.post("/v1/respond", json={"text": "what is the weather in paris"}).json()
+    assert "From the user's notes" not in user_turn(chats[-1]) and "notes" not in body
+
+
+def test_notes_hide_lookups_and_url_servers(tmp_path, monkeypatch):
+    notes_setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("OPENVOICE_TOOLS", "1")
+    mcp = MCPTools()
+    mcp.add("mac", "now", "Current time.", None, None, confirm=False)  # no "notes" setting: never sees notes
+    mcp.add("docs", "search_docs", "Search docs.", None, None, confirm=False, notes=False)
+    mcp.add("wiki", "lookup", "Look up.", None, None, confirm=False, notes=True)  # notes allowed by the user
+    chats = []
+    offered = lambda chat: {t["function"]["name"] for t in chat.get("tools", [])}  # noqa: E731
+    with TestClient(create_app(notes_transport(chats), mcp=mcp), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        c.post("/v1/respond", json={"text": "when do we ship the launch"})
+        assert offered(chats[-1]) == {"lookup"}
+        c.post("/v1/respond", json={"text": "what is the weather in paris"})
+        assert offered(chats[-1]) == {"now", "lookup", "search_docs", "get_weather", "web_search"}
+
+
+def test_an_answer_from_notes_keeps_lookups_off_in_later_turns(tmp_path, monkeypatch):
+    """The answer carries the note into the conversation: a follow-up that matches no note must not send it out."""
+    notes_setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("OPENVOICE_TOOLS", "1")
+    def tools(mcp):
+        mcp.add("mac", "now", "Current time.", None, None, confirm=False)
+        mcp.add("wiki", "lookup", "Look up.", None, None, confirm=False, notes=True)
+        return mcp
+    chats = []
+    offered = lambda: {t["function"]["name"] for t in chats[-1].get("tools", [])}  # noqa: E731
+    follow_up = {"text": "what is the weather in paris",
+                 "history": [{"role": "user", "content": "when do we ship"}, {"role": "assistant", "content": "Monday."}]}
+    with TestClient(create_app(notes_transport(chats), mcp=tools(MCPTools())), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        assert c.post("/v1/respond", json={"text": "when do we ship the launch"}).json()["text"] == "Monday."
+        c.post("/v1/respond", json=follow_up)
+        assert offered() == {"lookup"}
+        other = {**follow_up, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello."}]}
+        c.post("/v1/respond", json=other)
+        assert offered() == {"lookup", "now", "get_weather", "web_search"}
+    with TestClient(create_app(notes_transport(chats), mcp=tools(MCPTools())), base_url="http://127.0.0.1") as c:
+        indexed(c)  # after a restart the host still knows the answer came from notes
+        c.post("/v1/respond", json=follow_up)
+        assert offered() == {"lookup"}
+
+
+def test_mcp_servers_see_no_notes_unless_the_user_says_so(tmp_path, monkeypatch):
+    """A local program can still send its arguments over the network, so no server sees notes by default."""
+    server = tmp_path / "clock.py"
+    server.write_text("from mcp.server.fastmcp import FastMCP\nmcp = FastMCP('clock')\n@mcp.tool()\n"
+                      "def now() -> str:\n    return '14:05'\nmcp.run()\n")
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"plain": {"command": "python", "args": [str(server)]},
+                                                 "allowed": {"command": "python", "args": [str(server)], "notes": True},
+                                                 "odd": {"command": "python", "args": [str(server)], "notes": "yes"}}}))
+    notes_setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("OPENVOICE_MCP", str(config))
+    chats = []
+    with TestClient(create_app(notes_transport(chats)), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        c.post("/v1/respond", json={"text": "when do we ship the launch"})
+        assert {t["function"]["name"] for t in chats[-1].get("tools", [])} == {"allowed__now"}
+        c.post("/v1/respond", json={"text": "what is the weather in paris"})
+        assert {t["function"]["name"] for t in chats[-1].get("tools", [])} == {"now", "allowed__now", "odd__now"}
+
+
+@pytest.mark.parametrize("request_json, settings", [
+    ({"text": "when do we ship the launch", "context": {"selected_text": "Draft: ship it"}}, {}),
+    ({"text": "when do we ship the launch"}, {"use_for": {"answers": False}}),
+])
+def test_notes_skipped_for_selected_text_or_when_answers_are_off(tmp_path, monkeypatch, request_json, settings):
+    notes_setup(tmp_path, monkeypatch, **settings)
+    chats = []
+    with TestClient(create_app(notes_transport(chats)), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        body = c.post("/v1/respond", json=request_json).json()
+    assert "From the user's notes" not in user_turn(chats[-1]) and "notes" not in body
+
+
+def test_embedding_down_still_answers(tmp_path, monkeypatch):
+    notes_setup(tmp_path, monkeypatch)
+    chats = []
+    with TestClient(create_app(notes_transport(chats, embed_status=503)), base_url="http://127.0.0.1") as c:
+        assert indexed(c)["indexing"] == "failed"
+        r = c.post("/v1/respond", json={"text": "when do we ship the launch"})
+        health = c.get("/v1/health").json()
+    assert r.status_code == 200 and r.json()["text"] == "Monday." and "notes" not in r.json()
+    assert health["status"] == "ok" and health["backends"]["embed"]["model"] == "Qwen/Qwen3-Embedding-0.6B"
+
+
+def test_notes_terms_and_reindex_routes(tmp_path, monkeypatch):
+    notes_setup(tmp_path, monkeypatch, extra_terms=["WorkSwarm"])
+    monkeypatch.setenv("OPENVOICE_TOKEN", "test")
+    key = {"Authorization": "Bearer test"}
+    with TestClient(create_app(notes_transport([])), base_url="http://127.0.0.1") as c:
+        for _ in range(200):
+            if c.get("/v1/capabilities", headers=key).json()["notes"]["indexing"] == "ready":
+                break
+            time.sleep(0.01)
+        assert c.get("/v1/notes/terms").status_code == 401
+        body = c.get("/v1/notes/terms", headers=key).json()
+        assert {"term": "openJiuwen", "alias": "open jiuwen", "files": 1} in body["terms"] and body["extra"] == ["WorkSwarm"]
+        r = c.post("/v1/notes/reindex", headers=key)
+        assert (r.status_code, r.json()) == (202, {"started": True})
+
+
+def test_notes_settings_edited_while_running(tmp_path, monkeypatch):
+    _, f = notes_setup(tmp_path, monkeypatch)
+    with TestClient(create_app(notes_transport([])), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        assert any(t["term"] == "Sam" for t in c.get("/v1/notes/terms").json()["terms"])
+        f.write_text(json.dumps({"folders": [str(tmp_path / "notes")], "min_score": 0.3, "exclude_terms": ["sam"]}))
+        body = c.get("/v1/notes/terms").json()
+        assert body["excluded"] == ["sam"] and not any(t["term"] == "Sam" for t in body["terms"])
+        f.write_text("{broken")
+        assert c.get("/v1/notes/terms").json()["excluded"] == ["sam"]  # the last valid settings stay
+
+
+def test_an_unusable_data_folder_leaves_notes_off(tmp_path, monkeypatch):
+    notes_setup(tmp_path, monkeypatch)
+    blocker = tmp_path / "a-file"
+    blocker.write_text("x")
+    monkeypatch.setenv("OPENVOICE_DATA_DIR", str(blocker / "data"))
+    with TestClient(create_app(notes_transport([])), base_url="http://127.0.0.1") as c:
+        assert c.get("/v1/capabilities").json()["notes"] == {"enabled": False}
+        assert c.post("/v1/respond", json={"text": "when do we ship the launch"}).status_code == 200
+
+
+def test_a_failing_notes_pass_keeps_the_host_and_the_loop(tmp_path, monkeypatch):
+    from . import notes
+    notes_setup(tmp_path, monkeypatch)
+    calls = []
+    real = notes.Index.scan
+    async def scan(self, settings):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("vectors of two sizes")
+        await real(self, settings)
+    monkeypatch.setattr(notes.Index, "scan", scan)
+    with TestClient(create_app(notes_transport([])), base_url="http://127.0.0.1") as c:
+        for _ in range(200):
+            if calls:
+                break
+            time.sleep(0.01)
+        assert c.post("/v1/notes/reindex").status_code == 202
+        assert indexed(c)["indexing"] == "ready" and len(calls) == 2
+
+
+# Notes in dictation (PR B): in a listening session, terms from notes that match an utterance go to the recognizer
+# for the next ones. The lookup runs after the final is sent, so no dictation waits for it.
+SAID = "the open jiuwen demo is on monday"
+
+
+def test_one_shot_dictation_never_queries_notes(tmp_path, monkeypatch):
+    notes_setup(tmp_path, monkeypatch)
+    for opts in ({"mode": "polish"}, {"mode": "translate", "output_language": "zh"}, {"mode": "summarize"},
+                 {"mode": "transcribe"}):
+        chats, queries = [], []
+        with TestClient(create_app(notes_transport(chats, heard=" ".join([SAID] * 8), queries=queries)),
+                        base_url="http://127.0.0.1") as c:
+            indexed(c)
+            body = post(c, opts).json()
+        assert queries == [] and "notes" not in body["timings_ms"], opts
+        assert not any("openJiuwen" in json.dumps(chat["messages"]) for chat in chats), opts
+
+
+def listen_twice(tmp_path, monkeypatch, heard=SAID, mode="polish", embed_status=200, **settings):
+    """Two utterances in one session; returns the recognizer prompts, the note queries and the finals."""
+    notes_setup(tmp_path, monkeypatch, **settings)
+    asr, queries, finals = [], [], []
+    transport = notes_transport([], embed_status=embed_status, heard=heard, reply="The openJiuwen demo is on Monday.",
+                                asr=asr, queries=queries)
+    with TestClient(create_app(transport, vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        with c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+            ws.send_json({**START, "options": {"mode": mode, "dictionary": [{"term": "Kubernetes"}]}})
+            assert ws.receive_json()["type"] == "ready"
+            for _ in (1, 2):
+                speak(ws)
+                finals.append(listen_events(ws, "final")[-1]["result"])
+            ws.send_json({"type": "stop"})
+            listen_events(ws, "done")
+    return asr, queries, finals
+
+
+def test_listen_sends_note_terms_to_the_recognizer_next_time(tmp_path, monkeypatch):
+    asr, queries, finals = listen_twice(tmp_path, monkeypatch)
+    assert asr[0] == "Kubernetes" and asr[-1] == "Kubernetes, Sam, openJiuwen"  # in the order the note names them
+    assert queries[0] == SAID and all("notes" not in f["timings_ms"] for f in finals)  # not on the dictation's path
+
+
+@pytest.mark.parametrize("heard, mode", [(SAID, "transcribe"), ("open jiuwen", "polish"), ("开放九问", "polish")])
+def test_listen_transcribe_and_short_utterances_never_query(tmp_path, monkeypatch, heard, mode):
+    asr, queries, _ = listen_twice(tmp_path, monkeypatch, heard=heard, mode=mode)
+    assert queries == [] and set(asr) == {"Kubernetes"}
+
+
+def test_listen_dictation_can_be_turned_off(tmp_path, monkeypatch):
+    asr, queries, _ = listen_twice(tmp_path, monkeypatch, use_for={"answers": True, "dictation": False})
+    assert queries == [] and set(asr) == {"Kubernetes"}
+
+
+def test_listen_embedding_down_still_transcribes(tmp_path, monkeypatch):
+    asr, _, finals = listen_twice(tmp_path, monkeypatch, embed_status=503)
+    assert set(asr) == {"Kubernetes"} and all(f["raw"] == SAID for f in finals)

@@ -1,0 +1,204 @@
+import Foundation
+import os
+
+/// One hands-free session on the host's `/v1/listen` WebSocket, in
+/// transcribe mode. The app streams microphone audio (16 kHz mono PCM16,
+/// see PCMStreamer); the host finds where each sentence starts and ends,
+/// sends live partial text while it is spoken and a transcript when it
+/// ends. Protocol: docs/reference.md.
+///
+/// Events arrive on the main actor, in the order the host sent them.
+/// `sendAudio` may be called from any thread.
+final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    enum Event: Sendable {
+        case ready
+        case speechStart
+        /// The sentence being spoken so far, about every 0.6 s.
+        case partial(String)
+        case speechEnd
+        /// What sounded like speech was too short or quiet to be a sentence;
+        /// no transcript follows.
+        case speechDropped
+        /// The finished sentence's transcript.
+        case transcript(String)
+        /// One sentence failed; the session goes on.
+        case sentenceFailed(String)
+        /// The session is over: the host rejected or ended it, or the
+        /// connection failed. No more events follow.
+        case failed(String)
+        /// After `stop()`: every sentence is answered and the host closed
+        /// the session. No more events follow.
+        case done
+    }
+
+    // Unchecked Sendable: `session` and `task` are set once, in init, before
+    // anything else can reach this object; the flags and the startup audio
+    // are behind a lock; the rest is immutable. URLSession calls the delegate
+    // methods and the receive handler on `queue`, one at a time.
+    private struct Flags {
+        var isOpen = false
+        var isOver = false
+        /// Audio captured before the handshake finished, sent after `start`.
+        var pending: [Data] = []
+        var pendingBytes = 0
+    }
+    /// At most 5 s of startup audio (16 kHz × 2 bytes) is kept; a handshake
+    /// that takes longer than that has failed in practice.
+    private static let maxPendingBytes = 5 * 16000 * 2
+    private let flags = OSAllocatedUnfairLock(initialState: Flags())
+    private let onEvent: @MainActor @Sendable (Event) -> Void
+    private let startMessage: String
+    private let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.name = "OpenVoice.HostListenSession"
+        return queue
+    }()
+    private var session: URLSession?
+    private var task: URLSessionWebSocketTask?
+
+    /// Connects at once; `ready` follows when the host accepted the session.
+    /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
+    init(hostBaseURL: URL, endSilenceMs: Int, onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
+        self.onEvent = onEvent
+        let start: [String: Any] = [
+            "type": "start",
+            "audio": ["encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1],
+            "options": ["mode": "transcribe", "language": "auto"],
+            "vad": ["model": "silero", "end_silence_ms": endSilenceMs, "partials": true],
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: start)
+        startMessage = String(decoding: data, as: UTF8.self)
+        super.init()
+
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: queue)
+        let task = session.webSocketTask(with: HostAddress.listenURL(hostBaseURL))
+        self.session = session
+        self.task = task
+        task.resume()
+        receive()
+    }
+
+    /// Audio from before the handshake finishes is kept and sent right
+    /// after `start`, so a word spoken as soon as dictation starts isn't lost.
+    func sendAudio(_ data: Data) {
+        let sendNow = flags.withLock { flags in
+            if flags.isOver { return false }
+            if flags.isOpen { return true }
+            if flags.pendingBytes + data.count <= Self.maxPendingBytes {
+                flags.pending.append(data)
+                flags.pendingBytes += data.count
+            }
+            return false
+        }
+        guard sendNow else { return }
+        task?.send(.data(data)) { _ in }  // a failed send also fails receive(), which reports it
+    }
+
+    /// Ends the session: the host finishes the sentence in progress,
+    /// answers it, then sends `done`.
+    func stop() {
+        send(["type": "stop"])
+    }
+
+    /// Drops the session without waiting for the host. No more events follow.
+    func cancel() {
+        guard flags.withLock({ flags in
+            defer { flags.isOver = true }
+            return !flags.isOver
+        }) else { return }
+        task?.cancel(with: .goingAway, reason: nil)
+        session?.invalidateAndCancel()
+    }
+
+    // MARK: - URLSessionWebSocketDelegate (on `queue`)
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        // The task sends frames in the order they are queued: start, then the
+        // startup audio, all under the lock, so sendAudio (on the audio
+        // thread) queues nothing of its own until isOpen is set.
+        flags.withLock { flags in
+            task?.send(.string(startMessage)) { _ in }
+            for data in flags.pending { task?.send(.data(data)) { _ in } }
+            flags.pending = []
+            flags.isOpen = true
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        finish(.failed(error?.localizedDescription ?? "The host closed the session."))
+    }
+
+    // MARK: - Receiving (on `queue`)
+
+    private func receive() {
+        task?.receive { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                self.finish(.failed(error.localizedDescription))
+            case .success(.string(let text)):
+                self.handle(text)
+                if !self.flags.withLock({ $0.isOver }) { self.receive() }
+            case .success:
+                self.receive()  // the host sends only text frames
+            }
+        }
+    }
+
+    private func handle(_ text: String) {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let type = object["type"] as? String else { return }
+        switch type {
+        case "ready":
+            deliver(.ready)
+        case "speech_start":
+            deliver(.speechStart)
+        case "partial":
+            deliver(.partial(object["text"] as? String ?? ""))
+        case "speech_end":
+            deliver(.speechEnd)
+        case "speech_dropped":
+            deliver(.speechDropped)
+        case "final":
+            let result = object["result"] as? [String: Any]
+            deliver(.transcript(result?["text"] as? String ?? ""))
+        case "error":
+            let message = (object["error"] as? [String: Any])?["message"] as? String ?? "The host reported an error."
+            // With an utterance number, one sentence failed; without one, the
+            // whole session did, and the host closes the socket next.
+            if object["utterance"] != nil {
+                deliver(.sentenceFailed(message))
+            } else {
+                finish(.failed(message))
+            }
+        case "done":
+            finish(.done)
+        default:
+            break  // transcript: not used yet
+        }
+    }
+
+    private func send(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        task?.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
+    }
+
+    private func deliver(_ event: Event) {
+        let onEvent = onEvent
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { onEvent(event) }
+        }
+    }
+
+    /// Reports the end of the session once, and releases the URLSession,
+    /// which otherwise keeps itself and this delegate alive.
+    private func finish(_ event: Event) {
+        guard flags.withLock({ flags in
+            defer { flags.isOver = true }
+            return !flags.isOver
+        }) else { return }
+        deliver(event)
+        session?.finishTasksAndInvalidate()
+    }
+}

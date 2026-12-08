@@ -9,6 +9,11 @@ let package = Package(
         .executableTarget(
             name: "OpenVoice",
             path: "Sources/OpenVoice"
-        )
+        ),
+        .testTarget(
+            name: "OpenVoiceTests",
+            dependencies: ["OpenVoice"],
+            path: "Tests/OpenVoiceTests"
+        ),
     ]
 )

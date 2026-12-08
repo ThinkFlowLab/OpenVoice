@@ -1,0 +1,65 @@
+import Combine
+import Foundation
+
+/// What the host reports about its models (`/v1/health`): whether each
+/// answers, and which it is. Read at launch, after each session, when the
+/// Model tab opens and when the Host URL changes.
+@MainActor
+final class HostStatus: ObservableObject {
+    static let shared = HostStatus()
+
+    private var hostChange: AnyCancellable?
+    /// Counts refreshes, so an older one that ends last can't overwrite a
+    /// newer one's result.
+    private var generation = 0
+
+    private init() {
+        hostChange = AppSettings.shared.$hostBaseURL.dropFirst().sink { _ in
+            // @Published fires before the property changes: read it after.
+            DispatchQueue.main.async { Task { await HostStatus.shared.refresh() } }
+        }
+    }
+
+    struct Backend: Decodable, Sendable {
+        let ok: Bool
+        let model: String?
+    }
+
+    /// `backends`: asr, asr_fast and mt (when the host has them), llm.
+    struct Health: Decodable, Sendable {
+        let status: String
+        let backends: [String: Backend]
+    }
+
+    @Published private(set) var health: Health?
+    /// Why the host couldn't be read, if it couldn't.
+    @Published private(set) var error: String?
+
+    /// Whether the host has a fast speech model, answering or not.
+    var fastConfigured: Bool { health?.backends["asr_fast"] != nil }
+    /// Whether the fast speech model answers: only then is `fast` sent,
+    /// since a stopped one would fail every sentence.
+    var fastAvailable: Bool { Self.fastAnswers(health) }
+
+    nonisolated static func fastAnswers(_ health: Health?) -> Bool { health?.backends["asr_fast"]?.ok == true }
+
+    func refresh() async {
+        generation += 1
+        let id = generation
+        do {
+            let url = HostAddress.httpURL(AppSettings.shared.hostURL).appending(path: "v1/health")
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                throw URLError(.badServerResponse)
+            }
+            let health = try JSONDecoder().decode(Health.self, from: data)
+            guard id == generation else { return }
+            self.health = health
+            error = nil
+        } catch {
+            guard id == generation else { return }
+            health = nil
+            self.error = error.localizedDescription
+        }
+    }
+}

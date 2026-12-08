@@ -5,14 +5,17 @@ enum OverlayContent: Equatable {
     /// The sentence being spoken so far (the host's partial text).
     case live(String)
     case finishing
-    /// A sentence's transcript, just pasted.
-    case result(String)
+    /// A sentence, just pasted: what was heard and, in Translate, the
+    /// translation that was pasted.
+    case result(String, translation: String? = nil)
     case error(String)
 }
 
 @MainActor
 final class OverlayState: ObservableObject {
     @Published var content: OverlayContent = .listening
+    /// The running session's mode, shown next to the product name.
+    @Published var mode: DictationMode?
 }
 
 /// The card: fixed width, as tall as its content.
@@ -32,6 +35,9 @@ struct OverlayView: View {
             HStack(spacing: 4) {
                 BrandIconView(size: 12)
                 Text("OpenVoice")
+                if let mode = state.mode {
+                    Text("· \(mode.label)")
+                }
             }
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -53,10 +59,17 @@ struct OverlayView: View {
             row("mic.fill", text, .accentColor, lines: 6)
         case .finishing:
             row("waveform", tr("Finishing…", "正在完成…"), .accentColor)
-        case .result(let text):
-            Text(text)
-                .lineLimit(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        case .result(let text, let translation):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(text)
+                    .lineLimit(4)
+                if let translation, !translation.isEmpty {
+                    Text("→ \(translation)")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(6)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .error(let message):
             row("exclamationmark.triangle.fill", message, .red, lines: 4)
         }

@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// The menu bar dropdown: what dictation is doing (or the hotkey it waits
-/// for), Settings… and Quit.
+/// for), the latest results, Settings… and Quit.
 struct MenuBarContentView: View {
     @ObservedObject var controller: DictationController
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var permissions = Permissions.shared
+    @ObservedObject private var history = History.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -18,6 +20,48 @@ struct MenuBarContentView: View {
             }
             .padding([.horizontal, .top])
             .padding(.bottom, 8)
+
+            // A permission missing or revoked would otherwise leave the
+            // hotkey or the paste doing nothing, with no hint why.
+            if !permissions.missing.isEmpty {
+                Divider()
+                MenuRow(title: "⚠︎ " + tr("Missing permission: ", "缺少权限：") + permissions.missing.joined(separator: ", ")) {
+                    openWindow(id: "onboarding")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .foregroundStyle(.orange)
+            }
+
+            // History can grow long and the popover has a fixed size: without
+            // a ScrollView and a capped height, a long "Recent" list pushes
+            // Settings/Quit past the popover's edge, where they are clipped.
+            if !history.entries.isEmpty {
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(tr("Recent", "最近记录"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(history.entries.prefix(5)) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.text)
+                                    .font(.caption)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let output = entry.output, !output.isEmpty {
+                                    Text("→ \(output)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                }
+                .frame(maxHeight: 180)
+            }
 
             Divider()
 
@@ -37,9 +81,10 @@ struct MenuBarContentView: View {
             .padding(.vertical, 6)
         }
         .frame(width: 320)
+        .onAppear { permissions.refresh() }
     }
 
-    /// When idle, a row for the hotkey: an icon and the mode on the left, the
+    /// When idle, a row per hotkey: an icon and the mode on the left, the
     /// key as a small badge on the right, like a native menu's shortcut
     /// hint. Every other status is one headline line, since it describes
     /// one thing happening.
@@ -47,7 +92,14 @@ struct MenuBarContentView: View {
     private var statusView: some View {
         switch controller.status {
         case .idle:
-            hotkeyRow(icon: "waveform", mode: tr("Transcribe", "转写"), key: settings.transcribeHotkey.displayName)
+            VStack(alignment: .leading, spacing: 6) {
+                hotkeyRow(icon: DictationMode.transcribe.iconName, mode: DictationMode.transcribe.label,
+                          key: settings.transcribeHotkey.displayName)
+                hotkeyRow(icon: DictationMode.translate.iconName, mode: DictationMode.translate.label,
+                          key: settings.translateHotkey.displayName)
+                hotkeyRow(icon: DictationMode.respond.iconName, mode: DictationMode.respond.label,
+                          key: settings.respondHotkey.displayName)
+            }
         case .listening:
             Text(tr("Listening… (tap the hotkey again to stop)", "正在聆听…（再按一次热键可停止）"))
                 .font(.headline)

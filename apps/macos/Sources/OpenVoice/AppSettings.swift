@@ -16,6 +16,13 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which speech model recognises what you say (`options.speed`): the full
+/// one, or the host's smaller 4-bit one, which answers sooner.
+enum SpeechSpeed: String {
+    case accurate
+    case fast
+}
+
 /// User settings, persisted in UserDefaults. One shared instance, observed
 /// by the views that show them, and used only on the main actor.
 @MainActor
@@ -56,10 +63,44 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(transcribeHotkey.rawValue, forKey: Keys.transcribeHotkey) }
     }
 
+    /// The key that starts and stops Translate. Left Command by default:
+    /// a tap on its own (see HotkeyMonitor) never collides with ⌘ shortcuts.
+    @Published var translateHotkey: HotkeyOption {
+        didSet { UserDefaults.standard.set(translateHotkey.rawValue, forKey: Keys.translateHotkey) }
+    }
+
+    /// What Translate translates into: an `output_language` code from
+    /// LanguagePreset.
+    /// The key that starts and stops Agent. Left Control by default.
+    @Published var respondHotkey: HotkeyOption {
+        didSet { UserDefaults.standard.set(respondHotkey.rawValue, forKey: Keys.respondHotkey) }
+    }
+
+    @Published var targetLanguage: String {
+        didSet { UserDefaults.standard.set(targetLanguage, forKey: Keys.targetLanguage) }
+    }
+
     /// How long a pause ends a sentence: the host's `vad.end_silence_ms`.
     /// Shorter pastes sooner but can cut a slow speaker off mid-sentence.
     @Published var endSilenceMs: Int {
         didSet { UserDefaults.standard.set(endSilenceMs, forKey: Keys.endSilenceMs) }
+    }
+
+    /// Whether the permissions walkthrough was closed once; until then it
+    /// opens at launch.
+    /// Whether History keeps what was dictated. Off by default: like the
+    /// host, the app stores nothing unless asked to.
+    @Published var keepHistory: Bool {
+        didSet { UserDefaults.standard.set(keepHistory, forKey: Keys.keepHistory) }
+    }
+
+    @Published var hasCompletedOnboarding: Bool {
+        didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
+    }
+
+    /// Used only when the host has the fast model (HostStatus.fastAvailable).
+    @Published var speechSpeed: SpeechSpeed {
+        didSet { UserDefaults.standard.set(speechSpeed.rawValue, forKey: Keys.speechSpeed) }
     }
 
     /// The host's accepted range and default for `vad.end_silence_ms`.
@@ -71,7 +112,13 @@ final class AppSettings: ObservableObject {
         static let hostBaseURL = "hostBaseURL"
         static let approvedRemoteHost = "approvedRemoteHost"
         static let transcribeHotkey = "transcribeHotkey"
+        static let translateHotkey = "translateHotkey"
+        static let respondHotkey = "respondHotkey"
+        static let targetLanguage = "outputLanguage"
         static let endSilenceMs = "endSilenceMs"
+        static let hasCompletedOnboarding = "hasCompletedOnboarding"
+        static let keepHistory = "keepHistory"
+        static let speechSpeed = "speechSpeed"
     }
 
     private init() {
@@ -79,8 +126,26 @@ final class AppSettings: ObservableObject {
         appLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .english
         hostBaseURL = defaults.string(forKey: Keys.hostBaseURL) ?? Self.defaultHostBaseURL
         approvedRemoteHost = defaults.string(forKey: Keys.approvedRemoteHost)
-        transcribeHotkey = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
+        let transcribe = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
+        let translate = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.translateHotkey) ?? "") ?? .leftCommand,
+                                  taken: [transcribe])
+        transcribeHotkey = transcribe
+        translateHotkey = translate
+        respondHotkey = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.respondHotkey) ?? "") ?? .leftControl,
+                                  taken: [transcribe, translate])
+        targetLanguage = defaults.string(forKey: Keys.targetLanguage) ?? LanguagePreset.defaultCode
         let stored = defaults.object(forKey: Keys.endSilenceMs) as? Int ?? Self.defaultEndSilenceMs
         endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
+        hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
+        keepHistory = defaults.bool(forKey: Keys.keepHistory)
+        speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
+    }
+
+    /// `wanted`, unless another hotkey has it: then the first key no other
+    /// hotkey has. A default can collide with a key saved before that
+    /// default existed, and one key can't start two modes.
+    nonisolated static func free(_ wanted: HotkeyOption, taken: [HotkeyOption]) -> HotkeyOption {
+        guard taken.contains(wanted) else { return wanted }
+        return HotkeyOption.allCases.first { !taken.contains($0) } ?? wanted
     }
 }

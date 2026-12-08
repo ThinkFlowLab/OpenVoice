@@ -30,6 +30,9 @@ lipo -archs "$APP/Contents/MacOS/OpenVoice" | grep -qw arm64 || fail "not built 
 HOST="$APP/Contents/Resources/host"
 PYTHONPATH="$HOST/site-packages:$HOST/src" "$HOST/python/bin/python3" -s -c "import host.sessions.app" 2>/dev/null \
     || fail "the bundled host doesn't start"
+PYTHONPATH="$APP/Contents/Resources/runtime/site-packages" "$HOST/python/bin/python3" -s -c \
+    "from vllm.platforms import current_platform as p; assert 'metal' in type(p).__name__.lower()" 2>/dev/null \
+    || fail "the bundled vllm-metal doesn't load"
 
 codesign --verify --deep --strict "$APP" || fail "the signature is not valid"
 INFO="$(codesign -dvv "$APP" 2>&1)"

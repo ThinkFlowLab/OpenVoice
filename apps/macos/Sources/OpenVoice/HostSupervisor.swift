@@ -45,12 +45,18 @@ final class HostSupervisor: ObservableObject {
         case external
         /// Its model isn't on this Mac yet.
         case notDownloaded
+        /// Its model is being downloaded (download(_:)); `downloads` has the progress.
+        case downloading
         /// The fast speech model is being installed (installFastModel).
         case installing
         case failed(String)
     }
 
     @Published private(set) var states: [Service: State] = [:]
+
+    /// A model download's bytes so far and in all; `total` is 0 until known.
+    struct Transfer: Equatable { var done: Int64 = 0, total: Int64 = 0 }
+    @Published private(set) var downloads: [Service: Transfer] = [:]
     /// The host's state.
     var state: State { states[.host] ?? .off }
     /// Whether the app may send audio to `AppSettings.hostURL`: only to an
@@ -80,6 +86,7 @@ final class HostSupervisor: ObservableObject {
 
     private var processes: [Service: Process] = [:]
     private var installer: Process?
+    private var downloaders: [Service: Process] = [:]
     private var exits: [Service: [Date]] = [:]
 
     private init() {
@@ -102,8 +109,9 @@ final class HostSupervisor: ObservableObject {
     /// slow shutdown: whatever still runs after 2 s is killed (stopLeftovers),
     /// about 3 s in all.
     func stop() {
-        let running = Array(processes.values)
+        let running = Array(processes.values) + Array(downloaders.values)
         processes = [:]
+        downloaders = [:]
         running.forEach { $0.terminate() }
         let deadline = Date().addingTimeInterval(2)
         while running.contains(where: \.isRunning) && Date() < deadline { usleep(100_000) }
@@ -130,7 +138,7 @@ final class HostSupervisor: ObservableObject {
         }
         guard let runtime = Self.bundledRuntime else { return .notBundled }
         var paths = [runtime.path]
-        // Downloads get a progress bar (#142 step 4), never a silent 7 GB.
+        // Models download only when the user asks, with a progress bar (download(_:)), never a silent 7 GB.
         environment["HF_HUB_OFFLINE"] = "1"
         let model: String
         var extra: [String] = []
@@ -151,7 +159,7 @@ final class HostSupervisor: ObservableObject {
                 extra = ["--served-model-name", "Qwen3-ASR-1.7B-4bit"]
             }
         case .llm:
-            model = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+            model = Self.textModel
             guard Self.isDownloaded(model) else { return .notDownloaded }
             extra = ["--max-model-len", "4096", "--max-num-seqs", "1", "--kv-cache-memory-bytes", "1073741824",
                      "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
@@ -280,6 +288,85 @@ final class HostSupervisor: ObservableObject {
         states[.asrFast] = .installing
     }
 
+    /// The Hugging Face model behind a service the user downloads: the
+    /// speech and text models (the fast one is installed, installFastModel).
+    nonisolated static func downloadable(_ service: Service) -> String? {
+        switch service {
+        case .asr: speechModel
+        case .llm: textModel
+        case .host, .asrFast: nil
+        }
+    }
+
+    /// Whether `service`'s model can be downloaded now: this build carries the
+    /// runtime to download it with, and it isn't here or downloading.
+    func canDownload(_ service: Service) -> Bool {
+        guard let model = Self.downloadable(service), downloaders[service] == nil, Self.bundledRuntime != nil
+        else { return false }
+        return !Self.isDownloaded(model)
+    }
+
+    /// Downloads `service`'s model into the Hugging Face cache with the bundled
+    /// runtime (host/workers/download_model.py), showing its progress, then
+    /// starts its server. Never in the background on its own: the user asks.
+    func download(_ service: Service) {
+        guard canDownload(service), let model = Self.downloadable(service), let host = Self.bundledHost,
+              let runtime = Self.bundledRuntime else { return }
+        let process = Process()
+        process.executableURL = host.appending(path: "python/bin/python3")
+        process.arguments = ["-s", host.appending(path: "src/host/workers/download_model.py").path, model]
+        var environment = ProcessInfo.processInfo.environment
+        environment["PYTHONPATH"] = runtime.path
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        environment["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+        environment.removeValue(forKey: "HF_HUB_OFFLINE")
+        process.environment = environment
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = Self.openLog(service.logURL)
+        output.fileHandleForReading.readabilityHandler = { handle in
+            // `progress <done> <total>` lines; the last whole one in each read is enough.
+            let text = String(decoding: handle.availableData, as: UTF8.self)
+            guard let line = text.split(separator: "\n").last(where: { $0.hasPrefix("progress ") }) else { return }
+            let fields = line.split(separator: " ")
+            guard fields.count == 3, let done = Int64(fields[1]), let total = Int64(fields[2]) else { return }
+            Task { @MainActor in HostSupervisor.shared.downloads[service] = Transfer(done: done, total: total) }
+        }
+        process.terminationHandler = { finished in
+            output.fileHandleForReading.readabilityHandler = nil
+            Task { @MainActor in HostSupervisor.shared.downloaded(service, finished) }
+        }
+        do {
+            try process.run()
+        } catch {
+            states[service] = .failed(error.localizedDescription)
+            return
+        }
+        downloaders[service] = process
+        downloads[service] = Transfer()
+        states[service] = .downloading
+    }
+
+    /// Stops a download; what it got is kept, and the next one goes on from there.
+    func cancelDownload(_ service: Service) {
+        guard let process = downloaders.removeValue(forKey: service) else { return }
+        process.terminate()
+        downloads[service] = nil
+        states[service] = .notDownloaded
+    }
+
+    private func downloaded(_ service: Service, _ finished: Process) {
+        guard downloaders[service] === finished else { return }  // cancelled
+        downloaders[service] = nil
+        downloads[service] = nil
+        if finished.terminationStatus == 0, let model = Self.downloadable(service), Self.isDownloaded(model) {
+            Task { await start(service) }
+        } else {
+            states[service] = .failed(tr("The download didn't finish; try again in the Model tab.",
+                                         "下载没有完成，请在「模型」标签页重试。"))
+        }
+    }
+
     enum Probe { case nothing, ours, other }
 
     /// What answers on the service's port: for the host, an OpenVoice host
@@ -305,19 +392,24 @@ final class HostSupervisor: ObservableObject {
         return true
     }
 
-    private static let speechModel = "Qwen/Qwen3-ASR-1.7B"
+    nonisolated private static let speechModel = "Qwen/Qwen3-ASR-1.7B"
+    nonisolated private static let textModel = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     private static let fastModel = modelDirectory.appending(path: "qwen3-asr-1.7b-q4")
 
     /// Whether a Hugging Face model is in the local cache, where
     /// start_local.sh's servers put it too.
     private static func isDownloaded(_ model: String) -> Bool { snapshot(model) != nil }
 
-    /// The model's files in the Hugging Face cache, if they are all there.
+    /// The model's files in the Hugging Face cache, if they are all there: the
+    /// snapshot refs/main names, which is what its server, run offline, loads.
     private static func snapshot(_ model: String) -> URL? {
-        let snapshots = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/huggingface/hub")
-            .appending(path: "models--" + model.replacingOccurrences(of: "/", with: "--") + "/snapshots")
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: snapshots.path)) ?? []
-        return names.filter { !$0.hasPrefix(".") }.map { snapshots.appending(path: $0) }.first(where: isComplete)
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/huggingface/hub")
+            .appending(path: "models--" + model.replacingOccurrences(of: "/", with: "--"))
+        guard let commit = try? String(contentsOf: folder.appending(path: "refs/main"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), !commit.isEmpty
+        else { return nil }
+        let snapshot = folder.appending(path: "snapshots/" + commit)
+        return isComplete(snapshot) ? snapshot : nil
     }
 
     /// Whether a downloaded model has its config and every weights file. A

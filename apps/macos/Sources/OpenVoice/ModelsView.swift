@@ -12,6 +12,17 @@ struct ModelsView: View {
 
     var body: some View {
         Form {
+            if HostSupervisor.bundledRuntime != nil {
+                Section(tr("Models on this Mac", "本机模型")) {
+                    modelRow(.asr, name: tr("ASR model", "ASR 模型"), detail: "Qwen3-ASR 1.7B · 4.7 GB")
+                    modelRow(.llm, name: tr("LLM model", "LLM 模型"), detail: "Qwen3 4B Instruct, 4-bit · 2.3 GB")
+                    Text(tr("Downloaded once from Hugging Face, then everything runs on this Mac. The ASR model is needed to dictate; the LLM model cleans up, translates and answers.",
+                            "从 Hugging Face 下载一次，之后全部在本机运行。听写需要 ASR 模型；整理、翻译和回答需要 LLM 模型。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section(tr("Speed", "速度")) {
                 Picker(tr("Speech recognition speed", "语音识别速度"), selection: $settings.speechSpeed) {
                     Text(tr("Accurate", "精确")).tag(SpeechSpeed.accurate)
@@ -75,6 +86,54 @@ struct ModelsView: View {
         .formStyle(.grouped)
         .frame(minWidth: 480, minHeight: 360)
         .task { await host.refresh() }
+    }
+
+    /// A model the user downloads: its state, and Download, its progress or Try Again.
+    @ViewBuilder private func modelRow(_ service: HostSupervisor.Service, name: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                switch supervisor.states[service] {
+                case .downloading:
+                    Button(tr("Cancel", "取消")) { supervisor.cancelDownload(service) }
+                case .failed where supervisor.canDownload(service):
+                    Button(tr("Try Again", "重试")) { supervisor.download(service) }
+                case _ where supervisor.canDownload(service):
+                    Button(tr("Download", "下载")) { supervisor.download(service) }
+                case .starting:
+                    Text(tr("Loading…", "加载中…")).font(.caption).foregroundStyle(.secondary)
+                case .running, .external:
+                    Label(tr("Ready", "已就绪"), systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                default:
+                    EmptyView()
+                }
+            }
+            if supervisor.states[service] == .downloading {
+                let transfer = supervisor.downloads[service] ?? .init()
+                if transfer.total > 0 {
+                    ProgressView(value: Double(transfer.done), total: Double(transfer.total))
+                    Text(gigabytes(transfer.done) + " / " + gigabytes(transfer.total))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                    Text(tr("Starting the download…", "正在开始下载…")).font(.caption).foregroundStyle(.secondary)
+                }
+            } else if case .failed(let why) = supervisor.states[service] {
+                Text(why).font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func gigabytes(_ bytes: Int64) -> String {
+        String(format: "%.1f GB", Double(bytes) / 1e9)
     }
 
     /// Installing the fast speech model, when this Mac doesn't have it yet.

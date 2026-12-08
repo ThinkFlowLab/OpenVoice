@@ -106,10 +106,19 @@ cd apps/macos
 builds a release into `.build/OpenVoice-0.1.N-arm64.dmg`, N the number of
 commits up to HEAD (every commit on `main` is release `0.1.N`), and checks it
 with `scripts/release-verify.sh`: the app and an Applications link, the
-version, Apple silicon, a valid signature. It signs with
-`OPENVOICE_SIGN_IDENTITY` (below), ad hoc without one. With a Developer ID
-and `OPENVOICE_NOTARY_PROFILE`, a `notarytool` keychain profile, the app gets
-the hardened runtime and the disk image is notarized and stapled.
+version, Apple silicon, a valid signature, and a host inside that starts.
+
+A release carries the host (`scripts/bundle-host.sh`, needs
+[uv](https://docs.astral.sh/uv/)): a standalone Python with
+`host/requirements.txt` and the host's sources, in
+`Contents/Resources/host`, about 230 MB (55 MB in the disk image). Python
+and the packages are downloaded once into `.build/host-cache`. For a
+development build with the host: `OPENVOICE_WITH_HOST=1 ./scripts/build-app.sh`.
+
+A release is signed with `OPENVOICE_SIGN_IDENTITY` (below), ad hoc without
+one. With a Developer ID and `OPENVOICE_NOTARY_PROFILE`, a `notarytool`
+keychain profile, the app gets the hardened runtime and the disk image is
+notarized and stapled.
 
 Until releases are notarized, macOS blocks the downloaded app on first open:
 System Settings → Privacy & Security → Open Anyway.

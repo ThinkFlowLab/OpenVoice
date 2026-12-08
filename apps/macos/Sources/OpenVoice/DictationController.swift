@@ -86,6 +86,13 @@ final class DictationController: ObservableObject {
     }
 
     private func start(_ mode: DictationMode) {
+        // Audio goes only to an OpenVoice host, never to another program on its port.
+        guard HostSupervisor.shared.hostIsUsable else {
+            fail(HostSupervisor.shared.state == .starting
+                 ? tr("The host is still starting; try again in a moment.", "主机还在启动，请稍后再试。")
+                 : tr("The host isn't running: see Settings → Host.", "主机没有运行：见「设置 → 主机」。"))
+            return
+        }
         let settings = AppSettings.shared
         sessionID += 1
         let id = sessionID

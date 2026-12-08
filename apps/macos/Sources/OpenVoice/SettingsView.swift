@@ -95,29 +95,42 @@ struct SettingsView: View {
         .frame(minWidth: 480, minHeight: 360)
     }
 
-    /// The host's state, and where its log is.
+    /// The host's and its model servers' states, and where their logs are.
     @ViewBuilder private var host: some View {
-        let (text, color): (String, Color) = switch supervisor.state {
-        case .off where HostSupervisor.bundledHost == nil:
-            (tr("This build has no host inside: start one at \(AppSettings.hostURL.absoluteString)",
-                "这个构建没有内置 host：请在 \(AppSettings.hostURL.absoluteString) 启动一个"), .orange)
-        case .off: (tr("Stopped", "已停止"), .secondary)
-        case .starting: (tr("Starting…", "正在启动…"), .secondary)
-        case .running: (tr("Running on this Mac", "正在本机运行"), .green)
-        case .external: (tr("Using the host already running at \(AppSettings.hostURL.absoluteString)",
-                            "使用 \(AppSettings.hostURL.absoluteString) 上已在运行的 host"), .green)
-        case .failed(let why): (tr("Couldn't start: ", "无法启动：") + why, .red)
+        if HostSupervisor.bundledHost == nil && supervisor.state == .off {
+            Text(tr("This build has no host inside: start one at \(AppSettings.hostURL.absoluteString)",
+                    "这个构建没有内置 host：请在 \(AppSettings.hostURL.absoluteString) 启动一个"))
+                .foregroundStyle(.orange)
         }
-        HStack {
-            Text(text).foregroundStyle(color)
-            Spacer()
-            if HostSupervisor.bundledHost != nil {
-                Button(tr("Show Log", "查看日志")) { NSWorkspace.shared.open(HostSupervisor.logURL) }
+        ForEach(HostSupervisor.Service.allCases) { service in
+            if let (text, color) = describe(supervisor.states[service] ?? .off) {
+                LabeledContent(service.label) {
+                    HStack {
+                        Text(text).foregroundStyle(color)
+                        if FileManager.default.fileExists(atPath: service.logURL.path) {
+                            Button(tr("Log", "日志")) { NSWorkspace.shared.open(service.logURL) }
+                                .buttonStyle(.link)
+                        }
+                    }
+                }
             }
         }
-        Text(tr("The host runs on this Mac, inside OpenVoice: nothing leaves the device. Its models still run separately for now (host/workers/start_local.sh); see the Model tab.",
-                "host 在本机运行，内置于 OpenVoice：数据不出设备。目前它的模型仍需单独启动（host/workers/start_local.sh），见「模型」标签页。"))
+        Text(tr("Everything runs on this Mac, inside OpenVoice: nothing leaves the device. A server already running on its port, such as one started with host/workers/start_local.sh, is used instead.",
+                "全部在本机运行，内置于 OpenVoice：数据不出设备。如果某个端口上已经有服务在运行（比如用 host/workers/start_local.sh 启动的），就直接使用它。"))
             .font(.caption)
             .foregroundStyle(.secondary)
     }
+
+    /// A state's words and color; nil for one not worth a line.
+    private func describe(_ state: HostSupervisor.State) -> (String, Color)? {
+        switch state {
+        case .off: nil
+        case .starting: (tr("Starting…", "正在启动…"), .secondary)
+        case .running: (tr("Running", "运行中"), .green)
+        case .external: (tr("Already running", "已在运行"), .green)
+        case .notDownloaded: (tr("Not downloaded", "未下载"), .orange)
+        case .failed(let why): (tr("Couldn't start: ", "无法启动：") + why, .red)
+        }
+    }
+
 }

@@ -15,12 +15,29 @@ struct SettingsView: View {
         Form {
             Section(tr("Hotkeys", "热键")) {
                 Picker(tr("Transcribe", "转写"), selection: $settings.transcribeHotkey) {
-                    ForEach(HotkeyOption.allCases) { option in
+                    ForEach(HotkeyOption.allCases.filter { $0 != settings.translateHotkey }) { option in
                         Text(option.displayName).tag(option)
                     }
                 }
-                Text(tr("Tap the key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, pasting each one at the cursor, until you tap the same key again (or press Esc) to stop.",
-                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴到光标处，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。"))
+                Picker(tr("Translate", "翻译"), selection: $settings.translateHotkey) {
+                    ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey }) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes the raw transcript. Translate always translates it (see below) before pasting. The two can't be set to the same key.",
+                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会直接粘贴原文；翻译会先翻译（见下方目标语言）再粘贴。两个热键不能设成同一个键。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(tr("Translation", "翻译")) {
+                Picker(tr("Translate to", "翻译目标语言"), selection: $settings.targetLanguage) {
+                    ForEach(LanguagePreset.all, id: \.code) { preset in
+                        Text(preset.label).tag(preset.code)
+                    }
+                }
+                Text(tr("The language the Translate hotkey above translates into.",
+                        "上方「翻译」热键会把语音翻译成这个语言。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

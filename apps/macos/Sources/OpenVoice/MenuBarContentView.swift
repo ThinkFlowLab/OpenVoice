@@ -43,9 +43,17 @@ struct MenuBarContentView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         ForEach(history.entries.prefix(5)) { entry in
-                            Text(entry.text)
-                                .font(.caption)
-                                .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.text)
+                                    .font(.caption)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let translation = entry.translation, !translation.isEmpty {
+                                    Text("→ \(translation)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,7 +84,7 @@ struct MenuBarContentView: View {
         .onAppear { permissions.refresh() }
     }
 
-    /// When idle, a row for the hotkey: an icon and the mode on the left, the
+    /// When idle, a row per hotkey: an icon and the mode on the left, the
     /// key as a small badge on the right, like a native menu's shortcut
     /// hint. Every other status is one headline line, since it describes
     /// one thing happening.
@@ -84,7 +92,12 @@ struct MenuBarContentView: View {
     private var statusView: some View {
         switch controller.status {
         case .idle:
-            hotkeyRow(icon: "waveform", mode: tr("Transcribe", "转写"), key: settings.transcribeHotkey.displayName)
+            VStack(alignment: .leading, spacing: 6) {
+                hotkeyRow(icon: DictationMode.transcribe.iconName, mode: DictationMode.transcribe.label,
+                          key: settings.transcribeHotkey.displayName)
+                hotkeyRow(icon: DictationMode.translate.iconName, mode: DictationMode.translate.label,
+                          key: settings.translateHotkey.displayName)
+            }
         case .listening:
             Text(tr("Listening… (tap the hotkey again to stop)", "正在聆听…（再按一次热键可停止）"))
                 .font(.headline)

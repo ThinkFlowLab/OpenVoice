@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// One hands-free session on the host's `/v1/listen` WebSocket, in
-/// transcribe mode. The app streams microphone audio (16 kHz mono PCM16,
+/// transcribe or translate mode. The app streams microphone audio (16 kHz mono PCM16,
 /// see PCMStreamer); the host finds where each sentence starts and ends,
 /// sends live partial text while it is spoken and a transcript when it
 /// ends. Protocol: docs/reference.md.
@@ -19,8 +19,13 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         /// What sounded like speech was too short or quiet to be a sentence;
         /// no transcript follows.
         case speechDropped
-        /// The finished sentence's transcript.
-        case transcript(String)
+        /// The finished sentence: what to paste (in translate mode the
+        /// translation) and what was heard.
+        case transcript(String, raw: String)
+        /// Translate: the sentence was heard (`raw`) but not translated
+        /// (`translate_failed`); the host's `text` is then the untranslated
+        /// sentence, which must not be pasted as a translation.
+        case translationFailed(raw: String)
         /// One sentence failed; the session goes on.
         case sentenceFailed(String)
         /// The session is over: the host rejected or ended it, or the
@@ -60,11 +65,15 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// Connects at once; `ready` follows when the host accepted the session.
     /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
     /// `dictionary`: words the speech model should expect (at most 500).
-    /// `speed`: accurate or fast.
-    init(hostBaseURL: URL, endSilenceMs: Int, dictionary: [String], speed: String,
-         onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
+    /// `speed`: accurate or fast. `outputLanguage`: what translate mode
+    /// translates into.
+    init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, endSilenceMs: Int,
+         dictionary: [String], speed: String, onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
-        var options: [String: Any] = ["mode": "transcribe", "language": "auto", "speed": speed]
+        var options: [String: Any] = ["mode": mode.rawValue, "language": "auto", "speed": speed]
+        if let outputLanguage {
+            options["output_language"] = outputLanguage
+        }
         if !dictionary.isEmpty {
             options["dictionary"] = dictionary.map { ["term": $0] }
         }
@@ -169,7 +178,12 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
             deliver(.speechDropped)
         case "final":
             let result = object["result"] as? [String: Any]
-            deliver(.transcript(result?["text"] as? String ?? ""))
+            let raw = result?["raw"] as? String ?? ""
+            if (result?["warnings"] as? [String] ?? []).contains("translate_failed") {
+                deliver(.translationFailed(raw: raw))
+            } else {
+                deliver(.transcript(result?["text"] as? String ?? "", raw: raw))
+            }
         case "error":
             let message = (object["error"] as? [String: Any])?["message"] as? String ?? "The host reported an error."
             // With an utterance number, one sentence failed; without one, the

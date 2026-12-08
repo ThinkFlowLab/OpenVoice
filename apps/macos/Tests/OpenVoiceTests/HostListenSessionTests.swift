@@ -56,7 +56,8 @@ struct HostListenSessionTests {
     @Test func audioBeforeHandshakeIsSentAfterStart() async throws {
         let host = try SlowHost(delay: 0.5)
         let port = try await host.start()
-        let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!, endSilenceMs: 512, dictionary: [], speed: "accurate") { _ in }
+        let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!, mode: .transcribe, outputLanguage: nil,
+                                        endSilenceMs: 512, dictionary: [], speed: "accurate") { _ in }
         let chunks = (1...3).map { Data(repeating: UInt8($0), count: 3200) }
         for chunk in chunks { session.sendAudio(chunk) }
 

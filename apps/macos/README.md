@@ -12,6 +12,12 @@ also stops after 8 seconds without speech. A card near the bottom of the
 screen shows what it hears and what it pasted; the menu bar icon and its
 menu show the state and any error.
 
+Tap Left Command instead to translate: each sentence is translated into the
+target language (Settings → Translation, English by default) and the
+translation is pasted. If the host can't translate a sentence, nothing
+is pasted: the card shows what was heard. While one is listening, the
+other key does nothing.
+
 The OpenVoice window (menu bar → Settings…) has a tab for each area:
 
 - **Vocabulary**: names and jargon the speech model should expect, sent as
@@ -24,8 +30,9 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
 - **Model**: the speech model's speed, sent as `options.speed` (Fast, the
   host's smaller model, only while it answers), and whether each of the
   host's models answers.
-- **Settings**: the hotkey, how long a pause ends a sentence, the host URL,
-  the permissions walkthrough and the app's language.
+- **Settings**: the two hotkeys, the target language, how long a pause
+  ends a sentence, the host URL, the permissions walkthrough and the app's
+  language.
 
 The host URL can be http, https, ws or wss; https and wss connect over TLS.
 A host that isn't on this Mac (not `localhost`, `127.x.x.x` or `::1`)

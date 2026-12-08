@@ -3,7 +3,12 @@ import Foundation
 struct HistoryEntry: Identifiable, Codable {
     let id: UUID
     let date: Date
+    /// What was heard.
     let text: String
+    /// Nil in entries saved before there was more than one mode.
+    var mode: DictationMode?
+    /// Translate's translation, which is what was pasted.
+    var translation: String?
 }
 
 /// Every pasted sentence, newest first, when AppSettings.keepHistory is on:
@@ -39,9 +44,9 @@ final class History: ObservableObject {
         }
     }
 
-    func add(_ text: String) {
+    func add(_ text: String, mode: DictationMode, translation: String? = nil) {
         guard AppSettings.shared.keepHistory else { return }
-        entries.insert(HistoryEntry(id: UUID(), date: .now, text: text), at: 0)
+        entries.insert(HistoryEntry(id: UUID(), date: .now, text: text, mode: mode, translation: translation), at: 0)
         entries = Array(entries.prefix(Self.maxEntries))
         save()
     }

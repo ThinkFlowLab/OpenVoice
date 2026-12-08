@@ -62,7 +62,7 @@ struct HistoryView: View {
                 ContentUnavailableView(
                     tr("No history yet", "暂无历史记录"),
                     systemImage: "clock.arrow.circlepath",
-                    description: Text(tr("Transcribe something and it'll show up here.", "转写后，结果会出现在这里。"))
+                    description: Text(tr("Transcribe or translate something and it'll show up here.", "转写或翻译后，结果会出现在这里。"))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -86,9 +86,9 @@ private struct HistoryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: "waveform")
+                Image(systemName: (entry.mode ?? .transcribe).iconName)
                     .foregroundStyle(.secondary)
-                Text(tr("Transcribe", "转写"))
+                Text((entry.mode ?? .transcribe).label)
                 Text(entry.date, style: .date) + Text(" ") + Text(entry.date, style: .time)
                 Spacer()
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
@@ -114,6 +114,13 @@ private struct HistoryRow: View {
                 .font(.body)
                 .lineLimit(isExpanded ? nil : 2)
                 .textSelection(.enabled)
+            if let translation = entry.translation, !translation.isEmpty {
+                Text("→ \(translation)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(isExpanded ? nil : 2)
+                    .textSelection(.enabled)
+            }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
@@ -127,7 +134,7 @@ private struct HistoryRow: View {
     private func copyToClipboard() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(entry.text, forType: .string)
+        pasteboard.setString(entry.translation ?? entry.text, forType: .string)
         withAnimation(.easeInOut(duration: 0.1)) {
             justCopied = true
         }

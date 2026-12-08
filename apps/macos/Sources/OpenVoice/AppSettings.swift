@@ -63,6 +63,18 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(transcribeHotkey.rawValue, forKey: Keys.transcribeHotkey) }
     }
 
+    /// The key that starts and stops Translate. Left Command by default:
+    /// a tap on its own (see HotkeyMonitor) never collides with ⌘ shortcuts.
+    @Published var translateHotkey: HotkeyOption {
+        didSet { UserDefaults.standard.set(translateHotkey.rawValue, forKey: Keys.translateHotkey) }
+    }
+
+    /// What Translate translates into: an `output_language` code from
+    /// LanguagePreset.
+    @Published var targetLanguage: String {
+        didSet { UserDefaults.standard.set(targetLanguage, forKey: Keys.targetLanguage) }
+    }
+
     /// How long a pause ends a sentence: the host's `vad.end_silence_ms`.
     /// Shorter pastes sooner but can cut a slow speaker off mid-sentence.
     @Published var endSilenceMs: Int {
@@ -95,6 +107,8 @@ final class AppSettings: ObservableObject {
         static let hostBaseURL = "hostBaseURL"
         static let approvedRemoteHost = "approvedRemoteHost"
         static let transcribeHotkey = "transcribeHotkey"
+        static let translateHotkey = "translateHotkey"
+        static let targetLanguage = "outputLanguage"
         static let endSilenceMs = "endSilenceMs"
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
         static let keepHistory = "keepHistory"
@@ -106,11 +120,23 @@ final class AppSettings: ObservableObject {
         appLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .english
         hostBaseURL = defaults.string(forKey: Keys.hostBaseURL) ?? Self.defaultHostBaseURL
         approvedRemoteHost = defaults.string(forKey: Keys.approvedRemoteHost)
-        transcribeHotkey = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
+        let transcribe = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
+        transcribeHotkey = transcribe
+        translateHotkey = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.translateHotkey) ?? "") ?? .leftCommand,
+                                    taken: [transcribe])
+        targetLanguage = defaults.string(forKey: Keys.targetLanguage) ?? LanguagePreset.defaultCode
         let stored = defaults.object(forKey: Keys.endSilenceMs) as? Int ?? Self.defaultEndSilenceMs
         endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
         hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
         keepHistory = defaults.bool(forKey: Keys.keepHistory)
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
+    }
+
+    /// `wanted`, unless another hotkey has it: then the first key no other
+    /// hotkey has. A default can collide with a key saved before that
+    /// default existed, and one key can't start two modes.
+    nonisolated static func free(_ wanted: HotkeyOption, taken: [HotkeyOption]) -> HotkeyOption {
+        guard taken.contains(wanted) else { return wanted }
+        return HotkeyOption.allCases.first { !taken.contains($0) } ?? wanted
     }
 }

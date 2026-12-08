@@ -11,12 +11,15 @@ enum DictationStatus: Equatable {
     case error(String)
 }
 
-/// Hands-free dictation: tap the hotkey to start listening, speak as many
-/// sentences as you like (the host finds where each one ends and its
-/// transcript is pasted at the cursor), tap it again or press Esc to stop.
+/// Hands-free dictation: tap a mode's hotkey to start listening, speak as
+/// many sentences as you like (the host finds where each one ends, and its
+/// transcript or translation is pasted at the cursor), tap the same key
+/// again or press Esc to stop. Another mode's key is ignored meanwhile.
 @MainActor
 final class DictationController: ObservableObject {
     @Published private(set) var status: DictationStatus = .idle
+    /// The running (or last) session's mode.
+    @Published private(set) var mode: DictationMode = .transcribe
 
     /// A session with no speech for this long stops by itself.
     private static let silenceTimeout: Duration = .seconds(8)
@@ -26,7 +29,7 @@ final class DictationController: ObservableObject {
     private let log = Logger(subsystem: "dev.openvoice.app", category: "dictation")
     private let injector = TextInjector()
     private let overlay = OverlayWindowController.shared
-    private var hotkey: HotkeyMonitor?
+    private var hotkeys: [HotkeyMonitor] = []
     private var escape: EscapeKeyMonitor?
     private var session: HostListenSession?
     /// Changes whenever a session starts or ends, so that events an ended
@@ -39,7 +42,8 @@ final class DictationController: ObservableObject {
 
     init() {
         // A new hotkey takes effect at once, without a relaunch.
-        hotkeyChange = AppSettings.shared.$transcribeHotkey.sink { [weak self] _ in
+        let settings = AppSettings.shared
+        hotkeyChange = settings.$transcribeHotkey.combineLatest(settings.$translateHotkey).sink { [weak self] _ in
             // @Published fires before the property changes: read it after.
             DispatchQueue.main.async { self?.watchKeys() }
         }
@@ -52,25 +56,28 @@ final class DictationController: ObservableObject {
     }
 
     private func watchKeys() {
-        hotkey?.invalidate()
-        hotkey = HotkeyMonitor(option: AppSettings.shared.transcribeHotkey) { [weak self] in self?.toggle() }
+        hotkeys.forEach { $0.invalidate() }
+        let settings = AppSettings.shared
+        hotkeys = [(settings.transcribeHotkey, DictationMode.transcribe), (settings.translateHotkey, .translate)].map { key, mode in
+            HotkeyMonitor(option: key) { [weak self] in self?.toggle(mode) }
+        }
         escape?.invalidate()
         escape = EscapeKeyMonitor { [weak self] in
             if self?.status == .listening { self?.stop() }
         }
     }
 
-    /// Starts a session, or stops the one that is listening. A tap while the
-    /// last sentence is still finishing is ignored.
-    func toggle() {
+    /// Starts a session in `mode`, or stops the one listening in it. A tap
+    /// while the last sentence is still finishing is ignored.
+    func toggle(_ mode: DictationMode) {
         switch status {
-        case .idle, .error: start()
-        case .listening: stop()
-        case .finishing: break
+        case .idle, .error: start(mode)
+        case .listening where mode == self.mode: stop()
+        case .listening, .finishing: break
         }
     }
 
-    private func start() {
+    private func start(_ mode: DictationMode) {
         let settings = AppSettings.shared
         // Settings asks before saving a host that isn't on this Mac; this
         // also covers one written to the defaults some other way.
@@ -81,9 +88,12 @@ final class DictationController: ObservableObject {
         }
         sessionID += 1
         let id = sessionID
+        self.mode = mode
         // A host without the fast model would refuse every sentence.
         let speed: SpeechSpeed = HostStatus.shared.fastAvailable ? settings.speechSpeed : .accurate
-        let session = HostListenSession(hostBaseURL: settings.hostURL, endSilenceMs: settings.endSilenceMs,
+        let session = HostListenSession(hostBaseURL: settings.hostURL, mode: mode,
+                                        outputLanguage: mode == .translate ? settings.targetLanguage : nil,
+                                        endSilenceMs: settings.endSilenceMs,
                                         dictionary: Vocabulary.shared.words, speed: speed.rawValue) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
@@ -99,6 +109,7 @@ final class DictationController: ObservableObject {
         self.session = session
         self.streamer = streamer
         status = .listening
+        overlay.mode = mode
         overlay.show(.listening)
         expire(after: Self.silenceTimeout) { $0.stop() }
     }
@@ -124,13 +135,26 @@ final class DictationController: ObservableObject {
         case .speechEnd, .speechDropped:
             // speech_start stopped the silence timer: start it again.
             if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
-        case .transcript(let text):
+        case .translationFailed(let raw):
+            // Nothing is pasted or kept: the user sees what was lost.
+            let heard = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            overlay.flash(.error(tr("Couldn't translate, so nothing was pasted: ", "翻译失败，未粘贴：") + heard), for: 4) { [weak self] in
+                switch self?.status {
+                case .listening: .listening
+                case .finishing: .finishing
+                default: nil
+                }
+            }
+        case .transcript(let text, let raw):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { break }
             injector.paste(text)
-            History.shared.add(text)
+            // In Translate, what was heard goes first and the pasted translation under it.
+            let heard = mode == .translate ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
+            let translation = mode == .translate ? text : nil
+            History.shared.add(heard, mode: mode, translation: translation)
             // Then back to what the session is doing; `done` hides the card.
-            overlay.flash(.result(text), for: 2) { [weak self] in
+            overlay.flash(.result(heard, translation: translation), for: 2) { [weak self] in
                 switch self?.status {
                 case .listening: .listening
                 case .finishing: .finishing

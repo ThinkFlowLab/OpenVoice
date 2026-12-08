@@ -166,6 +166,12 @@ def test_summary_prompt_names_the_form_and_keeps_terms():
     m = summary("long text", "bullets", [Term(term="OpenVoice")])
     assert m[-1]["content"].endswith("long text") and "OpenVoice" in m[0]["content"] and "bullet" in m[0]["content"].lower()
     assert "bullet" not in summary("long text", "paragraph")[0]["content"].lower()
+    assert "questions as questions" in m[0]["content"]  # a summary once answered "10 or 11?" with "10"
+    # mixed speech once lost "deadline" to 截止日期; told about Chinese, English dictations came back in Chinese
+    assert summary("这个 sprint 的 deadline 是周五，API 没 merge", "paragraph")[0]["content"].endswith(
+        "as spoken: sprint, deadline, API, merge.")
+    assert "English" not in summary("周五放假，导出 PDF 会崩溃。", "paragraph")[0]["content"]
+    assert "Chinese" not in m[0]["content"]
 
 
 SOURCE = "We moved delivery to Friday and the budget stays at 1,500 dollars, " * 3
@@ -221,6 +227,8 @@ def test_numbers_catch_a_changed_magnitude_or_a_sum(source, candidate):
     ("Doors open at 09:00 and it costs 3.50.", "Opens 9:00, costs 3.5."),
     ("It costs two million dollars.", "Costs 2 million dollars."),
     ("a dozen eggs", "12 eggs"),
+    ("周三下午三点半开会。", "周三下午3:30开会。"),
+    ("We meet at half past three.", "Meet at 3:30."),
 ])
 def test_numbers_accept_the_same_number_written_another_way(source, candidate):
     assert numbers(candidate) <= numbers(source)

@@ -87,19 +87,12 @@ final class DictationController: ObservableObject {
 
     private func start(_ mode: DictationMode) {
         let settings = AppSettings.shared
-        // Settings asks before saving a host that isn't on this Mac; this
-        // also covers one written to the defaults some other way.
-        guard settings.hostIsAllowed else {
-            fail(tr("The host isn't on this Mac. Confirm it in Settings → Host first.",
-                    "Host 不在本机。请先在 设置 → Host 中确认。"))
-            return
-        }
         sessionID += 1
         let id = sessionID
         self.mode = mode
         // A host without the fast model would refuse every sentence.
         let speed: SpeechSpeed = HostStatus.shared.fastAvailable ? settings.speechSpeed : .accurate
-        let session = HostListenSession(hostBaseURL: settings.hostURL, mode: mode,
+        let session = HostListenSession(hostBaseURL: AppSettings.hostURL, mode: mode,
                                         outputLanguage: mode == .translate ? settings.targetLanguage : nil,
                                         endSilenceMs: settings.endSilenceMs,
                                         dictionary: Vocabulary.shared.words, speed: speed.rawValue,

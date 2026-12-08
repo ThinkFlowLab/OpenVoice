@@ -6,6 +6,10 @@ import SwiftUI
 struct OpenVoiceApp: App {
     @StateObject private var controller = DictationController()
 
+    init() {
+        HostSupervisor.shared.start()
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuBarContentView(controller: controller)

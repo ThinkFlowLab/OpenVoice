@@ -4,12 +4,8 @@ import SwiftUI
 /// rest from the next dictation session.
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var supervisor = HostSupervisor.shared
     @Environment(\.openWindow) private var openWindow
-    /// The Host URL being typed: saved on Return or when the field loses
-    /// focus, if it is a host URL; one not on this Mac is confirmed first.
-    @State private var hostDraft = AppSettings.shared.hostBaseURL
-    @State private var remoteToConfirm: URL?
-    @FocusState private var hostFieldFocused: Bool
 
     var body: some View {
         Form {
@@ -69,37 +65,7 @@ struct SettingsView: View {
             }
 
             Section(tr("Host", "Host")) {
-                HStack {
-                    TextField(tr("Host URL", "Host 地址"), text: $hostDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($hostFieldFocused)
-                        .onSubmit(applyHostDraft)
-                        .onChange(of: hostFieldFocused) { _, focused in
-                            if !focused { applyHostDraft() }
-                        }
-                    Button(tr("Apply", "应用"), action: applyHostDraft)
-                        .disabled(!hostDraftIsNew)
-                }
-                if hostDraftIsNew {
-                    // Clicking a toggle doesn't take focus from the field, so
-                    // an address typed and left there would otherwise look in use.
-                    Text(tr("Not applied yet: press Return or Apply. \(settings.hostURL.absoluteString) is still used.",
-                            "尚未应用：按回车或点「应用」。目前仍使用 \(settings.hostURL.absoluteString)。"))
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                } else if HostAddress.parse(hostDraft) == nil {
-                    Text(tr("Not a host URL (http, https, ws or wss); \(settings.hostURL.absoluteString) is still used.",
-                            "不是有效的 Host 地址（http、https、ws 或 wss）；仍使用 \(settings.hostURL.absoluteString)。"))
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-                Text(tr("Connects to \(HostAddress.listenURL(settings.hostURL).absoluteString)",
-                        "连接到 \(HostAddress.listenURL(settings.hostURL).absoluteString)"))
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                Text(hostCaption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                host
             }
 
             Section(tr("Permissions", "权限")) {
@@ -127,50 +93,31 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 480, minHeight: 360)
-        .alert(tr("Send microphone audio to \(remoteToConfirm?.host ?? "")?", "将麦克风音频发送到 \(remoteToConfirm?.host ?? "")？"),
-               isPresented: Binding(get: { remoteToConfirm != nil }, set: { if !$0 { remoteToConfirm = nil } }),
-               presenting: remoteToConfirm) { url in
-            Button(tr("Send Audio There", "确认发送")) {
-                settings.approvedRemoteHost = url.absoluteString
-                settings.hostBaseURL = url.absoluteString
-                hostDraft = url.absoluteString
+    }
+
+    /// The host's state, and where its log is.
+    @ViewBuilder private var host: some View {
+        let (text, color): (String, Color) = switch supervisor.state {
+        case .off where HostSupervisor.bundledHost == nil:
+            (tr("This build has no host inside: start one at \(AppSettings.hostURL.absoluteString)",
+                "这个构建没有内置 host：请在 \(AppSettings.hostURL.absoluteString) 启动一个"), .orange)
+        case .off: (tr("Stopped", "已停止"), .secondary)
+        case .starting: (tr("Starting…", "正在启动…"), .secondary)
+        case .running: (tr("Running on this Mac", "正在本机运行"), .green)
+        case .external: (tr("Using the host already running at \(AppSettings.hostURL.absoluteString)",
+                            "使用 \(AppSettings.hostURL.absoluteString) 上已在运行的 host"), .green)
+        case .failed(let why): (tr("Couldn't start: ", "无法启动：") + why, .red)
+        }
+        HStack {
+            Text(text).foregroundStyle(color)
+            Spacer()
+            if HostSupervisor.bundledHost != nil {
+                Button(tr("Show Log", "查看日志")) { NSWorkspace.shared.open(HostSupervisor.logURL) }
             }
-            Button(tr("Cancel", "取消"), role: .cancel) { hostDraft = settings.hostBaseURL }
-        } message: { url in
-            Text(HostAddress.isSecure(url)
-                 ? tr("This host isn't on this Mac: while you dictate, your microphone audio is sent to it.",
-                      "这个 host 不在本机：听写时，麦克风音频会发送给它。")
-                 : tr("This host isn't on this Mac: while you dictate, your microphone audio is sent to it, unencrypted (use https or wss to encrypt it).",
-                      "这个 host 不在本机：听写时，麦克风音频会以未加密方式发送给它（用 https 或 wss 可加密）。"))
         }
-    }
-
-    private var hostCaption: String {
-        let start = tr("The OpenVoice host (python -m host.sessions; host/workers/start_local.sh starts its model servers).",
-                       "OpenVoice host（python -m host.sessions 启动；host/workers/start_local.sh 启动它的模型服务）。")
-        let place = HostAddress.isLoopback(settings.hostURL)
-            ? start + " " + tr("It is on this Mac: nothing leaves the device.", "它在本机：数据不出设备。")
-            : start + " " + tr("It is not on this Mac: microphone audio is sent to it.", "它不在本机：麦克风音频会发送给它。")
-        return place + " " + tr("See the Model tab for backend status and which models are running.",
-                                "后端状态和当前运行的模型见「模型」标签页。")
-    }
-
-    /// The field holds a valid host URL other than the one in use.
-    private var hostDraftIsNew: Bool {
-        HostAddress.parse(hostDraft).map { $0.absoluteString != settings.hostBaseURL } ?? false
-    }
-
-    /// Saves the typed Host URL if it is one; a host not on this Mac that
-    /// wasn't confirmed before is confirmed first.
-    private func applyHostDraft() {
-        guard let url = HostAddress.parse(hostDraft) else { return }
-        let text = url.absoluteString
-        guard text != settings.hostBaseURL else { return }
-        if HostAddress.isLoopback(url) || settings.approvedRemoteHost == text {
-            settings.hostBaseURL = text
-            hostDraft = text
-        } else {
-            remoteToConfirm = url
-        }
+        Text(tr("The host runs on this Mac, inside OpenVoice: nothing leaves the device. Its models still run separately for now (host/workers/start_local.sh); see the Model tab.",
+                "host 在本机运行，内置于 OpenVoice：数据不出设备。目前它的模型仍需单独启动（host/workers/start_local.sh），见「模型」标签页。"))
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 }

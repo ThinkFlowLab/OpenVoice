@@ -1,13 +1,21 @@
 # OpenVoice for macOS
 
 A native SwiftUI menu bar app: the macOS client of the local host
-(`host/`). It talks to the host's API on `http://127.0.0.1:8765`.
+(`host/`). It talks to the host's API on `http://127.0.0.1:8765`, always on
+this Mac.
+
+A release has the host inside and starts it there when the app launches,
+starts it again if it stops, and stops it when the app quits; its log is
+`~/Library/Logs/OpenVoice/host.log`. A host already answering on that
+address, such as one started from the sources, is used instead. Its models
+still run separately for now (`host/workers/start_local.sh`, #142).
 
 ## Use
 
-Start the host first (see `host/README.md`). Then, in any app, tap Left
-Option and speak: each sentence is pasted at the cursor when you pause, and
-OpenVoice keeps listening. Tap Left Option again, or press Esc, to stop; it
+With the models running (and, for a build without the host inside, the
+host: see `host/README.md`), tap Left Option in any app and speak: each
+sentence is pasted at the cursor when you pause, and OpenVoice keeps
+listening. Tap Left Option again, or press Esc, to stop; it
 also stops after 8 seconds without speech. A card near the bottom of the
 screen shows what it hears and what it pasted; the menu bar icon and its
 menu show the state and any error.
@@ -43,12 +51,8 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   host's smaller model, only while it answers), and whether each of the
   host's models answers.
 - **Settings**: the three hotkeys, the target language, how long a pause
-  ends a sentence, the host URL, the permissions walkthrough and the app's
-  language.
-
-The host URL can be http, https, ws or wss; https and wss connect over TLS.
-A host that isn't on this Mac (not `localhost`, `127.x.x.x` or `::1`)
-receives your microphone audio, so Settings asks before saving one.
+  ends a sentence, whether the host is running (with its log), the
+  permissions walkthrough and the app's language.
 
 A tap is the key pressed and released on its own within half a second:
 Option shortcuts such as ⌥2 or ⌥-click don't start dictation. What the

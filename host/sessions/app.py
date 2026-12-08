@@ -18,9 +18,9 @@ from .. import router
 from . import diarizer, prompts, tools, vad as vad_module
 from .mcp_tools import MCPTools
 from .noise import without_noise
-from .options import Options, RespondRequest, Term, TranslateRequest, Turn
+from .options import Options, RespondRequest, SummarizeRequest, Term, TranslateRequest, Turn
 
-MODES = ("transcribe", "polish", "translate", "respond")
+MODES = ("transcribe", "polish", "translate", "respond", "summarize")
 
 
 class Fault(Exception):
@@ -86,6 +86,8 @@ def options(data):
     if (opts.mode == "translate" and not opts.output_language) or (opts.output_language and (
             opts.mode not in ("translate", "respond") or opts.output_language not in prompts.LANGUAGES)):
         raise Fault(400, "unsupported_option", "translate needs a supported output_language; respond may take one; other modes none.")
+    if "form" in opts.model_fields_set and opts.mode != "summarize":
+        raise Fault(400, "unsupported_option", "form is a summarize option.")
     if not opts.request_id:
         opts.request_id = uuid.uuid4().hex
     return opts
@@ -265,7 +267,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
     @app.get("/v1/capabilities")
     async def capabilities(request: Request):
         auth(request)
-        return dict(contract="0.7", modes=list(MODES),
+        return dict(contract="0.8", modes=list(MODES),
                     listen=dict(available=vad_module.MODEL.is_file(), vad="silero", vad_models=["silero", "level", "off"],
                                 speakers=labels_on, speaker_model=diarizer.MODEL_ID if labels_on else None),
                     speeds=["accurate", "fast"] if "asr_fast" in urls else ["accurate"], languages=["auto", "en", "zh"],
@@ -314,6 +316,21 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                 return None
             return candidate.strip()
         except (httpx.HTTPError, ValueError, IndexError, KeyError, TypeError):
+            return None
+
+    async def summarize(text, form, dictionary):
+        """The summary of `text`, or None when the model fails, is cut off or the summary fails the checks."""
+        try:
+            r = await app.state.client.post(urls["llm"] + "/v1/chat/completions", json={
+                "model": models["llm"], "messages": prompts.summary(text, form, dictionary), "temperature": 0,
+                "max_tokens": await room("llm", 600)})
+            r.raise_for_status()
+            choice = r.json()["choices"][0]
+            candidate = prompts.tidy(choice["message"]["content"])
+            if choice.get("finish_reason", "stop") != "stop" or not prompts.summarized(text, candidate):
+                return None
+            return candidate
+        except (httpx.HTTPError, ValueError, IndexError, KeyError, TypeError, AttributeError):
             return None
 
     async def respond(raw, opts, emit=None, speakers=False):
@@ -493,7 +510,20 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
             if problem:
                 warnings.append(problem)
             timings["translate"] = round((time.monotonic()-t)*1000)
-        if opts.mode in ("transcribe", "polish"):
+        if opts.mode == "summarize" and raw:
+            # Like translate: only clear hesitations go first, and only in English and Chinese ("er" is German).
+            text = prompts.unfill(raw) if language in ("en", "zh") else raw
+            if not prompts.worth_summarizing(text):
+                warnings.append("summary_not_needed")  # a short dictation is its own summary: no model call
+            else:
+                t = time.monotonic()
+                used["llm"] = models["llm"]
+                summary = await summarize(text, opts.form, opts.dictionary)
+                if summary is None:
+                    warnings.append("summarize_failed")  # principle 1: the transcript is still returned
+                text = summary or text
+                timings["summarize"] = round((time.monotonic()-t)*1000)
+        if opts.mode in ("transcribe", "polish", "summarize"):
             text = prompts.replaced(text, opts.replacements)  # after clean-up, so the model never sees the expansion
         if opts.mode == "respond" and raw:
             t = time.monotonic()
@@ -544,6 +574,29 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
             return dict(request_id=req.request_id or uuid.uuid4().hex, source=req.text, text=translation,
                         output_language=req.output_language, warnings=[], timings_ms=dict(translate=ms, total=ms),
                         models=dict(mt=models["mt"]))
+
+    @app.post("/v1/summarize")
+    async def summarize_text(request: Request):
+        """Typed or selected text in, its summary out: the same model, prompt and checks as summarize mode."""
+        auth(request)
+        start = time.monotonic()
+        with slot():
+            try:
+                req = SummarizeRequest.model_validate_json(await request.body())
+            except ValueError:
+                raise invalid() from None
+            warnings, used, text = [], {}, req.text
+            if not prompts.worth_summarizing(req.text):
+                warnings.append("summary_not_needed")
+            else:
+                used["llm"] = models["llm"]
+                text = await summarize(req.text, req.form, req.dictionary)
+                if text is None:
+                    text = req.text  # fail soft, like the spoken mode: the app can still show the text
+                    warnings.append("summarize_failed")
+            ms = round((time.monotonic()-start)*1000)
+            return dict(request_id=req.request_id or uuid.uuid4().hex, source=req.text, text=text, form=req.form,
+                        warnings=warnings, timings_ms=dict(summarize=ms, total=ms), models=used)
 
     def sse(work):
         """Runs `work(emit)` and streams its events as server-sent events; the last one is `final` or `error`."""

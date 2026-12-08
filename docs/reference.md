@@ -4,15 +4,7 @@ This is the only interface between OpenVoice clients (desktop input method, phon
 
 Machine-readable form of the HTTP part: [`openapi.yaml`](openapi.yaml). The one WebSocket, `/v1/listen`, is specified below only (OpenAPI has no WebSocket type).
 
-**Status:** this is the API of the host in #3, which is being merged in small PRs (#46). Until they land, `main` has no host code. Each part arrives with:
-
-| Part | Arrives with |
-|---|---|
-| Auth, errors, `GET /v1/health`, `GET /v1/capabilities`, `POST /v1/dictate` (`transcribe`), `/v1/listen` (`transcribe`) | the host core PR |
-| `polish` and `translate` modes, `clean_up`, `POST /v1/translate` | the translation and spoken clean-up PR |
-| `respond` mode, `POST /v1/respond`, `?stream=1`, follow-ups, built-in tools | the voice answers PR |
-| `POST /v1/confirm`, `confirm` events, MCP tools | the MCP confirmations PR |
-| speaker fields in `/v1/listen` | the speaker labels PR (Meetings, behind Labs) |
+**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` are a Labs feature until the Meetings milestone. How the host is built behind it: [subsystems/](subsystems/README.md).
 
 ## Principles
 
@@ -255,7 +247,7 @@ If the connection drops, the utterances not yet answered are lost. Recognition f
 1. Send `start`, the microphone as audio frames, and `stop`.
 2. Handle `ready`, `speech_start`, `partial`, `speech_end`, `final`, `error` and `done`.
 3. Ignore everything else.
-The macOS app in #5 does exactly this.
+The macOS app (`apps/macos`, in review in #109–#117) does exactly this.
 
 **How utterances are found:** voice activity comes from Silero VAD (MIT, bundled, CPU) on 32 ms chunks:
 - speech starts after ~96 ms of speech; ~256 ms of audio from before the start is kept

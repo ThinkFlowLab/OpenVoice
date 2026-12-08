@@ -234,7 +234,7 @@ components:
           items: { $ref: "#/components/schemas/Turn" }
         form: { type: string, enum: [paragraph, bullets], default: paragraph, description: "summarize only: one short paragraph or a bullet list" }
         clean_up: { type: boolean, default: true, description: "translate: drop um, uh, ah, er, hmm, 呃, 嗯 (English and Chinese speech) and resolve spoken self-corrections (2 p.m. No, 3 p.m.) before translating" }
-        style: { type: string, enum: [as_is, casual, neutral, formal], default: neutral }
+        style: { type: string, enum: [as_is, casual, neutral, formal], default: neutral, description: "polish tone; when not sent, chosen from context.field_kind or context.app_id (reference.md, App-aware styles)" }
         instructions: { type: string, maxLength: 2000 }
         dictionary:
           type: array

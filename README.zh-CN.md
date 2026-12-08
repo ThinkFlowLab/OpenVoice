@@ -127,10 +127,38 @@ OpenVoice 持续发布：`main` 上每个通过 CI 的提交都会成为一个�
 - **全双工打断插话**：助手边说边听。说“停”“上一段”或“这是什么意思？”，它立即停下、回答，然后继续。
 - **跨设备接力**：在手机上从桌面停下的地方继续听长内容。
 
+## 安装
+
+macOS app 内置了主机和模型运行时（[vllm-metal](https://github.com/vllm-project/vllm-metal)），不需要另外安装任何东西。
+目前还没有发布（#142），之后的版本会放在 [Releases](https://github.com/ThinkFlowLab/OpenVoice/releases)。
+
+1. **下载**：从 Releases 下载 `OpenVoice-0.1.N-arm64.dmg`，打开后把 **OpenVoice** 拖到 **应用程序**。
+2. **打开 OpenVoice**：在完成公证之前，macOS 会在首次打开时拦截它。打开 系统设置 → 隐私与安全性，点击 **仍要打开**。
+   然后在引导里允许麦克风、输入监控和辅助功能。
+3. **下载模型**：在终端里下载一次（约 7 GB，需要 [uv](https://docs.astral.sh/uv/)），然后退出并重新打开
+   OpenVoice。app 暂时还不能自己下载模型。
+
+   ```bash
+   uvx --from huggingface_hub hf download Qwen/Qwen3-ASR-1.7B
+   uvx --from huggingface_hub hf download mlx-community/Qwen3-4B-Instruct-2507-4bit
+   ```
+
+4. 可选：要更快的转写，打开 OpenVoice 窗口的 **模型** 标签页，点击 **安装快速模型**
+   （约一分钟；在本机由语音模型生成，2.1 GB）。
+5. **轻按左 Option 键**，在任意 app 里说话：每句话会粘贴到光标处。再按一次或按 Esc 停止。
+
+每次启动都会把模型加载进内存，最多需要一分钟。更多说明见 `apps/macos/README.md`。
+
+### 系统要求
+
+- Apple 芯片的 Mac，macOS 15 或更高版本。
+- 16 GB 内存：模型运行时约占 11 GB。
+- app 约 2.3 GB，模型约 7 GB，快速语音模型另需 2.1 GB。
+
 ## 运行主机
 
-个人主机（Personal Host）在 Apple 芯片的 Mac（macOS 15+）上运行“听”里程碑。所有内容都留在本机：模型在本地运行，
-主机只监听 `127.0.0.1`。
+如果要从源码运行：个人主机（Personal Host）在 Apple 芯片的 Mac（macOS 15+）上运行“听”里程碑。
+所有内容都留在本机：模型在本地运行，主机只监听 `127.0.0.1`。
 
 1. 在 `~/openvoice-work` 下安装 [vllm-metal](https://github.com/vllm-project/vllm-metal)（见
    `docs/subsystems/model-workers.md`），然后启动模型服务：`host/workers/start_local.sh`。首次启动会下载语音和文本模型（约 7 GB）。

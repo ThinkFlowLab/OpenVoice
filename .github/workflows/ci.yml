@@ -92,6 +92,14 @@ jobs:
             echo "::error file=README.md::Only one of README.md and README.zh-CN.md changed; update both in the same PR"
             exit 1
           fi
+      - name: Root agent instructions stay within budget
+        run: |
+          # AGENTS.md is loaded into every agent session; detail belongs in docs/ (docs/code-standards.md).
+          size=$(wc -c < AGENTS.md)
+          if [ "$size" -gt 4096 ]; then
+            echo "::error file=AGENTS.md::AGENTS.md is $size bytes; the budget is 4096. Move detail into docs/ and link it."
+            exit 1
+          fi
       - name: Links between repository files resolve
         uses: lycheeverse/lychee-action@v2
         with:

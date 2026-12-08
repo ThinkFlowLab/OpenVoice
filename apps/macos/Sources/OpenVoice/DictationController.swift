@@ -159,7 +159,7 @@ final class DictationController: ObservableObject {
             if mode == .respond { chat.thinking() }
         case .speechDropped:
             if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
-            if mode == .respond { chat.hear("") }
+            if mode == .respond { chat.hear("") } else { clearLiveText() }
         case .answerDelta(let text):
             chat.answerDelta(text)
             if status == .finishing { waitForFinish() }
@@ -183,29 +183,17 @@ final class DictationController: ObservableObject {
         case .translationFailed(let raw):
             // Nothing is pasted or kept: the user sees what was lost.
             let heard = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            overlay.flash(.error(tr("Couldn't translate, so nothing was pasted: ", "翻译失败，未粘贴：") + heard), for: 4) { [weak self] in
-                switch self?.status {
-                case .listening: .listening
-                case .finishing: .finishing
-                default: nil
-                }
-            }
+            overlay.flash(.error(tr("Couldn't translate, so nothing was pasted: ", "翻译失败，未粘贴：") + heard), for: 4) { [weak self] in self?.sessionCard }
         case .transcript(let text, let raw):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { break }
+            guard !text.isEmpty else { clearLiveText(); break }
             injector.paste(text)
             // In Translate, what was heard goes first and the pasted translation under it.
             let heard = mode == .translate ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
             let translation = mode == .translate ? text : nil
             History.shared.add(heard, mode: mode, translation: translation)
             // Then back to what the session is doing; `done` hides the card.
-            overlay.flash(.result(heard, translation: translation), for: 2) { [weak self] in
-                switch self?.status {
-                case .listening: .listening
-                case .finishing: .finishing
-                default: nil
-                }
-            }
+            overlay.flash(.result(heard, translation: translation), for: 2) { [weak self] in self?.sessionCard }
         case .sentenceFailed(let message):
             log.error("A sentence failed: \(message, privacy: .public)")
             if mode == .respond {
@@ -213,6 +201,11 @@ final class DictationController: ObservableObject {
                     chat.dropDraft()
                 } else {
                     chat.add(question: chat.liveQuestion, answer: tr("Failed: ", "失败：") + message, failed: true)
+                }
+            } else {
+                // Only this sentence is lost: say so, then keep listening.
+                overlay.flash(.error(tr("That sentence failed: ", "这句话失败了：") + message), for: 4) { [weak self] in
+                    self?.sessionCard
                 }
             }
         case .failed(let message):
@@ -223,6 +216,22 @@ final class DictationController: ObservableObject {
             status = .idle
             if !overlay.isFlashing { overlay.hide() }
         }
+    }
+
+    /// The card for what the session is doing now, or nil once it is over.
+    private var sessionCard: OverlayContent? {
+        switch status {
+        case .listening: .listening
+        case .finishing: .finishing
+        default: nil
+        }
+    }
+
+    /// A sentence ended with nothing to paste: take its partial text off
+    /// the card, unless a result or error is still showing.
+    private func clearLiveText() {
+        guard !overlay.isFlashing, let card = sessionCard else { return }
+        overlay.show(card)
     }
 
     private func fail(_ message: String) {

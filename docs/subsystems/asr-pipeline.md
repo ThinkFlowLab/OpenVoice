@@ -17,7 +17,7 @@ A cascaded ASR → LLM pipeline, with the clean-up stage kept off the critical p
    - Whisper large-v3, for comparison: mixed MER 24.3%
 2. **Noise:** `noise.without_noise` drops coughs and sneezes the recognizer wrote as words, sound tags, and utterances that are only hesitation.
 3. **Clean-up gate** (`prompts.needs_polish`): Qwen3-ASR already punctuates, so the LLM runs only when there is something to fix: a filler or stutter (`prompts.DISFLUENCY`), a spoken self-correction (`prompts.CORRECTION`), a dictionary alias, or a `style` or `instructions` setting. That is about 30% of utterances; the rest skip about 190 ms and carry the warning `polish_not_needed`. Most edits the gate skips were unwanted anyway (dropping 但是, translating "opportunity" to 机会).
-4. **Clean-up:** Qwen3-4B-Instruct (4-bit) with `prompts/cleanup.txt`, adapted from a third-party Apache-2.0 prompt (`prompts/LICENSE-cleanup-prompt`, attribution in the root `NOTICE`). A guard (`prompts.accepted`) rejects an edit that answers a dictated question, drifts too far or was cut off; the result then falls back to the transcript with `polish_failed`.
+4. **Clean-up:** Qwen3-4B-Instruct (4-bit) with `prompts/cleanup.txt`, adapted from a third-party Apache-2.0 prompt (`prompts/LICENSE-cleanup-prompt`, attribution in the root `NOTICE`). An edit the model cut off (`finish_reason: "length"`) is discarded in `clean()`, and a guard (`prompts.accepted`) rejects one that answers a dictated question or drifts too far; either way the result falls back to the transcript with `polish_failed`.
 5. **Replacements:** the user's shortcuts are applied after clean-up.
 6. **Insert:** the client types or pastes `text`.
 

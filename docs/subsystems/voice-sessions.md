@@ -22,7 +22,7 @@ The one streaming route (AGENTS.md); push-to-talk is the same socket with `vad: 
 
 - **Endpointing** (`vad.py`): Silero VAD scores each 32 ms chunk and `Segmenter` turns scores into utterances, so typing and music don't start one. `level` (loudness) is kept for comparison only.
 - **Partials:** about every 0.6 s of new speech the growing utterance is recognized again, on the fast route when there is one, one at a time.
-- **Backpressure:** at most `QUEUED_UTTERANCES` (4) utterances wait for recognition; beyond that the host stops reading the socket rather than buffer audio. An utterance is cut at 30 s (or the audio limit, if lower).
+- **Backpressure:** at most `QUEUED_UTTERANCES` (4) utterances wait for recognition; beyond that the host stops reading the socket rather than buffer audio. With voice detection on, an utterance is cut at 30 s (or the audio limit, if lower); with `vad: {"model": "off"}` (push-to-talk) it runs until `stop` or the audio limit.
 - **Conversation:** in respond mode the session keeps the last 20 turns for the life of the socket, so each utterance can be a follow-up; `reset` clears them in order with the utterances before it.
 - **Confirmations by voice:** an utterance while an action waits is first checked for yes or no (`prompts.yes_or_no`); anything else declines the action and is processed as a new request.
 

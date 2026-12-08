@@ -49,12 +49,15 @@ enum HotkeyOption: String, CaseIterable, Identifiable {
 /// Calls `onTap` when the modifier key is tapped on its own, in any app:
 /// pressed and released within half a second, with no other key, modifier
 /// or click in between. So ⌥2 (™), ⌥-click or ⌘C, which use the same key,
-/// don't count. Global key monitoring needs Accessibility or Input
-/// Monitoring permission; without it macOS silently delivers nothing.
+/// don't count. A modifier's own presses arrive without any permission, but
+/// other apps' key-downs only with Input Monitoring, and without it silently
+/// none: so on release it also asks the system when a key or button last went
+/// down, which needs no permission, and a tap is only a release with none since
+/// the press.
 @MainActor
 final class HotkeyMonitor {
     /// Held longer than this, it is a hold, not a tap.
-    private static let maxTapDuration: TimeInterval = 0.5
+    nonisolated private static let maxTapDuration: TimeInterval = 0.5
 
     private let option: HotkeyOption
     private let onTap: () -> Void
@@ -96,8 +99,21 @@ final class HotkeyMonitor {
             pressedAt = held == option.modifierFlag ? event.timestamp : nil
         } else if let pressedAt {
             self.pressedAt = nil
-            if event.timestamp - pressedAt <= Self.maxTapDuration { onTap() }
+            let held = event.timestamp - pressedAt
+            if Self.isTap(heldFor: held, sinceOtherInput: Self.secondsSinceOtherInput()) { onTap() }
         }
+    }
+
+    /// A tap: released soon enough, and nothing else pressed while held.
+    nonisolated static func isTap(heldFor held: TimeInterval, sinceOtherInput: TimeInterval) -> Bool {
+        held <= maxTapDuration && sinceOtherInput > held
+    }
+
+    /// Seconds since a key (not a modifier: those are flagsChanged) or mouse
+    /// button last went down anywhere, or the wheel turned.
+    private static func secondsSinceOtherInput() -> TimeInterval {
+        let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        return types.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? .infinity
     }
 }
 

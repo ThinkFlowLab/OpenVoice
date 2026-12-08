@@ -6,7 +6,8 @@ import CoreGraphics
 /// The three permissions OpenVoice needs, as macOS reports them now. Nothing
 /// tells an app when one changes, so they are read again when the app
 /// becomes active, when the menu opens, and every 2 s while one is missing:
-/// one granted in System Settings works without a relaunch.
+/// the microphone and Accessibility, granted in System Settings, work without
+/// a relaunch. Input Monitoring needs one (reopen()).
 @MainActor
 final class Permissions: ObservableObject {
     static let shared = Permissions()
@@ -71,6 +72,21 @@ final class Permissions: ObservableObject {
         } else {
             openSettings("Privacy_ListenEvent")
         }
+    }
+
+    /// Whether the user has been sent to grant Input Monitoring. macOS applies
+    /// that grant only to a new process: while this one runs, it stays missing.
+    var inputMonitoringRequested: Bool { UserDefaults.standard.bool(forKey: "requested.inputMonitoring") }
+
+    /// Quits and opens OpenVoice again, so a newly granted Input Monitoring
+    /// applies. The new instance opens once this one has exited.
+    func reopen() {
+        let script = "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; open \"$0\""
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script, Bundle.main.bundlePath]
+        try? process.run()
+        NSApp.terminate(nil)
     }
 
     func requestAccessibility() {

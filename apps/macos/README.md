@@ -66,7 +66,8 @@ for, and a dot that turns green once it is granted. **Allow** shows the
 system prompt or opens its page in System Settings → Privacy & Security; the
 window updates when you come back. Open it again from Settings → Permissions.
 Permissions granted later, even after **Continue without granting**, work
-without a relaunch. While one is missing, the menu says which and opens the
+without a relaunch, except Input Monitoring: macOS applies it only once
+OpenVoice reopens, so the walkthrough offers **Reopen OpenVoice**. While one is missing, the menu says which and opens the
 walkthrough.
 
 | Permission | What for |

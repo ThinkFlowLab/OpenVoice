@@ -4,6 +4,8 @@
 # prompts: macOS attributes them to the terminal that launched it.
 #   ./scripts/build-app.sh [debug|release]
 # OPENVOICE_SIGN_IDENTITY names a code-signing certificate; ad-hoc otherwise.
+# OPENVOICE_VERSION and OPENVOICE_BUILD set the bundle's version (release.sh
+# passes 0.1.N and N); 0.1.0 and 1 otherwise.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -51,6 +53,12 @@ fi
 # The product mark, shared with the docs rather than copied into the sources.
 cp ../../docs/assets/openvoice-mark.svg "$APP_BUNDLE/Contents/Resources/"
 
+# The app icon, drawn from the same mark.
+ICONSET="$(swift build -c "$CONFIG" --show-bin-path)/AppIcon.iconset"
+rm -rf "$ICONSET"
+swift scripts/make-icon.swift ../../docs/assets/openvoice-mark.svg "$ICONSET"
+iconutil -c icns "$ICONSET" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+
 cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -58,6 +66,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleExecutable</key>
     <string>$APP_NAME</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>$BUNDLE_ID</string>
     <key>CFBundleName</key>
@@ -65,9 +75,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${OPENVOICE_VERSION:-0.1.0}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${OPENVOICE_BUILD:-1}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>

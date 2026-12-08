@@ -6,21 +6,21 @@ import os
 import time
 import uuid
 import wave
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 
 import httpx
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 
 from .. import router
-from . import vad as vad_module
+from . import diarizer, prompts, tools, vad as vad_module
+from .mcp_tools import MCPTools
 from .noise import without_noise
-from .options import Options
+from .options import Options, RespondRequest, Term, TranslateRequest, Turn
 
-# Transcription only for now; clean-up, translation and answers arrive with the PRs that follow.
-MODES = ("transcribe",)
+MODES = ("transcribe", "polish", "translate", "respond")
 
 
 class Fault(Exception):
@@ -77,14 +77,15 @@ def too_long():
 
 
 def options(data):
-    if isinstance(data, dict) and data.get("mode", "transcribe") not in MODES:
+    if isinstance(data, dict) and data.get("mode", "polish") not in MODES:
         raise Fault(400, "unsupported_option", "Unsupported mode.")
     try:
         opts = Options.model_validate(data)
     except ValueError:
         raise invalid() from None
-    if opts.output_language:
-        raise Fault(400, "unsupported_option", "output_language needs translate or respond mode.")
+    if (opts.mode == "translate" and not opts.output_language) or (opts.output_language and (
+            opts.mode not in ("translate", "respond") or opts.output_language not in prompts.LANGUAGES)):
+        raise Fault(400, "unsupported_option", "translate needs a supported output_language; respond may take one; other modes none.")
     if not opts.request_id:
         opts.request_id = uuid.uuid4().hex
     return opts
@@ -150,8 +151,15 @@ async def decode(source, seconds):
     return pcm
 
 
-def create_app(transport=None, vad_factory=None):
-    """vad_factory: makes one voice-activity scorer per listening session (tests inject a fake)."""
+def spoken_by(text, speaker, tag="Speaker"):
+    """A turn as the model sees it in a labelled session: "[Speaker S1] I like pizza", and its reply "[To S1] ..."."""
+    return f"[{tag} {speaker.get('name') or speaker['id']}] {text}" if speaker else text
+
+
+def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None):
+    """vad_factory: makes one voice-activity scorer per listening session (tests inject a fake).
+    mcp: MCP tools to offer in respond mode; by default the servers listed in the OPENVOICE_MCP file.
+    speaker_factory: makes one speaker labeller per listening session (tests inject a fake; default: the diarizer)."""
     vad_factory = vad_factory or vad_module.SileroVAD
     host = os.getenv("OPENVOICE_HOST", "127.0.0.1")
     token = os.getenv("OPENVOICE_TOKEN", "")
@@ -160,6 +168,11 @@ def create_app(transport=None, vad_factory=None):
     routes = router.load()
     urls = {k: r.url for k, r in routes.items()}
     models = {k: r.model for k, r in routes.items()}
+    # Respond-mode lookups send their query off the device: opt-in only (Local First, AGENTS.md).
+    tools_on = os.getenv("OPENVOICE_TOOLS") == "1"
+    # Later-milestone features land behind Labs, off by default (AGENTS.md): speaker labels until Meetings.
+    labels_on = os.getenv("OPENVOICE_LABS") == "1" and (speaker_factory is not None or diarizer.available())
+    speaker_factory = speaker_factory or (lambda: diarizer.DiarSession(diarizer.load()))
     limit = int(os.getenv("OPENVOICE_MAX_AUDIO_SECONDS", "600"))
     capacity = int(os.getenv("OPENVOICE_MAX_SESSIONS", "4"))
     if min(limit, capacity) < 1:
@@ -178,11 +191,18 @@ def create_app(transport=None, vad_factory=None):
         cache[key] = (now + KEEP_SECONDS, result)
         return result
     active = 0
+    mcp_tools = mcp or MCPTools()
+    confirmations = {}  # confirm id -> Future[bool], while an action waits for the user
+    speaker_jobs = set()  # labelling threads in flight, across sessions; they can outlive a disconnect
 
     @asynccontextmanager
     async def lifespan(app):
-        async with httpx.AsyncClient(transport=transport, timeout=60, trust_env=False) as client:
-            app.state.client = client
+        # Model servers are local, so no proxy; the built-in tools go to the internet, through the system proxy if set.
+        async with httpx.AsyncClient(transport=transport, timeout=60, trust_env=False) as client, \
+                httpx.AsyncClient(transport=transport, timeout=60) as web, AsyncExitStack() as stack:
+            app.state.client, app.state.web = client, web
+            if mcp is None and os.getenv("OPENVOICE_MCP"):
+                await mcp_tools.start(os.environ["OPENVOICE_MCP"], stack)
             yield
         cache.clear()
 
@@ -235,6 +255,8 @@ def create_app(transport=None, vad_factory=None):
             except (httpx.HTTPError, KeyError, TypeError, ValueError):
                 return False
         names = [k for k in ("asr", "llm", "asr_fast") if k in urls]
+        if (urls["mt"], models["mt"]) != (urls["llm"], models["llm"]):
+            names.append("mt")  # a separate translation model
         backends = {k: dict(ok=ok, model=models[k]) for k, ok in zip(names, await asyncio.gather(*map(probe, names)))}
         # Speech is what the host cannot do without; without the text model only the modes that need it suffer.
         status = "down" if not backends["asr"]["ok"] else "ok" if backends["llm"]["ok"] else "degraded"
@@ -245,19 +267,165 @@ def create_app(transport=None, vad_factory=None):
         auth(request)
         return dict(contract="0.7", modes=list(MODES),
                     listen=dict(available=vad_module.MODEL.is_file(), vad="silero", vad_models=["silero", "level", "off"],
-                                speakers=False, speaker_model=None),
+                                speakers=labels_on, speaker_model=diarizer.MODEL_ID if labels_on else None),
                     speeds=["accurate", "fast"] if "asr_fast" in urls else ["accurate"], languages=["auto", "en", "zh"],
+                    output_languages=sorted(prompts.LANGUAGES), tools=dict(enabled=tools_on, mcp=sorted(mcp_tools.tools)),
                     max_audio_seconds=limit, max_dictionary_terms=500,
                     audio_formats=["wav", "pcm_s16le", "m4a", "webm", "mp3"])
 
-    async def process(opts, pcm, start, decode_ms, emit=None):
+    contexts = {}  # backend -> the context length its server reports (vLLM: max_model_len), looked up once
+
+    async def room(k, wanted):
+        """`wanted` output tokens, capped at backend k's context: vLLM refuses a larger max_tokens outright."""
+        if k not in contexts:
+            try:
+                r = await app.state.client.get(urls[k] + "/v1/models", timeout=3)
+                contexts[k] = next((row.get("max_model_len") for row in r.json()["data"] if row["id"] == models[k]), None)
+            except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                return wanted  # unknown for now; asked again next time
+        return min(wanted, contexts[k] or wanted)
+
+    async def translate(text, target, dictionary):
+        """Returns (translation, None) or (None, warning). Never raises for model trouble: callers keep the source."""
+        try:
+            r = await app.state.client.post(urls["mt"] + "/v1/chat/completions", json={
+                "model": models["mt"], "messages": prompts.translation(text, target, dictionary), "temperature": 0,
+                # ~2 tokens per source character leaves room for any target script. Text too long for the server's
+                # context is cut off and rejected below, never returned in part.
+                "max_tokens": await room("mt", 2 * len(text) + 64)})
+            r.raise_for_status()
+            choice = r.json()["choices"][0]
+            candidate = choice["message"]["content"]
+            if choice.get("finish_reason", "stop") != "stop" or not prompts.translated(text, candidate):
+                raise ValueError
+            return candidate.strip(), None
+        except (httpx.HTTPError, ValueError, IndexError, KeyError, TypeError):
+            return None, "translate_failed"
+
+    async def clean(raw, opts):
+        """The clean-up model's edit of `raw`, or None when it fails or the guard rejects it."""
+        try:
+            r = await app.state.client.post(urls["llm"] + "/v1/chat/completions", json={
+                "model": models["llm"], "messages": prompts.messages(raw, opts), "temperature": 0})
+            r.raise_for_status()
+            choice = r.json()["choices"][0]
+            candidate = choice["message"]["content"]
+            if choice.get("finish_reason", "stop") != "stop" or not prompts.accepted(raw, candidate, opts.dictionary):
+                return None
+            return candidate.strip()
+        except (httpx.HTTPError, ValueError, IndexError, KeyError, TypeError):
+            return None
+
+    async def respond(raw, opts, emit=None, speakers=False):
+        """The answer to the spoken request (or the rewrite of the selected text), calling the built-in tools and MCP
+        tools when it needs to. The model is streamed: each piece of the answer goes to `emit("delta", ...)` as it is written.
+        Returns (the answer, or None when the model fails; the tool calls made)."""
+        can_ask, emit = emit is not None, emit or (lambda kind, data: asyncio.sleep(0))
+        # The lookups send what the model writes to the internet, so not while it works on the user's selected text.
+        specs = (tools.SPECS if tools_on and not opts.context.selected_text else []) + mcp_tools.specs
+        offered = {t["function"]["name"] for t in specs}
+        messages, calls = prompts.respond(raw, opts, actions=bool(mcp_tools.specs), speakers=speakers), []
+        try:
+            for turn in range(3):  # at most two tool rounds, then a final answer without tools
+                text, shown, pending, last, finish = "", 0, {}, turn == 2, None
+                async with app.state.client.stream("POST", urls["llm"] + "/v1/chat/completions", json={
+                        "model": models["llm"], "messages": messages, "temperature": 0,
+                        # a rewrite of the selection can be longer than it: ~2 tokens per character, plus a short answer
+                        "max_tokens": await room("llm", 400 + 2 * len(opts.context.selected_text)),
+                        "stream": True, **({"tools": specs} if specs and not last else {})}) as r:
+                    r.raise_for_status()
+                    async for line in r.aiter_lines():
+                        if not line.startswith("data: ") or line == "data: [DONE]":
+                            continue
+                        choice = json.loads(line[6:])["choices"][0]
+                        finish = choice.get("finish_reason") or finish
+                        delta = choice.get("delta") or {}
+                        if delta.get("content"):
+                            # shortcut: drops Markdown bold the model still emits sometimes; a "*" split across pieces can slip through.
+                            text += delta["content"].replace("**", "")
+                            visible = prompts.untag(text) if speakers else text
+                            if visible.strip() and len(visible) > shown:  # hold back leading whitespace a tool call might follow
+                                await emit("delta", dict(text=visible[shown:]))
+                                shown = len(visible)
+                        for part in delta.get("tool_calls") or []:
+                            call = pending.setdefault(part.get("index", 0), dict(id="", name="", arguments=""))
+                            call["id"] = part.get("id") or call["id"]
+                            call["name"] += (part.get("function") or {}).get("name") or ""
+                            call["arguments"] += (part.get("function") or {}).get("arguments") or ""
+                if finish == "length":  # cut off: inserting it would replace the selection with part of the text
+                    return None, calls
+                if last:
+                    pending = {}
+                written = not last and not pending and prompts.text_call(
+                    text, {t["function"]["name"]: t["function"]["parameters"] for t in specs})
+                if written:
+                    pending, text = {0: dict(id="call-from-text", name=written[0], arguments=json.dumps(written[1]))}, ""
+                if not pending:
+                    return prompts.tidy(prompts.untag(text) if speakers else text) or None, calls  # the deltas were a preview; this is the text to insert
+                messages.append({"role": "assistant", "content": text, "tool_calls": [
+                    {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+                    for c in pending.values()]})
+                for c in pending.values():
+                    try:
+                        args = json.loads(c["arguments"] or "{}")
+                    except ValueError:
+                        args = {}
+                    if c["name"] not in offered:  # e.g. get_weather written by the model with OPENVOICE_TOOLS unset
+                        messages.append({"role": "tool", "tool_call_id": c["id"],
+                                         "content": f"There is no {c['name']} tool. Answer without it."})
+                        continue
+                    approved = None
+                    if c["name"] in mcp_tools and mcp_tools.needs_confirm(c["name"]):
+                        # An action asks the user first (AGENTS.md safety rules); a plain request cannot ask.
+                        approved = can_ask and await ask(emit, c["name"], args)
+                    if approved is False:
+                        calls.append(dict(name=c["name"], arguments=args, ms=0, approved=False))
+                        messages.append({"role": "tool", "tool_call_id": c["id"], "content": (
+                            "The user declined this action; it was not done. Say so in a few words." if can_ask else
+                            "Not done: this action needs the user's confirmation, which this request cannot ask "
+                            "for. Tell the user to ask again in a live session.")})
+                        continue
+                    await emit("tool", dict(name=c["name"], arguments=args))
+                    t = time.monotonic()
+                    result = await (mcp_tools.call(c["name"], args) if c["name"] in mcp_tools
+                                    else tools.run(app.state.web, c["name"], args))
+                    calls.append(dict(name=c["name"], arguments=args, ms=round((time.monotonic()-t)*1000),
+                                      **({} if approved is None else dict(approved=True))))
+                    messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+        except (httpx.HTTPError, ValueError, IndexError, KeyError, TypeError):
+            pass
+        return None, calls
+
+    async def ask(emit, name, args, wait=60):
+        """Sends a `confirm` event and waits for POST /v1/confirm, a listen-session answer, or the timeout (= no)."""
+        cid = uuid.uuid4().hex
+        confirmations[cid] = answer = asyncio.get_running_loop().create_future()
+        try:
+            await emit("confirm", dict(id=cid, name=name, label=mcp_tools.label(name), arguments=args, timeout_s=wait))
+            return await asyncio.wait_for(answer, wait)
+        except TimeoutError:
+            return False
+        finally:
+            confirmations.pop(cid, None)
+
+    def resolve(cid, approve):
+        answer = confirmations.get(cid)
+        if answer is None or answer.done():
+            return False
+        answer.set_result(bool(approve))
+        return True
+
+    async def process(opts, pcm, start, decode_ms, emit=None, speaker=None):
+        """speaker: in a labelled listen session, returns this utterance's label (or None) once the transcript is
+        out, so the model is told who is talking."""
         if opts.speed == "fast" and "asr_fast" not in urls:
             raise Fault(400, "unsupported_option", "This host has no fast speech model.")
-        warnings = []
+        warnings, extra = [], {}
         raw = heard = ""  # heard: the recognizer output; raw: the same without coughs or sound tags
         language = opts.language
-        timings = dict(decode=decode_ms, asr=0)
+        timings = dict(decode=decode_ms, asr=0, polish=0)
         asr = "asr_fast" if opts.speed == "fast" else "asr"
+        used = {"asr": models[asr]}
         if pcm and pcm.count(0) != len(pcm):
             t = time.monotonic()
             data = {"model": models[asr]}
@@ -293,9 +461,52 @@ def create_app(transport=None, vad_factory=None):
                 await emit("transcript", dict(raw=heard, language=language))
             if language == "auto":
                 warnings.append("language_uncertain")
+        text = raw
+        if opts.mode == "polish" and raw and not prompts.needs_polish(raw, opts):
+            warnings.append("polish_not_needed")  # nothing for the model to fix: about 190 ms saved
+        elif opts.mode == "polish" and raw:
+            t = time.monotonic()
+            used["llm"] = models["llm"]
+            text = await clean(raw, opts) or raw
+            if text is raw:
+                warnings.append("polish_failed")  # principle 1: the transcript is still returned
+            timings["polish"] = round((time.monotonic()-t)*1000)
+        elif opts.mode == "polish":
+            warnings.append("polish_skipped_empty")
+        if opts.mode == "translate" and raw:
+            # The raw transcript is translated, not a cleaned-up one: clean-up first risked answering a dictated
+            # question or changing its language. Only clear hesitations go first, and a spoken self-correction is
+            # resolved by the guarded clean-up, which may only delete words. `raw` keeps what was said.
+            t = time.monotonic()
+            used["mt"] = models["mt"]
+            # Only English and Chinese: "er" is a word in German ("er kommt morgen"), and the cues are English and Chinese.
+            cleanable = opts.clean_up and language in ("en", "zh")
+            source = prompts.unfill(raw) if cleanable else raw
+            if cleanable and prompts.corrected(source):  # "2 p.m. No, 3 p.m.": translate only what was meant
+                used["llm"] = models["llm"]
+                source = await clean(source, opts) or source
+            source = prompts.replaced(source, opts.replacements)
+            # What a replacement wrote is kept as it is, like a dictionary term (an address must not be translated).
+            kept = [Term(term=r.write) for r in opts.replacements if r.write in source and len(r.write) <= 100]
+            translation, problem = await translate(source, opts.output_language, [*opts.dictionary, *kept])
+            text = translation or raw
+            if problem:
+                warnings.append(problem)
+            timings["translate"] = round((time.monotonic()-t)*1000)
+        if opts.mode in ("transcribe", "polish"):
+            text = prompts.replaced(text, opts.replacements)  # after clean-up, so the model never sees the expansion
+        if opts.mode == "respond" and raw:
+            t = time.monotonic()
+            used["llm"] = models["llm"]
+            text, extra["tool_calls"] = await respond(spoken_by(raw, speaker and speaker()), opts, emit,
+                                                      speakers=speaker is not None)
+            if text is None:
+                text = ""
+                warnings.append("respond_failed")
+            timings["respond"] = round((time.monotonic()-t)*1000)
         timings["total"] = round((time.monotonic()-start)*1000)
-        return dict(request_id=opts.request_id, mode=opts.mode, raw=heard, text=raw, language=language,
-                    warnings=warnings, timings_ms=timings, models=dict(asr=models[asr]))
+        return dict(request_id=opts.request_id, mode=opts.mode, raw=heard, text=text, language=language,
+                    warnings=warnings, timings_ms=timings, models=used, **extra)
 
     async def finish(opts, audio, start):
         """A retry with the same request_id within 10 minutes gets the kept result, not a second recognition."""
@@ -314,10 +525,99 @@ def create_app(transport=None, vad_factory=None):
             pending.pop(key)
             done.set()
 
-    @app.post("/v1/dictate")
-    async def dictate(request: Request):
+    @app.post("/v1/translate")
+    async def translate_text(request: Request):
+        """Typed text in, translation out: the same model and prompt as translate mode, without audio."""
         auth(request)
         start = time.monotonic()
+        with slot():
+            try:
+                req = TranslateRequest.model_validate_json(await request.body())
+            except ValueError:
+                raise invalid() from None
+            if req.output_language not in prompts.LANGUAGES:
+                raise Fault(400, "unsupported_option", "Unsupported output_language.")
+            translation, problem = await translate(req.text, req.output_language, req.dictionary)
+            if problem:
+                raise Fault(502, "mt_failed", "The translation model returned no usable translation.")
+            ms = round((time.monotonic()-start)*1000)
+            return dict(request_id=req.request_id or uuid.uuid4().hex, source=req.text, text=translation,
+                        output_language=req.output_language, warnings=[], timings_ms=dict(translate=ms, total=ms),
+                        models=dict(mt=models["mt"]))
+
+    def sse(work):
+        """Runs `work(emit)` and streams its events as server-sent events; the last one is `final` or `error`."""
+        async def events():
+            queue = asyncio.Queue()
+
+            async def emit(kind, data):
+                await queue.put((kind, data))
+
+            async def run():
+                try:
+                    with slot():
+                        await emit("final", await work(emit))
+                except Fault as fault:
+                    await emit("error", fault.detail)
+                except Exception:
+                    await emit("error", Fault(500, "internal", "Host error.").detail)
+            task = asyncio.create_task(run())
+            try:
+                while True:
+                    kind, data = await queue.get()
+                    yield f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                    if kind in ("final", "error"):
+                        break
+            finally:
+                task.cancel()  # the client went away: stop the model too
+        return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @app.post("/v1/respond")
+    async def respond_text(request: Request, stream: bool = False):
+        """A typed request or follow-up in respond mode: the same answers as speech, without audio."""
+        auth(request)
+        try:
+            req = RespondRequest.model_validate_json(await request.body())
+        except ValueError:
+            raise invalid() from None
+        opts = options(dict(mode="respond", request_id=req.request_id, output_language=req.output_language,
+                            history=[t.model_dump() for t in req.history], context=req.context.model_dump()))
+
+        async def work(emit=None):
+            start = time.monotonic()
+            text, calls = await respond(req.text, opts, emit)
+            return dict(request_id=opts.request_id, mode="respond", raw=req.text, text=text or "",
+                        warnings=[] if text else ["respond_failed"], tool_calls=calls,
+                        timings_ms=dict(respond=round((time.monotonic()-start)*1000)), models=dict(llm=models["llm"]))
+        if stream:
+            return sse(work)
+        with slot():
+            return await work()
+
+    @app.post("/v1/dictate")
+    async def dictate(request: Request, stream: bool = False):
+        auth(request)
+        start = time.monotonic()
+        if stream:
+            # The upload is closed with the form, so decode it first; recognition and the answer then stream.
+            try:
+                with slot():  # the decode (ffmpeg, up to the audio limit) counts against the session limit too
+                    async with request.form(max_files=1, max_fields=1) as form:
+                        audio = form.get("audio")
+                        if not isinstance(audio, UploadFile):
+                            raise invalid()
+                        opts = options(json.loads(form.get("options", "{}")))
+                        t = time.monotonic()
+                        pcm = b"" if audio.size == 0 or kept(opts.request_id) is not None else await decode(audio, limit)
+            except (ValueError, TypeError, HTTPException):
+                raise invalid() from None
+            decode_ms = round((time.monotonic()-t)*1000)
+
+            async def work(emit):
+                # shortcut: a streamed request is kept for retries, but two identical ones at once both run.
+                result = kept(opts.request_id)
+                return result if result is not None else keep(opts.request_id, await process(opts, pcm, start, decode_ms, emit))
+            return sse(work)
         with slot():
             try:
                 async with request.form(max_files=1, max_fields=1) as form:
@@ -329,15 +629,36 @@ def create_app(transport=None, vad_factory=None):
             except (ValueError, TypeError, HTTPException):
                 raise invalid() from None
 
+    @app.post("/v1/confirm")
+    async def confirm(request: Request):
+        """The answer to a `confirm` event: {"id": ..., "approve": true|false}."""
+        auth(request)
+        try:
+            body = json.loads(await request.body())
+            cid, approve = body["id"], body["approve"]
+            if not isinstance(cid, str) or not isinstance(approve, bool):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise invalid() from None
+        if not resolve(cid, approve):
+            raise Fault(404, "not_found", "No action is waiting for that id.")
+        return dict(id=cid, approve=approve)
+
     @app.websocket("/v1/listen")
     async def listen(ws: WebSocket):
         """Hands-free session: the client streams the microphone; the host finds utterances with a VAD model,
-        sends live partial text while the user speaks, and transcribes each utterance."""
+        sends live partial text while the user speaks, and processes each utterance in the chosen mode.
+        In respond mode the session keeps the conversation, so each utterance is a follow-up."""
         await ws.accept()
         # Bounded: while recognition lags, reading the socket pauses, so audio can't pile up (backpressure).
-        lock, queue, tasks = asyncio.Lock(), asyncio.Queue(maxsize=QUEUED_UTTERANCES), []
+        lock, queue, tasks, labeller = asyncio.Lock(), asyncio.Queue(maxsize=QUEUED_UTTERANCES), [], None
+        waiting = [None]  # id of the action this session was last asked to confirm
+        # With the utterance queue full, reading the socket pauses, so a spoken answer or a confirm message may only be
+        # read after the 60 s wait: the action is then declined (safe). POST /v1/confirm still answers in time.
 
         async def send(event):
+            if event.get("type") == "confirm":
+                waiting[0] = event["id"]
             async with lock:
                 await ws.send_json(event)
 
@@ -363,33 +684,94 @@ def create_app(transport=None, vad_factory=None):
                     raise invalid()
                 if not isinstance(msg.get("speakers", False), bool):
                     raise invalid()
-                if msg.get("speakers"):  # speaker labels arrive with the Meetings PR, behind Labs
-                    raise Fault(400, "unsupported_option", "Speaker labels are unavailable.")
+                if msg.get("speakers") and not labels_on:
+                    raise Fault(400, "unsupported_option",
+                                "Speaker labels are unavailable: a Labs feature (OPENVOICE_LABS=1) that needs a speaker model.")
+                if msg.get("speakers"):  # hears all of the session's audio, labels each utterance by its time span
+                    labeller = await asyncio.to_thread(speaker_factory)
+
+                def start_label(pcm, trailing_ms):
+                    """Labels the utterance in a thread while it is transcribed; None when labels are off or busy.
+                    trailing_ms: the pause that ended it, which is not part of the speech."""
+                    if labeller is None or len(speaker_jobs) >= capacity:
+                        return None
+                    span = ((fed - len(pcm)) / 32000, (fed - trailing_ms * 32) / 32000)  # session seconds
+                    def label():
+                        try:
+                            return {"speaker": labeller.label(pcm, span)}
+                        except Exception:
+                            return {}  # optional labelling must never discard a transcript
+                    job = asyncio.get_running_loop().run_in_executor(None, label)
+                    speaker_jobs.add(job)
+                    job.add_done_callback(speaker_jobs.discard)
+                    return job
+
+                async def speaker_fields(job):
+                    if job is not None:
+                        done, _ = await asyncio.wait([job], timeout=labeller.wait_s + 0.045)
+                        if done:
+                            return job.result()
+                    return {}
                 if model == "off":  # push-to-talk: everything between start and stop is one utterance
                     vad = lambda chunk: 1.0  # noqa: E731
                     seg = vad_module.Segmenter(start_chunks=1, min_speech_chunks=0, max_chunks=limit * 1000 // 32)
+                    pause = 0  # an utterance ends at stop, or at the audio limit, never on a pause
                 else:
                     vad = vad_module.LevelVAD() if model == "level" else vad_factory()
                     seg = vad_module.Segmenter(end_chunks=max(1, end_ms // 32),
                                                max_chunks=min(30, limit) * 1000 // 32)
+                    pause = max(1, end_ms // 32) * 32
                 partial_route = dict(speed="fast") if "asr_fast" in urls else {}
                 await send(dict(type="ready", request_id=opts.request_id))
 
+                history = list(opts.history)
+
                 async def utterances():
                     while (item := await queue.get()) is not None:
-                        n, pcm = item
-                        async def emit(kind, data, n=n):
+                        if item == "reset":  # queued, so it applies after the utterances spoken before it
+                            history.clear()
+                            await send(dict(type="reset"))
+                            continue
+                        n, pcm, job = item
+                        fields = {}
+                        async def emit(kind, data, n=n, job=job, fields=fields):
+                            if kind == "transcript":
+                                fields.update(await speaker_fields(job))
+                                data.update(fields)
                             await send(dict(type=kind, utterance=n, **data))
-                        u = opts.model_copy(update=dict(request_id=f"{opts.request_id}-{n}"))
+                        u = opts.model_copy(update=dict(history=history[-20:], request_id=f"{opts.request_id}-{n}"))
                         try:
-                            result = await process(u, pcm, time.monotonic(), 0, emit)
+                            result = await process(u, pcm, time.monotonic(), 0, emit,
+                                                   speaker=(lambda: fields.get("speaker")) if labeller else None)
                         except Fault as fault:
                             await send(dict(type="error", utterance=n, error=fault.detail))
                             continue
-                        await send(dict(type="final", utterance=n, result=result))
+                        await send(dict(type="final", utterance=n, result=result, **fields))
+                        if opts.mode == "respond" and result["raw"] and result["text"]:
+                            speaker = fields.get("speaker")
+                            history.extend([Turn(role="user", content=spoken_by(result["raw"], speaker)[:8000]),
+                                            Turn(role="assistant", content=spoken_by(result["text"], speaker, "To")[:8000])])
+
+                async def reply(n, pcm, cid, job):
+                    """An utterance while action `cid` waits: a yes or no answers it; anything else declines it and is
+                    processed as a new request. Once `cid` is answered or expired, nothing here can resolve another."""
+                    p = opts.model_copy(update=dict(mode="transcribe", output_language="", **partial_route))
+                    try:
+                        heard = (await process(p, pcm, time.monotonic(), 0))["text"]  # without coughs
+                    except Fault:
+                        heard = ""
+                    if not heard:
+                        return  # a cough, or nothing recognised: the action keeps waiting
+                    said = prompts.yes_or_no(heard)
+                    resolve(cid, said is True)
+                    if said is None:
+                        await queue.put((n, pcm, job))
+                    else:
+                        await send(dict(type="transcript", utterance=n, raw=heard, answer="yes" if said else "no",
+                                        **await speaker_fields(job)))
 
                 async def partial(n, pcm):
-                    p = opts.model_copy(update=partial_route)
+                    p = opts.model_copy(update=dict(mode="transcribe", output_language="", **partial_route))
                     try:
                         result = await process(p, pcm, time.monotonic(), 0)
                         if result["text"] and seg.active and current[0] == n:
@@ -407,6 +789,8 @@ def create_app(transport=None, vad_factory=None):
 
                 async def step(piece, prob):
                     nonlocal fed, started, last_partial, partial_task
+                    if labeller:
+                        labeller.feed(piece)
                     event = seg.feed(piece, prob)
                     fed += len(piece)
                     if event and event[0] == "start":
@@ -418,8 +802,12 @@ def create_app(transport=None, vad_factory=None):
                             partial_task.cancel()
                         await send(dict(type="speech_end" if event[0] == "end" else "speech_dropped", utterance=current[0],
                                         **span()))
-                        if event[0] == "end":
-                            await queue.put((current[0], event[1]))
+                        if event[0] == "end" and waiting[0] in confirmations:
+                            # the action asked about now, not whichever is waiting once the reply is recognised
+                            tasks.append(asyncio.create_task(reply(current[0], event[1], waiting[0],
+                                                                   start_label(event[1], pause))))
+                        elif event[0] == "end":
+                            await queue.put((current[0], event[1], start_label(event[1], pause)))
                     elif seg.active and partials:
                         heard = len(seg.audio())
                         if heard - last_partial >= 19200 and not (partial_task and not partial_task.done()):
@@ -432,7 +820,14 @@ def create_app(transport=None, vad_factory=None):
                         return
                     chunk = frame.get("bytes")
                     if chunk is None:
-                        if json.loads(frame.get("text") or "null") != {"type": "stop"}:
+                        msg = json.loads(frame.get("text") or "null")
+                        if msg == {"type": "reset"}:
+                            await queue.put("reset")
+                            continue
+                        if isinstance(msg, dict) and msg.get("type") == "confirm":
+                            resolve(msg.get("id"), msg.get("approve") is True)
+                            continue
+                        if msg != {"type": "stop"}:
                             raise invalid()
                         if buf:  # the last piece, under 32 ms: scored padded, kept at its real length
                             await step(bytes(buf), vad(bytes(buf).ljust(vad_module.CHUNK_BYTES, b"\0")))
@@ -441,7 +836,7 @@ def create_app(transport=None, vad_factory=None):
                             await send(dict(type="speech_end" if event[0] == "end" else "speech_dropped", utterance=current[0],
                                             **span()))
                             if event[0] == "end":
-                                await queue.put((current[0], event[1]))
+                                await queue.put((current[0], event[1], start_label(event[1], 0)))
                         await queue.put(None)
                         await worker
                         await send(dict(type="done"))
@@ -461,6 +856,8 @@ def create_app(transport=None, vad_factory=None):
         finally:
             for task in tasks:
                 task.cancel()
+            if labeller:
+                labeller.close()
 
     async def ws_fail(ws, exc):
         if isinstance(exc, Fault):

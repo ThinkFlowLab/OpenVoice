@@ -15,7 +15,7 @@ START = {"type": "start", "audio": {"encoding": "pcm_s16le", "sample_rate": 1600
 
 @pytest.fixture
 def backend(monkeypatch):
-    for k in ("HOST", "TOKEN", "ASR_URL", "ASR_MODEL", "ASR_FAST_URL", "ASR_FAST_MODEL", "LLM_URL", "LLM_MODEL"):
+    for k in ("HOST", "TOKEN", "ASR_URL", "ASR_MODEL", "ASR_FAST_URL", "ASR_FAST_MODEL", "LLM_URL", "LLM_MODEL", "MT_URL", "MT_MODEL", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
         monkeypatch.delenv("OPENVOICE_" + k, raising=False)
     monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "5")
     monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "none")
@@ -25,6 +25,12 @@ def backend(monkeypatch):
         body = req.read()
         if req.url.path == "/v1/models":
             return httpx.Response(200, json={"data": [{"id": "Qwen/Qwen3-ASR-1.7B"}, {"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit"}]})
+        if req.url.path == "/v1/chat/completions":
+            if b"fail-llm" in body:
+                return httpx.Response(200, json={"choices": []})
+            if json.loads(body).get("stream"):
+                return sse_chat("Hi there.")
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Hi there."}}]})
         assert req.url.path == "/v1/audio/transcriptions"
         if b"offline" in body:
             raise httpx.ConnectError("offline")
@@ -32,6 +38,16 @@ def backend(monkeypatch):
             return httpx.Response(500)
         return httpx.Response(200, json={"text": "language English<asr_text>um hi there"})
     return httpx.MockTransport(serve), calls
+
+
+def sse_chat(content="", tool_calls=None, finish=None):
+    """A streamed chat completion as vLLM sends it: the content in pieces, then any tool calls, the finish reason, then [DONE]."""
+    pieces = [w + " " for w in content.split(" ")[:-1]] + content.split(" ")[-1:] if content else []
+    chunks = [{"delta": {"content": p}} for p in pieces]
+    chunks += [{"delta": {"tool_calls": [dict(index=i, id=t["id"], function=t["function"])]}} for i, t in enumerate(tool_calls or [])]
+    chunks += [{"delta": {}, "finish_reason": finish or ("tool_calls" if tool_calls else "stop")}]
+    body = "".join(f"data: {json.dumps({'choices': [c]})}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
 
 
 def heard(text):
@@ -72,14 +88,118 @@ def test_health_down(monkeypatch):
 def test_dictate(backend):
     with connect(backend) as c:
         caps = c.get("/v1/capabilities").json()
-        assert caps["contract"] == "0.7" and caps["modes"] == ["transcribe"] and caps["audio_formats"] == ["wav", "pcm_s16le", "m4a", "webm", "mp3"]
+        assert caps["contract"] == "0.7" and caps["modes"] == ["transcribe", "polish", "translate", "respond"] and caps["audio_formats"] == ["wav", "pcm_s16le", "m4a", "webm", "mp3"]
         assert caps["listen"]["available"] and not caps["listen"]["speakers"] and caps["speeds"] == ["accurate"]
-        opts = {"dictionary": [{"term": "OpenVoice", "aliases": ["open voice"]}], "language": "en"}
+        opts = {"dictionary": [{"term": "OpenVoice", "aliases": ["open voice"]}], "language": "en", "mode": "transcribe"}
         result = post(c, opts).json()
         assert (result["text"], result["raw"], result["language"], result["mode"]) == ("um hi there", "um hi there", "en", "transcribe")
         assert result["warnings"] == [] and result["models"] == {"asr": "Qwen/Qwen3-ASR-1.7B"}
         assert b"OpenVoice" in backend[1][-1].content  # dictionary terms go to the speech model as hints
         assert post(c).json()["request_id"] != post(c).json()["request_id"]
+
+
+# --- clean-up (polish, the default mode) ---
+
+
+def test_polish_is_the_default_and_sends_the_users_settings(backend):
+    with connect(backend) as c:
+        opts = {"dictionary": [{"term": "OpenVoice", "aliases": ["open voice"]}], "style": "formal",
+                "instructions": "Use British spelling.", "context": {"app_name": "Notes"}}
+        result = post(c, opts).json()
+        assert (result["mode"], result["raw"], result["text"], result["warnings"]) == ("polish", "um hi there", "Hi there.", [])
+        assert result["models"]["llm"] and "polish" in result["timings_ms"]
+        sent = json.loads(backend[1][-1].read())["messages"]
+        assert "verbatim dictation editor" in sent[0]["content"] and sent[0]["content"].endswith("Return it in English.")
+        envelope = json.loads(sent[1]["content"])
+        assert envelope["transcript"] == "um hi there" and envelope["settings"]["style"] == "formal"
+        assert envelope["settings"]["instructions"] == "Use British spelling."
+        assert envelope["settings"]["dictionary"][0]["aliases"] == ["open voice"] and envelope["settings"]["context"]["app_name"] == "Notes"
+        result = post(c, {"instructions": "fail-llm"}).json()
+        assert result["text"] == result["raw"] == "um hi there" and result["warnings"] == ["polish_failed"]
+
+
+def test_an_answer_from_the_clean_up_model_falls_back_to_the_transcript():
+    raw = "Um, what's your major and your hobbies?"
+    def reply(req):
+        if req.url.path.endswith("transcriptions"):
+            return httpx.Response(200, json={"text": raw, "language": "en"})
+        return httpx.Response(200, json={"choices": [{"message": {"content":
+            "My major is artificial intelligence. My hobbies include playing chess, reading, and coding."}}]})
+    with TestClient(create_app(httpx.MockTransport(reply)), base_url="http://127.0.0.1") as c:
+        result = post(c).json()
+    assert result["raw"] == result["text"] == raw and result["warnings"] == ["polish_failed"]
+
+
+def test_a_clean_transcript_skips_the_model():
+    def serve(req):
+        if req.url.path == "/v1/audio/transcriptions":
+            return httpx.Response(200, json={"text": "language English<asr_text>See you at three."})
+        raise AssertionError("the clean-up model must not be called")
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        body = post(c).json()
+    assert body["text"] == body["raw"] == "See you at three." and body["warnings"] == ["polish_not_needed"]
+
+
+def correction_backend(heard, sent):
+    """The speech model hears `heard`; the clean-up model keeps the correction; translation answers in French."""
+    def serve(req):
+        body = req.read()
+        if req.url.path == "/v1/audio/transcriptions":
+            return httpx.Response(200, json={"text": "language English<asr_text>" + heard})
+        msgs = json.loads(body)["messages"]
+        sent.append(msgs[-1]["content"])
+        if msgs[0]["role"] == "system":  # clean-up
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Book me a meeting at 3 p.m."}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Réservez-moi une réunion à 15 h."}}]})
+    return httpx.MockTransport(serve)
+
+
+def test_polish_keeps_only_the_correction():
+    sent = []
+    with TestClient(create_app(correction_backend("Book me a meeting at 2 p.m. No, 3 p.m.", sent)), base_url="http://127.0.0.1") as c:
+        r = post(c).json()
+    assert r["text"] == "Book me a meeting at 3 p.m." and r["raw"] == "Book me a meeting at 2 p.m. No, 3 p.m." and len(sent) == 1
+
+
+def test_translate_applies_a_correction_before_translating():
+    sent = []
+    with TestClient(create_app(correction_backend("Book me a meeting at 2 p.m. No, 3 p.m.", sent)), base_url="http://127.0.0.1") as c:
+        r = post(c, {"mode": "translate", "output_language": "fr"}).json()
+        assert r["text"] == "Réservez-moi une réunion à 15 h." and sent[-1].endswith("\n\nBook me a meeting at 3 p.m.")
+        assert r["raw"] == "Book me a meeting at 2 p.m. No, 3 p.m." and set(r["models"]) == {"asr", "llm", "mt"}
+        sent.clear()
+        post(c, {"mode": "translate", "output_language": "fr", "clean_up": False})
+    assert len(sent) == 1 and "2 p.m. No, 3 p.m." in sent[0]  # clean_up off: translated as spoken, no extra call
+
+
+# --- replacements: personal shortcuts ---
+
+SHORTCUTS = [{"say": "btw", "write": "by the way"}, {"say": "my email", "write": "sam@example.com"}]
+
+
+def test_replacements_apply_after_clean_up_but_raw_stays_as_heard():
+    sent = []
+    with TestClient(create_app(correction_backend("Cough. Btw, send it to my email.", sent)), base_url="http://127.0.0.1") as c:
+        r = post(c, {"mode": "transcribe", "replacements": SHORTCUTS}).json()
+        assert r["raw"] == "Cough. Btw, send it to my email." and r["text"] == "By the way, send it to sam@example.com."
+        r = post(c, {"replacements": SHORTCUTS, "style": "formal"}).json()  # polish (this edit fails the guard)
+        assert r["text"] == "By the way, send it to sam@example.com." and r["warnings"] == ["noise_removed", "polish_failed"]
+        assert "Btw" in sent[-1] and "sam@example.com" not in sent[-1]  # the model never sees the expansion
+        r = post(c, {"mode": "respond", "replacements": SHORTCUTS}).json()
+        assert "sam@example.com" not in json.dumps(r)  # respond mode does not use them
+
+
+def test_translate_gets_the_replacement_and_keeps_it_as_a_term():
+    sent = []
+    with TestClient(create_app(correction_backend("Send it to my email", sent)), base_url="http://127.0.0.1") as c:
+        post(c, {"mode": "translate", "output_language": "fr", "replacements": SHORTCUTS})
+    assert sent[-1].endswith("Send it to sam@example.com") and "sam@example.com translates to sam@example.com" in sent[-1]
+
+
+def test_replacements_are_validated(backend):
+    with connect(backend) as c:
+        assert post(c, {"replacements": [{"say": "", "write": "x"}]}).status_code == 400
+        assert post(c, {"replacements": [{"say": "btw"}]}).status_code == 400
 
 
 def test_speed_switch_picks_the_fast_model(backend, monkeypatch):
@@ -101,6 +221,542 @@ def test_the_fast_route_defaults_to_the_start_script_server(monkeypatch):
     monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "none")
     assert "asr_fast" not in router.load()
 
+# --- translation ---
+
+
+def test_dictate_translate_returns_translation_and_keeps_source(backend):
+    with connect(backend) as c:
+        body = post(c, {"mode": "translate", "output_language": "zh", "dictionary": [{"term": "OpenVoice"}]}).json()
+        assert "zh" in c.get("/v1/capabilities").json()["output_languages"]
+    assert body["raw"] == "um hi there" and body["text"] == "Hi there." and body["warnings"] == []
+    assert body["models"]["mt"] == "mlx-community/Qwen3-4B-Instruct-2507-4bit" and "translate" in body["timings_ms"]
+    prompt = json.loads(backend[1][-1].read())["messages"][0]["content"]
+    assert prompt == ("Reference the following translations:\nOpenVoice translates to OpenVoice\n\n"  # terms stay as they are
+                      "Translate the following text into Simplified Chinese. Note that you must ONLY output the translated "
+                      "result without any additional explanation:\n\nhi there")  # the "um" is not translated
+
+
+def test_translate_clean_up_can_be_turned_off(backend):
+    with connect(backend) as c:
+        assert post(c, {"mode": "translate", "output_language": "zh", "clean_up": False}).status_code == 200
+    assert json.loads(backend[1][-1].read())["messages"][0]["content"].endswith("\n\num hi there")
+
+
+def test_translate_drops_fillers_only_in_english_and_chinese(backend):  # backend: for its clean environment
+    sent = []
+    def serve(req):
+        if req.url.path == "/v1/audio/transcriptions":
+            return httpx.Response(200, json={"text": "language German<asr_text>Er kommt, ah, morgen."})
+        sent.append(json.loads(req.read()))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "He is coming tomorrow."}}]})
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        assert post(c, {"mode": "translate", "output_language": "en"}).json()["text"] == "He is coming tomorrow."
+    assert sent[-1]["messages"][0]["content"].endswith("\n\nEr kommt, ah, morgen.")  # "er" is "he" in German
+
+
+@pytest.mark.parametrize("opts", [{"mode": "translate"}, {"mode": "translate", "output_language": "xx"},
+                                  {"output_language": "en"}])
+def test_translate_needs_a_supported_language_and_only_in_translate_mode(backend, opts):
+    with connect(backend) as c:
+        assert post(c, opts).json()["error"]["code"] == "unsupported_option"
+
+
+def test_translate_failure_keeps_the_transcript(backend):
+    with connect(backend) as c:
+        body = post(c, {"mode": "translate", "output_language": "en", "dictionary": [{"term": "fail-llm"}]}).json()
+    assert body["text"] == "um hi there" and body["warnings"] == ["translate_failed"]
+
+
+def test_translate_text_endpoint(backend):
+    with connect(backend) as c:
+        r = c.post("/v1/translate", json={"text": "你好", "output_language": "en"})
+        assert r.status_code == 200 and (r.json()["text"], r.json()["source"]) == ("Hi there.", "你好")
+        assert c.post("/v1/translate", json={"text": "x", "output_language": "xx"}).status_code == 400
+        assert c.post("/v1/translate", json={"text": "", "output_language": "en"}).status_code == 400
+        r = c.post("/v1/translate", json={"text": "fail-llm", "output_language": "en"})
+        assert r.status_code == 502 and r.json()["error"]["code"] == "mt_failed"
+
+
+def test_translation_prompts_follow_the_model_card():
+    from . import prompts
+    from .options import Term
+    assert prompts.translation("hi", "en")[0]["content"] == ("Translate the following text into English. Note that you "
+                                                             "should only output the translated result without any "
+                                                             "additional explanation:\n\nhi")
+    lines = prompts.translation("hi", "en", [Term(term="WorkSwarm"), Term(term="OpenVoice")])[0]["content"].split("\n")
+    assert lines[:4] == ["Reference the following translations:", "WorkSwarm translates to WorkSwarm",
+                         "OpenVoice translates to OpenVoice", ""]
+
+
+@pytest.mark.parametrize("context", [None, 32768, 4096])
+def test_translate_long_text(monkeypatch, context):
+    """The output budget grows with the input but stays within the server's context; a cut-off translation fails."""
+    def model(req):
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                                                       **({"max_model_len": context} if context else {})}]})
+        body = json.loads(req.read())
+        assert body["max_tokens"] <= (context or body["max_tokens"])
+        source = body["messages"][0]["content"].rsplit("\n\n", 1)[1]
+        cut = body["max_tokens"] < 2 * len(source)  # e.g. English to Chinese: about 1-2 tokens per source character
+        return httpx.Response(200, json={"choices": [{"message": {"content": "译" * len(source)},
+                                                      "finish_reason": "length" if cut else "stop"}]})
+    monkeypatch.delenv("OPENVOICE_TOKEN", raising=False)
+    with TestClient(create_app(httpx.MockTransport(model)), base_url="http://127.0.0.1") as c:
+        r = c.post("/v1/translate", json={"text": "a" * 8000, "output_language": "zh"})
+    if context == 4096:
+        assert r.status_code == 502 and r.json()["error"]["code"] == "mt_failed"
+    else:
+        assert r.status_code == 200 and len(r.json()["text"]) == 8000
+
+
+def test_a_separate_translation_model(backend, monkeypatch):
+    monkeypatch.setenv("OPENVOICE_MT_URL", "http://mt")
+    monkeypatch.setenv("OPENVOICE_MT_MODEL", "Hy-MT")
+    with connect(backend) as c:
+        assert list(c.get("/v1/health").json()["backends"]) == ["asr", "llm", "mt"]
+        assert post(c, {"mode": "translate", "output_language": "en"}).json()["models"]["mt"] == "Hy-MT"
+    assert backend[1][-1].url.host == "mt"
+
+
+# --- voice answers (respond) ---
+
+
+def test_respond_uses_selected_text_and_reply_language(backend):
+    with connect(backend) as c:
+        body = post(c, {"mode": "respond", "output_language": "zh", "context": {"selected_text": "See you at 3."}}).json()
+    assert (body["raw"], body["text"], body["warnings"]) == ("um hi there", "Hi there.", [])
+    assert body["models"]["llm"] and "respond" in body["timings_ms"]
+    sent = json.loads(backend[1][-1].read())["messages"]
+    assert "Simplified Chinese" in sent[0]["content"] and "Selected text:\nSee you at 3." in sent[1]["content"]
+
+
+def test_respond_failure_keeps_the_transcript(backend):
+    with connect(backend) as c:
+        body = post(c, {"mode": "respond", "context": {"selected_text": "fail-llm"}}).json()
+    assert body["raw"] == "um hi there" and body["text"] == "" and body["warnings"] == ["respond_failed"]
+
+
+def test_respond_never_inserts_a_cut_off_answer(monkeypatch):
+    """A long rewrite gets room to finish; an answer the model still cuts off is not returned for insertion."""
+    def model(req):
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit", "max_model_len": 32768}]})
+        body = json.loads(req.read())
+        selection = body["messages"][-1]["content"].partition("Selected text:\n")[2]
+        cut = body["max_tokens"] < 2 * len(selection) or "endless" in body["messages"][-1]["content"]
+        return sse_chat("Done " + "x" * len(selection), finish="length" if cut else "stop")
+    monkeypatch.delenv("OPENVOICE_TOKEN", raising=False)
+    with TestClient(create_app(httpx.MockTransport(model)), base_url="http://127.0.0.1") as c:
+        r = c.post("/v1/respond", json={"text": "Rewrite this.", "context": {"selected_text": "a" * 8000}}).json()
+        assert r["warnings"] == [] and len(r["text"]) == 8005
+        r = c.post("/v1/respond", json={"text": "Write an endless story."}).json()
+        assert (r["text"], r["warnings"]) == ("", ["respond_failed"])
+
+
+def test_typed_follow_up_sends_the_conversation(backend):
+    history = [{"role": "user", "content": "Write a note saying I'm late."}, {"role": "assistant", "content": "I'm running late."}]
+    with connect(backend) as c:
+        r = c.post("/v1/respond", json={"text": "Now in Chinese.", "history": history})
+        assert r.status_code == 200 and r.json()["text"] == "Hi there."
+        sent = json.loads(backend[1][-1].read())["messages"]
+        assert [m["role"] for m in sent] == ["system", "user", "assistant", "user"] and sent[-1]["content"] == "Now in Chinese."
+        assert c.post("/v1/respond", json={"text": "x", "history": [{"role": "tool", "content": "y"}]}).status_code == 400
+        assert c.post("/v1/respond", json={"text": "x", "output_language": "xx"}).status_code == 400
+
+
+# --- streamed answers over HTTP (?stream=1) ---
+
+
+def events(response):
+    """A server-sent-event body as [(event, data)]."""
+    return [(lines["event"], json.loads(lines["data"])) for lines in
+            (dict(line.split(": ", 1) for line in block.splitlines()) for block in response.text.strip().split("\n\n"))]
+
+
+def test_streamed_dictation_sends_the_transcript_then_answer_pieces(backend):
+    with connect(backend) as c:
+        r = c.post("/v1/dictate?stream=1", files={"audio": ("a.wav", wav(b"\1\0" * 1600))},
+                   data={"options": json.dumps({"mode": "respond", "request_id": "s1"})})
+        assert r.headers["content-type"].startswith("text/event-stream")
+        ev = events(r)
+        assert ev[0] == ("transcript", {"raw": "um hi there", "language": "en"})
+        assert [d["text"] for k, d in ev if k == "delta"] == ["Hi ", "there."]
+        assert ev[-1][0] == "final" and ev[-1][1]["text"] == "Hi there."
+        calls = len(backend[1])
+        assert post(c, {"mode": "respond", "request_id": "s1"}).json() == ev[-1][1]  # a lost stream can be retried
+        assert len(backend[1]) == calls
+
+
+def test_streamed_transcription_and_typed_answer(backend):
+    with connect(backend) as c:
+        ev = events(c.post("/v1/dictate?stream=1", files={"audio": ("a.wav", wav(b"\1\0" * 1600))},
+                           data={"options": json.dumps({"mode": "transcribe"})}))
+        assert [k for k, _ in ev] == ["transcript", "final"] and ev[-1][1]["text"] == "um hi there"
+        ev = events(c.post("/v1/respond?stream=1", json={"text": "Say hi."}))
+        assert [k for k, _ in ev] == ["delta", "delta", "final"] and ev[-1][1]["text"] == "Hi there."
+
+
+def test_streamed_failure_ends_with_an_error_event(backend):
+    with connect(backend) as c:
+        ev = events(c.post("/v1/dictate?stream=1", files={"audio": ("a.wav", wav(b"\1\0" * 1600))},
+                           data={"options": json.dumps({"dictionary": [{"term": "offline"}]})}))
+        assert ev == [("error", {"code": "backend_unavailable", "message": ev[0][1]["message"], "retryable": True})]
+        assert c.post("/v1/dictate?stream=1", files={"audio": ("a.wav", b"invalid")}).status_code == 415  # before streaming
+
+
+# --- built-in tools (OPENVOICE_TOOLS=1) ---
+
+WEATHER = {"current_condition": [{"weatherDesc": [{"value": "Sunny"}], "temp_C": "5", "FeelsLikeC": "2", "humidity": "60",
+           "windspeedKmph": "10"}], "weather": [{"mintempC": "1", "maxtempC": "7"}],
+           "nearest_area": [{"areaName": [{"value": "Toronto"}]}]}
+
+
+def weather_model(answer, call=None, seen=None):
+    """A model that asks for the weather (as a tool call, or `call` written as text), then answers."""
+    def serve(req):
+        body = req.read()
+        if req.url.path == "/v1/audio/transcriptions":
+            return httpx.Response(200, json={"text": "language English<asr_text>How's the weather in Toronto?"})
+        if req.url.host == "wttr.in":
+            return httpx.Response(200, json=WEATHER)
+        msgs = json.loads(body)["messages"]
+        if seen is not None:
+            seen.append(msgs)
+        if msgs[-1]["role"] == "user":
+            return sse_chat(call) if call else sse_chat(tool_calls=[
+                {"id": "c1", "function": {"name": "get_weather", "arguments": "{\"location\": \"Toronto\"}"}}])
+        assert msgs[-1]["role"] == "tool" and "Sunny, 5°C" in msgs[-1]["content"]
+        return sse_chat(answer)
+    return TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1")
+
+
+def test_respond_calls_a_tool_then_answers(monkeypatch):
+    monkeypatch.setenv("OPENVOICE_TOOLS", "1")
+    seen = []
+    with weather_model("多伦多现在晴，5°C。", seen=seen) as c:
+        assert c.get("/v1/capabilities").json()["tools"] == {"enabled": True, "mcp": []}
+        body = post(c, {"mode": "respond"}).json()
+    assert body["text"] == "多伦多现在晴，5°C。" and body["raw"] == "How's the weather in Toronto?"
+    assert body["tool_calls"][0]["name"] == "get_weather" and body["tool_calls"][0]["arguments"] == {"location": "Toronto"}
+    assert [m["role"] for m in seen[1]] == ["system", "user", "assistant", "tool"]
+
+
+def test_a_tool_call_written_as_text_is_run(monkeypatch):
+    monkeypatch.setenv("OPENVOICE_TOOLS", "1")
+    with weather_model("Sunny, 5°C.", call='get_weather("Toronto")') as c:
+        body = c.post("/v1/respond", json={"text": "weather?"}).json()
+    assert body["text"] == "Sunny, 5°C." and body["tool_calls"][0]["arguments"] == {"location": "Toronto"}
+
+
+def test_streamed_tool_call_is_announced_then_answered(monkeypatch):
+    monkeypatch.setenv("OPENVOICE_TOOLS", "1")
+    with weather_model("Sunny, 5°C.") as c:
+        ev = events(c.post("/v1/respond?stream=1", json={"text": "weather in Toronto?"}))
+    assert ev[0] == ("tool", {"name": "get_weather", "arguments": {"location": "Toronto"}})
+    assert [k for k, _ in ev[1:]] == ["delta", "delta", "final"] and ev[-1][1]["text"] == "Sunny, 5°C."
+
+
+def test_tools_are_off_unless_opted_in(backend, monkeypatch):
+    from . import tools
+    ran = []
+
+    async def run(client, name, args):
+        ran.append(name)
+        return "sunny"
+    monkeypatch.setattr(tools, "run", run)
+    with connect(backend) as c:
+        assert c.get("/v1/capabilities").json()["tools"] == {"enabled": False, "mcp": []}
+        post(c, {"mode": "respond"})
+    sent = json.loads([r for r in backend[1] if r.url.path == "/v1/chat/completions"][-1].read())
+    assert "tools" not in sent  # nothing can leave the device without OPENVOICE_TOOLS=1
+    def serve(req):
+        msgs = json.loads(req.read())["messages"]
+        if msgs[-1]["role"] == "user":  # a model that calls a tool it was not offered
+            return sse_chat(tool_calls=[{"id": "c1", "function": {"name": "get_weather", "arguments": "{}"}}])
+        return sse_chat("I can't check that.")
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        body = c.post("/v1/respond", json={"text": "weather?"}).json()
+    assert ran == [] and body["text"] == "I can't check that." and body["tool_calls"] == []
+
+
+def test_no_lookups_while_working_on_selected_text(monkeypatch):
+    """The model writes the lookup itself and could copy the user's selection into it, so no tools are offered."""
+    from . import tools
+    monkeypatch.setenv("OPENVOICE_TOOLS", "1")
+    ran, sent = [], []
+
+    async def run(client, name, args):
+        ran.append(name)
+        return "sunny"
+    monkeypatch.setattr(tools, "run", run)
+    def serve(req):
+        body = json.loads(req.read())
+        sent.append(body)
+        if body["messages"][-1]["role"] == "user":  # a model that tries anyway
+            return sse_chat(tool_calls=[{"id": "c1", "function": {"name": "web_search", "arguments": "{\"query\": \"x\"}"}}])
+        return sse_chat("Done.")
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        body = c.post("/v1/respond", json={"text": "Look this up.", "context": {"selected_text": "private notes"}}).json()
+    assert "tools" not in sent[0] and ran == [] and body["text"] == "Done."
+
+
+def test_weather_location_stays_one_path_segment():
+    from . import tools
+    paths = []
+    def serve(req):
+        paths.append(req.url.raw_path)
+        return httpx.Response(200, json=WEATHER)
+    async def ask():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as client:
+            return await tools.get_weather(client, "../x/y")
+    assert "Sunny" in asyncio.run(ask()) and paths[0].startswith(b"/..%2Fx%2Fy?")
+
+
+def test_last_round_offers_no_tools(monkeypatch):
+    from . import tools
+    monkeypatch.setenv("OPENVOICE_TOOLS", "1")
+
+    async def run(client, name, args):
+        return "Sunny."
+    monkeypatch.setattr(tools, "run", run)
+    sent = []
+    def serve(req):
+        body = json.loads(req.read())
+        sent.append("tools" in body)
+        if "tools" in body:  # a model that keeps calling tools
+            return sse_chat(tool_calls=[{"id": f"c{len(sent)}", "function": {"name": "get_weather", "arguments": "{}"}}])
+        return sse_chat("Sunny.")
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        body = c.post("/v1/respond", json={"text": "weather?"}).json()
+    assert sent == [True, True, False] and body["text"] == "Sunny." and len(body["tool_calls"]) == 2
+
+
+def test_web_search_reads_wikipedia_summaries():
+    import asyncio
+    from . import tools
+    def serve(req):
+        assert req.url.host == "en.wikipedia.org" and req.url.params["gsrsearch"] == "F1 champion"
+        return httpx.Response(200, json={"query": {"pages": {"2": {"index": 2, "title": "B", "extract": "second"},
+                                                             "1": {"index": 1, "title": "A", "extract": "first"}}}})
+
+    async def go(transport):
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await tools.run(client, "web_search", {"query": "F1 champion"})
+    assert asyncio.run(go(httpx.MockTransport(serve))) == "A: first\n\nB: second"
+    assert "lookup failed" in asyncio.run(go(httpx.MockTransport(lambda req: httpx.Response(503))))
+
+
+# --- MCP tools ---
+
+from .mcp_tools import MCPTools  # noqa: E402
+
+
+class FakeMCP(MCPTools):
+    """Two tools from a "mac" server: a read-only clock and an action that needs confirmation."""
+    def __init__(self):
+        super().__init__()
+        self.ran = []
+        self.add("mac", "now", "Current local time.", None, None, confirm=False)
+        self.add("mac", "open_url", "Open a web page.", {"type": "object", "properties": {"url": {"type": "string"}}}, None, confirm=True)
+        self.add("web", "now", "Clashes with mac's now.", None, None, confirm=False)
+
+    async def call(self, name, args):
+        self.ran.append((name, args))
+        return "Opened." if name == "open_url" else "14:05"
+
+
+def mcp_backend(tool, asr=("open example.com",)):
+    """The model asks for `tool` on the user's turn, then answers with the tool result; the speech model hears `asr`
+    in turn."""
+    heard = list(asr)
+    def serve(req):
+        body = req.read()
+        if req.url.path == "/v1/audio/transcriptions":
+            return httpx.Response(200, json={"text": "language English<asr_text>" + (heard.pop(0) if len(heard) > 1 else heard[0])})
+        msgs = json.loads(body)["messages"]
+        if msgs[-1]["role"] == "user":
+            assert any(t["function"]["name"] == tool for t in json.loads(body)["tools"])
+            return sse_chat(tool_calls=[{"id": "c1", "function": {"name": tool, "arguments": "{\"url\": \"https://example.com\"}"}}])
+        return sse_chat("Result: " + msgs[-1]["content"])
+    return httpx.MockTransport(serve)
+
+
+def test_read_only_mcp_tool_runs_without_asking():
+    mcp = FakeMCP()
+    with TestClient(create_app(mcp_backend("now"), mcp=mcp), base_url="http://127.0.0.1") as c:
+        assert c.get("/v1/capabilities").json()["tools"] == {"enabled": False, "mcp": ["now", "open_url", "web__now"]}
+        body = c.post("/v1/respond", json={"text": "what time is it"}).json()
+    assert mcp.ran == [("now", {"url": "https://example.com"})] and body["text"] == "Result: 14:05"
+    assert body["tool_calls"][0]["name"] == "now" and "approved" not in body["tool_calls"][0]
+
+
+def test_mcp_action_is_not_run_without_confirmation():
+    mcp = FakeMCP()
+    with TestClient(create_app(mcp_backend("open_url"), mcp=mcp), base_url="http://127.0.0.1") as c:
+        body = c.post("/v1/respond", json={"text": "open example.com"}).json()
+    assert mcp.ran == [] and body["tool_calls"][0]["approved"] is False and "confirmation" in body["text"]
+
+
+def test_mcp_action_waits_for_confirmation():
+    mcp = FakeMCP()
+    with TestClient(create_app(mcp_backend("open_url"), mcp=mcp), base_url="http://127.0.0.1") as c:
+        ev = []
+        with c.stream("POST", "/v1/respond?stream=1", json={"text": "open example.com"}) as r:
+            for line in r.iter_lines():
+                if line.startswith("data: "):
+                    ev.append(json.loads(line[6:]))
+                    if "label" in ev[-1]:  # the confirm event: nothing ran yet
+                        assert mcp.ran == [] and ev[-1]["label"] == "mac: open_url" and ev[-1]["timeout_s"] == 60
+                        assert c.post("/v1/confirm", json={"id": ev[-1]["id"], "approve": True}).status_code == 200
+        assert c.post("/v1/confirm", json={"id": "gone", "approve": True}).status_code == 404
+        assert c.post("/v1/confirm", json={"id": "gone", "approve": "yes"}).status_code == 400
+    assert mcp.ran == [("open_url", {"url": "https://example.com"})]
+    assert ev[-1]["text"] == "Result: Opened." and ev[-1]["tool_calls"][0]["approved"] is True
+
+
+def listen_respond(ws):
+    ws.send_json({**START, "options": {"mode": "respond"}, "vad": {"partials": False}})
+    assert ws.receive_json()["type"] == "ready"
+
+
+def test_listen_session_takes_a_spoken_yes():
+    mcp = FakeMCP()
+    app = create_app(mcp_backend("open_url", asr=("open example.com", "yes please")), vad_factory=FakeVAD, mcp=mcp)
+    with TestClient(app, base_url="http://127.0.0.1") as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        listen_respond(ws)
+        speak(ws)
+        assert listen_events(ws, "confirm")[-1]["name"] == "open_url" and mcp.ran == []
+        speak(ws)
+        got = listen_events(ws, "final")
+        ws.send_json({"type": "stop"})
+        listen_events(ws, "done")
+    assert {"type": "transcript", "utterance": 2, "raw": "yes please", "answer": "yes"} in got
+    assert mcp.ran and got[-1]["utterance"] == 1 and got[-1]["result"]["text"] == "Result: Opened."
+
+
+def test_a_late_spoken_yes_answers_only_the_action_it_followed():
+    import asyncio
+    import threading
+    release, calls = threading.Event(), []
+    mcp = FakeMCP()
+
+    async def serve(req):
+        body = req.read()
+        if req.url.path == "/v1/audio/transcriptions":
+            calls.append(1)
+            if len(calls) == 2:  # the "yes" after action A: its recognition is slow
+                while not release.is_set():
+                    await asyncio.sleep(0.01)
+                return httpx.Response(200, json={"text": "language English<asr_text>yes"})
+            return httpx.Response(200, json={"text": "language English<asr_text>open example.com"})
+        msgs = json.loads(body)["messages"]
+        if msgs[-1]["role"] == "user":
+            return sse_chat(tool_calls=[{"id": "c1", "function": {"name": "open_url", "arguments": "{\"url\": \"https://example.com\"}"}}])
+        return sse_chat("Result: " + msgs[-1]["content"])
+    app = create_app(httpx.MockTransport(serve), vad_factory=FakeVAD, mcp=mcp)
+    with TestClient(app, base_url="http://127.0.0.1") as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        listen_respond(ws)
+        speak(ws)
+        first = listen_events(ws, "confirm")[-1]["id"]  # action A
+        speak(ws)  # "yes", still being recognised ...
+        listen_events(ws, "speech_end")
+        ws.send_json({"type": "confirm", "id": first, "approve": False})  # ... when A is declined
+        listen_events(ws, "final")
+        speak(ws)
+        second = listen_events(ws, "confirm")[-1]["id"]  # action B is now waiting
+        release.set()
+        listen_events(ws, "transcript")  # the late "yes"
+        assert second != first and mcp.ran == []  # it did not answer B
+        ws.send_json({"type": "confirm", "id": second, "approve": False})
+        listen_events(ws, "final")
+        ws.send_json({"type": "stop"})
+        listen_events(ws, "done")
+    assert mcp.ran == []
+
+
+def test_listen_session_declines_by_message():
+    mcp = FakeMCP()
+    app = create_app(mcp_backend("open_url"), vad_factory=FakeVAD, mcp=mcp)
+    with TestClient(app, base_url="http://127.0.0.1") as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        listen_respond(ws)
+        speak(ws)
+        ws.send_json({"type": "confirm", "id": listen_events(ws, "confirm")[-1]["id"], "approve": False})
+        final = listen_events(ws, "final")[-1]["result"]
+        ws.send_json({"type": "stop"})
+        listen_events(ws, "done")
+    assert mcp.ran == [] and final["tool_calls"][0]["approved"] is False and "declined" in final["text"]
+
+
+@pytest.mark.parametrize("heard,answer", [("Yes.", True), ("Yeah, go ahead", True), ("好的。", True), ("um okay", True),
+    ("No.", False), ("Cancel that", False), ("算了", False), ("What's the weather tomorrow?", None), ("", None),
+    ("Okay no, cancel that", False), ("yes, don't", False), ("好的，不要了", False), ("嗯", None), ("嗯。", None),
+    ("okay what time is it", None)])
+def test_yes_or_no(heard, answer):
+    from .prompts import yes_or_no
+    assert yes_or_no(heard) is answer
+
+
+def test_mcp_clash_is_checked_on_the_model_facing_name():
+    m = MCPTools()
+    m.add("a", "open_url", "", None, None, confirm=True)
+    m.add("b", "open.url", "", None, None, confirm=False)
+    m.add("c", "open_url", "", None, None, confirm=False)
+    m.add("c", "open url", "", None, None, confirm=False)
+    assert m.needs_confirm("open_url") and m.label("open_url") == "a: open_url"
+    assert sorted(m.tools) == ["b__open_url", "c__open_url", "c__open_url_2", "open_url"]
+    assert len({t["function"]["name"] for t in m.specs}) == 4
+
+
+def test_mcp_results_tell_the_model_what_happened():
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    class Session:
+        async def call_tool(self, tool, args):
+            return NS(isError=tool == "bad", content=[NS(type="text", text=f"{tool} ok")])
+    m = MCPTools()
+    for tool, action in (("now", False), ("add", True), ("bad", True)):
+        m.add("mac", tool, "", None, Session(), action)
+    run = lambda name: asyncio.run(m.call(name, {}))  # noqa: E731
+    assert run("now") == "now ok"
+    assert run("add").startswith("Done. add ok") and "did not work" in run("bad")
+
+
+def test_mcp_failures_log_no_arguments_or_results(caplog):
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    class Session:
+        async def call_tool(self, tool, args):
+            if tool == "boom":
+                raise RuntimeError("secret-result")
+            return NS(isError=True, content=[NS(type="text", text="secret-result")])
+    m = MCPTools()
+    m.add("mac", "boom", "", None, Session(), True)
+    m.add("mac", "bad", "", None, Session(), True)
+    with caplog.at_level("WARNING", logger="openvoice.mcp"):
+        for name in ("boom", "bad"):
+            asyncio.run(m.call(name, {"note": "secret-argument"}))
+    assert [r.getMessage() for r in caplog.records] == ["MCP mac.boom failed: RuntimeError", "MCP mac.bad returned an error"]
+
+
+def test_mcp_servers_start_from_the_config_file(tmp_path, monkeypatch):
+    server = tmp_path / "clock.py"
+    server.write_text("from mcp.server.fastmcp import FastMCP\nfrom mcp.types import ToolAnnotations\n"
+                      "mcp = FastMCP('clock')\n@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))\n"
+                      "def now() -> str:\n    return '14:05'\n@mcp.tool()\ndef ring() -> str:\n    return 'rang'\n"
+                      "mcp.run()\n")
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"clock": {"command": "python", "args": [str(server)]},
+                                                 "broken": {"command": str(tmp_path / "missing")}}}))
+    monkeypatch.setenv("OPENVOICE_MCP", str(config))
+    with TestClient(create_app(mcp_backend("now")), base_url="http://127.0.0.1") as c:  # the broken one is skipped
+        assert c.get("/v1/capabilities").json()["tools"]["mcp"] == ["now", "ring"]
+        assert c.post("/v1/respond", json={"text": "time?"}).json()["text"] == "Result: 14:05"  # read-only: runs
+    with TestClient(create_app(mcp_backend("ring")), base_url="http://127.0.0.1") as c:
+        assert c.post("/v1/respond", json={"text": "ring"}).json()["tool_calls"][0]["approved"] is False  # no hint: asks
+
 
 def test_retry_gets_the_kept_result(backend):
     with connect(backend) as c:
@@ -115,17 +771,17 @@ def test_kept_results_are_bounded_and_expire(backend, monkeypatch):
     monkeypatch.setattr(app_module, "KEEP_MAX", 2)
     with connect(backend) as c:
         for key in ("a", "b", "c"):  # "a" is dropped to make room for "c"
-            post(c, {"request_id": key})
+            post(c, {"request_id": key, "mode": "transcribe"})
         calls = len(backend[1])
-        post(c, {"request_id": "c"})
+        post(c, {"request_id": "c", "mode": "transcribe"})
         assert len(backend[1]) == calls  # still kept
-        post(c, {"request_id": "a"})
+        post(c, {"request_id": "a", "mode": "transcribe"})
         assert len(backend[1]) == calls + 1  # recognised again
     monkeypatch.setattr(app_module, "KEEP_SECONDS", 0)
     with connect(backend) as c:
-        post(c, {"request_id": "x"})
+        post(c, {"request_id": "x", "mode": "transcribe"})
         calls = len(backend[1])
-        post(c, {"request_id": "x"})
+        post(c, {"request_id": "x", "mode": "transcribe"})
         assert len(backend[1]) == calls + 1  # expired: recognised again
 
 
@@ -138,7 +794,7 @@ def test_simultaneous_requests_with_one_id_share_one_recognition(backend):
                 transport=httpx.ASGITransport(app), base_url="http://127.0.0.1") as c:
             return await asyncio.gather(*(c.post(
                 "/v1/dictate", files={"audio": ("a.wav", wav(b"\1\0" * 1600))},
-                data={"options": json.dumps({"request_id": "same"})}) for _ in range(3)))
+                data={"options": json.dumps({"request_id": "same", "mode": "transcribe"})}) for _ in range(3)))
     texts = {r.json()["text"] for r in asyncio.run(run())}
     assert texts == {"um hi there"} and len(backend[1]) == 1
 
@@ -161,7 +817,6 @@ def test_session_limit(monkeypatch):
 
 
 @pytest.mark.parametrize("opts,audio,status,code", [
-    ({"mode": "polish"}, b"", 400, "unsupported_option"),  # arrives with the clean-up PR
     ({"mode": "command"}, b"", 400, "unsupported_option"), ({"output_language": "en"}, b"", 400, "unsupported_option"),
     ({"speed": "fast"}, None, 400, "unsupported_option"),  # this host has no fast speech model
     ({"dictionary": [{}]}, b"", 400, "bad_request"), ({}, b"invalid", 415, "bad_audio"),
@@ -221,7 +876,7 @@ def test_compressed_upload(backend):
         ["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-f", "mp3", "pipe:1"],
         input=wav(b"\0\x40" * 8000), capture_output=True, check=True).stdout
     with connect(backend) as c:
-        assert post(c, data=encoded).json()["text"] == "um hi there"
+        assert post(c, {"mode": "transcribe"}, encoded).json()["text"] == "um hi there"
         assert b"RIFF" in backend[1][0].content  # the speech model always gets WAV
 
 
@@ -265,6 +920,7 @@ def test_other_origins_work_with_the_token(backend, monkeypatch):
 
 # --- coughs and sneezes written as words ---
 
+
 @pytest.mark.parametrize("raw,kept", [
     ("Cough.", ""), ("Cough, cough.", ""), ("咳嗽", ""), ("Sneeze!", ""),
     ("Cough. Book me a meeting at 3pm.", "Book me a meeting at 3pm."),
@@ -290,10 +946,11 @@ def test_noise_words_and_tags_are_removed(raw, kept):
 def test_a_cough_written_as_a_word_is_dropped():
     with TestClient(create_app(heard("Cough.")), base_url="http://127.0.0.1") as c:
         r = post(c).json()
-    assert (r["raw"], r["text"], r["warnings"]) == ("Cough.", "", ["noise_removed"])  # raw keeps what was heard
+    assert (r["raw"], r["text"], r["warnings"]) == ("Cough.", "", ["noise_removed", "polish_skipped_empty"])  # raw keeps what was heard
 
 
 # --- hands-free listening (/v1/listen) ---
+
 
 class FakeVAD:
     """Non-silent chunks are speech."""
@@ -330,7 +987,8 @@ def test_listen_session_transcribes_each_utterance(backend, start_fields):
             events = listen_events(ws, "final")
             kinds = [e["type"] for e in events]
             assert kinds[0] == "speech_start" and "speech_end" in kinds and "transcript" in kinds
-            assert events[-1]["utterance"] == n and events[-1]["result"]["text"] == "um hi there"
+            polished = start_fields.get("options", {}).get("mode") != "transcribe"  # polish is the default
+            assert events[-1]["utterance"] == n and events[-1]["result"]["text"] == ("Hi there." if polished else "um hi there")
         ws.send_json({"type": "stop"})
         assert listen_events(ws, "done")[-1]["type"] == "done"
 
@@ -368,7 +1026,7 @@ def test_push_to_talk_keeps_one_utterance_until_stop(backend):
         ends = [e for e in events if e["type"] == "speech_end"]
         assert len(starts) == len(ends) == 1 and starts[0]["start_ms"] == 0
         assert ends[0]["end_ms"] == 2600  # all 2.6 s sent, the last 8 ms included
-        assert [e["result"]["text"] for e in events if e["type"] == "final"] == ["um hi there"]
+        assert [e["result"]["text"] for e in events if e["type"] == "final"] == ["Hi there."]
         assert not any(e["type"] == "speech_dropped" for e in events)
 
 
@@ -460,20 +1118,65 @@ def test_listen_stops_reading_while_recognition_lags(monkeypatch):
     assert len(finals) == 8  # nothing was dropped
 
 
+def test_listen_translates_each_utterance_but_partials_stay_raw(backend):
+    with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "options": {"mode": "translate", "output_language": "zh"}})
+        assert ws.receive_json()["type"] == "ready"
+        speak(ws, seconds_speech=2.0)
+        events = listen_events(ws, "final")
+    assert {e["text"] for e in events if e["type"] == "partial"} == {"um hi there"}  # no translation call per partial
+    assert events[-1]["result"]["raw"] == "um hi there" and events[-1]["result"]["text"] == "Hi there."
+    assert sum(r.url.path == "/v1/chat/completions" for r in backend[1]) == 1
+
+
+def test_listen_respond_streams_the_answer_and_keeps_the_conversation(backend):
+    with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "options": {"mode": "respond"}, "vad": {"partials": False}})
+        assert ws.receive_json()["type"] == "ready"
+        speak(ws)
+        events = listen_events(ws, "final")
+        assert [e["text"] for e in events if e["type"] == "delta"] == ["Hi ", "there."]
+        assert events[-1]["result"]["text"] == "Hi there."
+        speak(ws)
+        listen_events(ws, "final")
+        ws.send_json({"type": "stop"})
+        listen_events(ws, "done")
+    chat = [json.loads(r.read()) for r in backend[1] if r.url.path == "/v1/chat/completions"]
+    assert [m["role"] for m in chat[-1]["messages"]] == ["system", "user", "assistant", "user"]  # the second is a follow-up
+    assert chat[-1]["messages"][2]["content"] == "Hi there."
+
+
+def test_listen_reset_forgets_the_conversation(backend):
+    with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "options": {"mode": "respond", "history": [{"role": "user", "content": "Earlier."},
+                      {"role": "assistant", "content": "Noted."}]}, "vad": {"partials": False}})
+        assert ws.receive_json()["type"] == "ready"
+        speak(ws)
+        ws.send_json({"type": "reset"})  # sent before the first answer is out: it still waits for it
+        events = listen_events(ws, "reset")
+        assert [e["type"] for e in events][-2:] == ["final", "reset"]
+        speak(ws)
+        listen_events(ws, "final")
+        ws.send_json({"type": "stop"})
+        listen_events(ws, "done")
+    chat = [json.loads(r.read()) for r in backend[1] if r.url.path == "/v1/chat/completions"]
+    assert [m["role"] for m in chat[0]["messages"]] == ["system", "user", "assistant", "user"]
+    assert [m["role"] for m in chat[-1]["messages"]] == ["system", "user"]  # neither the given nor the spoken turns
+
+
 def test_listen_level_vad_and_pause_are_chosen_per_session(backend):
     with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
         ws.send_json({**START, "vad": {"model": "level", "end_silence_ms": 800}})
         assert ws.receive_json()["type"] == "ready"
         speak(ws, voice=b"\0\x30", seconds_quiet_after=1.0)  # loud square-ish signal, then 1 s of silence
-        assert listen_events(ws, "final")[-1]["result"]["text"] == "um hi there"
+        assert listen_events(ws, "final")[-1]["result"]["text"] == "Hi there."
 
 
 @pytest.mark.parametrize("start,code", [
     ({**START, "vad": {"end_silence_ms": 50}}, "bad_request"), ({**START, "vad": {"model": "webrtc"}}, "bad_request"),
     ({**START, "audio": {"encoding": "pcm_s16le", "sample_rate": 44100, "channels": 1}}, "bad_request"),
     ({"type": "stop"}, "bad_request"), ({**START, "speakers": "yes"}, "bad_request"),
-    ({**START, "speakers": True}, "unsupported_option"),  # speaker labels arrive later, behind Labs
-    ({**START, "options": {"mode": "respond"}}, "unsupported_option"),
+    ({**START, "speakers": True}, "unsupported_option"),  # speaker labels are a Labs feature, off by default
 ])
 def test_listen_rejects_bad_start(backend, start, code):
     with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
@@ -521,5 +1224,164 @@ def test_listen_drops_a_cough(backend):
         speak(ws)
         events = listen_events(ws, "final")
         assert all(e["type"] != "partial" for e in events)  # nothing to show while coughing
-        assert events[-1]["result"]["text"] == "" and events[-1]["result"]["warnings"] == ["noise_removed"]
+        assert events[-1]["result"]["text"] == "" and events[-1]["result"]["warnings"] == ["noise_removed", "polish_skipped_empty"]
         assert events[-1]["result"]["raw"] == "Cough."
+
+
+class FakeDiarizer:
+    """Like diarizer.DiarSession: fed every 32 ms piece of the session, asked for the speaker over a time span.
+    The test voice b"\\1\\0" is S1, any other voice S2; a sentence with both gets S2 with S1 "also" speaking."""
+    wait_s = 0.2
+
+    def __init__(self):
+        self.voices, self.spans, self.closed = [], [], False
+
+    def feed(self, piece):
+        self.voices.append(max(piece))
+
+    def label(self, pcm, span):
+        self.spans.append(span)
+        heard = {v for v in self.voices[int(span[0] / 0.032):int(span[1] / 0.032)] if v}
+        return {"id": "S1" if heard == {1} else "S2", "score": 1.0, **({"also": ["S1"]} if 1 in heard and len(heard) > 1 else {})}
+
+    def close(self):
+        self.closed = True
+
+
+def labelled(transport, monkeypatch, factory=FakeDiarizer, labs="1"):
+    if labs:
+        monkeypatch.setenv("OPENVOICE_LABS", labs)
+    return TestClient(create_app(transport, vad_factory=FakeVAD, speaker_factory=factory), base_url="http://127.0.0.1")
+
+
+@pytest.mark.parametrize("labs", ["", "0"])
+def test_speaker_labels_stay_off_without_labs(backend, monkeypatch, labs):
+    with labelled(backend[0], monkeypatch, labs=labs) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        assert c.get("/v1/capabilities").json()["listen"]["speakers"] is False
+        ws.send_json({**START, "speakers": True})
+        assert ws.receive_json()["error"]["code"] == "unsupported_option"
+
+
+def test_speaker_labels_need_an_opt_in_per_session(backend, monkeypatch):
+    def unused():
+        pytest.fail("speaker labelling needs \"speakers\": true")
+    with labelled(backend[0], monkeypatch, factory=unused) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json(START)
+        assert ws.receive_json()["type"] == "ready"
+        speak(ws)
+        assert all("speaker" not in e for e in listen_events(ws, "final"))
+
+
+def test_listen_labels_speakers_by_time_span(backend, monkeypatch):
+    from . import diarizer
+    fake = FakeDiarizer()
+    with labelled(backend[0], monkeypatch, factory=lambda: fake) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        listen = c.get("/v1/capabilities").json()["listen"]
+        assert (listen["speakers"], listen["speaker_model"]) == (True, diarizer.MODEL_ID)
+        ws.send_json({**START, "options": {"mode": "transcribe"}, "speakers": True, "vad": {"partials": False}})
+        assert ws.receive_json()["type"] == "ready"
+        labels = []
+        for voice in (b"\1\0", b"\2\0", b"\1\0"):
+            speak(ws, voice=voice)  # 0.3 s quiet, 1 s speech, 0.8 s quiet
+            events = listen_events(ws, "final")
+            assert next(e for e in events if e["type"] == "transcript")["speaker"] == events[-1]["speaker"]
+            labels.append(events[-1]["speaker"]["id"])
+        ws.send_json({"type": "stop"})
+        listen_events(ws, "done")
+    assert labels == ["S1", "S2", "S1"]
+    assert len(fake.voices) >= 190  # every piece, silence included: 6.3 s of audio
+    assert fake.spans[0][0] <= 0.3 and abs(fake.spans[0][1] - 1.3) < 0.1  # the speech, without the ending pause
+    assert fake.closed
+
+
+def test_listen_push_to_talk_label_spans_the_whole_press(backend, monkeypatch):
+    fake = FakeDiarizer()
+    with labelled(backend[0], monkeypatch, factory=lambda: fake) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "speakers": True, "vad": {"model": "off", "partials": False}})
+        assert ws.receive_json()["type"] == "ready"
+        speak(ws, voice=b"\1\0", seconds_quiet_after=0.2)
+        speak(ws, voice=b"\2\0", seconds_quiet_before=0, seconds_quiet_after=0.2)
+        ws.send_json({"type": "stop"})
+        final = listen_events(ws, "final")[-1]
+        assert final["speaker"] == {"id": "S2", "score": 1.0, "also": ["S1"]}  # both people spoke in one press
+    assert fake.spans == [(0.0, 2.7)]  # all 2.7 s sent, the last part-piece included
+
+
+def test_listen_slow_labeller_still_sends_final(backend, monkeypatch):
+    from threading import Event
+    release = Event()
+
+    class Slow(FakeDiarizer):
+        def label(self, pcm, span):
+            release.wait(timeout=3)
+            return {"id": "S1", "score": 1.0}
+
+    with labelled(backend[0], monkeypatch, factory=Slow) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "speakers": True})
+        assert ws.receive_json()["type"] == "ready"
+        try:
+            for _ in range(2):
+                speak(ws)
+                assert all("speaker" not in e for e in listen_events(ws, "final"))
+        finally:
+            release.set()
+
+
+def test_listen_respond_tells_the_model_who_spoke(backend, monkeypatch):
+    with labelled(backend[0], monkeypatch) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "options": {"mode": "respond"}, "speakers": True, "vad": {"partials": False}})
+        ws.receive_json()
+        for voice in (b"\1\0", b"\2\0", b"\1\0"):
+            speak(ws, voice=voice)
+            assert listen_events(ws, "final")[-1]["result"]["raw"] == "um hi there"  # the client still gets plain text
+        ws.send_json({"type": "stop"})
+        listen_events(ws, "done")
+    last = [json.loads(r.read()) for r in backend[1] if r.url.path == "/v1/chat/completions"][-1]["messages"]
+    assert "Several people" in last[0]["content"]
+    assert [m["content"] for m in last if m["role"] == "user"] == [
+        "[Speaker S1] um hi there", "[Speaker S2] um hi there", "[Speaker S1] um hi there"]
+    assert [m["content"] for m in last if m["role"] == "assistant"] == ["[To S1] Hi there.", "[To S2] Hi there."]
+
+
+def test_untag_strips_the_reply_tag_even_mid_stream():
+    from .prompts import untag
+    assert untag("[To S2] You prefer sushi.") == untag(" [To S1] You prefer sushi.") == "You prefer sushi."
+    assert untag("[To S") == untag("[") == ""  # held back until the tag is complete
+    assert untag("[1] is a footnote") == "[1] is a footnote" and untag("Hi") == "Hi"
+
+
+def test_diarizer_pick_main_speaker_and_overlap():
+    from .diarizer import pick
+    segs = [(0.0, 2.0, 1), (1.5, 1.9, 2), (5.0, 6.0, 3)]
+    assert pick(segs, 0.0, 2.0) == {"id": "S1", "score": 0.833, "also": ["S2"]}
+    assert pick(segs, 0.0, 4.0) == {"id": "S1", "score": 0.833}  # 0.4 s is under 15% of a 4 s sentence
+    assert pick(segs, 3.0, 4.0) is None
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the crash is the test
+def test_diarizer_that_died_drops_audio_and_fails_fast():
+    import time
+    from . import diarizer
+
+    class Lib:
+        nemo_speech_diar_stream_open = lambda self, handle, out: 0  # noqa: E731
+        nemo_speech_diar_stream_push_f32 = lambda self, *a: 1  # noqa: E731  the C library fails on the first push
+        nemo_speech_diar_stream_close = lambda self, stream: None  # noqa: E731
+
+    class Model:
+        lib, handle = Lib(), None
+
+        def check(self, status):
+            if status:
+                raise RuntimeError("push failed")
+
+    s = diarizer.DiarSession(Model())
+    s.feed(b"\0\0" * 512)
+    s.thread.join(1)
+    for _ in range(100):
+        s.feed(b"\0\0" * 512)
+    assert s.jobs.qsize() == 0
+    t = time.monotonic()
+    with pytest.raises(ValueError):
+        s.label(b"", span=(0, 1))
+    assert time.monotonic() - t < 0.1

@@ -40,7 +40,7 @@ One request carries one recording: WAV, 16 kHz, mono, PCM16 is fastest; other fo
 
 | What the user wants | `options` | `text` in the result |
 |---|---|---|
-| Exact words | `{"mode": "transcribe"}` | what the recognizer heard |
+| Exact words | `{"mode": "transcribe"}` | what the recognizer heard (with the user's `replacements`, if sent) |
 | Dictation | `{"mode": "polish"}` | what they said, without fillers |
 | Spoken translation | `{"mode": "translate", "output_language": "zh"}` | the translation (`raw` keeps the original) |
 | Ask or rewrite | `{"mode": "respond", "output_language"?: "zh", "context"?: {"selected_text": "..."}}` | the answer or rewritten text |
@@ -74,7 +74,7 @@ The client only captures audio and renders events, so desktop, phone and web beh
 6. When the user stops, send `{"type": "stop"}` and wait for `done`. To drop everything instead, close the socket.
 7. Ignore event types you don't use (`speech_dropped`, `transcript`, `tool`, `delta`, `confirm`, `reset`).
 
-Match events by `utterance`. The user can start the next sentence while the host is still processing the last one, so events for two utterances can interleave. The macOS app in #5 is such a client. In a browser, capture with `AudioContext({sampleRate: 16000})` and send `Int16Array` frames.
+Match events by `utterance`. The user can start the next sentence while the host is still processing the last one, so events for two utterances can interleave. The macOS app (`apps/macos`, in review in #109–#117) is such a client. In a browser, capture with `AudioContext({sampleRate: 16000})` and send `Int16Array` frames.
 
 Measured on an M1 Max, with live speech at real-time pace:
 - 1.5 s of key clicks and 1.5 s of loud noise started nothing

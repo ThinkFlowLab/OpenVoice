@@ -60,10 +60,11 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// Connects at once; `ready` follows when the host accepted the session.
     /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
     /// `dictionary`: words the speech model should expect (at most 500).
-    init(hostBaseURL: URL, endSilenceMs: Int, dictionary: [String],
+    /// `speed`: accurate or fast.
+    init(hostBaseURL: URL, endSilenceMs: Int, dictionary: [String], speed: String,
          onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
-        var options: [String: Any] = ["mode": "transcribe", "language": "auto"]
+        var options: [String: Any] = ["mode": "transcribe", "language": "auto", "speed": speed]
         if !dictionary.isEmpty {
             options["dictionary"] = dictionary.map { ["term": $0] }
         }

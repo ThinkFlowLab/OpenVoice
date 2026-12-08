@@ -126,9 +126,11 @@ struct SettingsView: View {
     private var hostCaption: String {
         let start = tr("The OpenVoice host (python -m host.sessions; host/workers/start_local.sh starts its model servers).",
                        "OpenVoice host（python -m host.sessions 启动；host/workers/start_local.sh 启动它的模型服务）。")
-        return HostAddress.isLoopback(settings.hostURL)
+        let place = HostAddress.isLoopback(settings.hostURL)
             ? start + " " + tr("It is on this Mac: nothing leaves the device.", "它在本机：数据不出设备。")
             : start + " " + tr("It is not on this Mac: microphone audio is sent to it.", "它不在本机：麦克风音频会发送给它。")
+        return place + " " + tr("See the Model tab for backend status and which models are running.",
+                                "后端状态和当前运行的模型见「模型」标签页。")
     }
 
     /// The field holds a valid host URL other than the one in use.

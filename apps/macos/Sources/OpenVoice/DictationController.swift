@@ -45,6 +45,7 @@ final class DictationController: ObservableObject {
         }
         // So does Input Monitoring: monitors made before it was granted
         // see nothing until they are made again.
+        Task { await HostStatus.shared.refresh() }
         inputMonitoringChange = Permissions.shared.$inputMonitoring.dropFirst().filter { $0 }.sink { [weak self] _ in
             self?.watchKeys()
         }
@@ -80,8 +81,10 @@ final class DictationController: ObservableObject {
         }
         sessionID += 1
         let id = sessionID
+        // A host without the fast model would refuse every sentence.
+        let speed: SpeechSpeed = HostStatus.shared.fastAvailable ? settings.speechSpeed : .accurate
         let session = HostListenSession(hostBaseURL: settings.hostURL, endSilenceMs: settings.endSilenceMs,
-                                        dictionary: Vocabulary.shared.words) { [weak self] event in
+                                        dictionary: Vocabulary.shared.words, speed: speed.rawValue) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }
@@ -161,6 +164,7 @@ final class DictationController: ObservableObject {
         session?.cancel()
         session = nil
         sessionID += 1
+        Task { await HostStatus.shared.refresh() }
     }
 
     /// Runs `action` after `delay`, unless another expire() or end() comes first.

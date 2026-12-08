@@ -16,6 +16,13 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which speech model recognises what you say (`options.speed`): the full
+/// one, or the host's smaller 4-bit one, which answers sooner.
+enum SpeechSpeed: String {
+    case accurate
+    case fast
+}
+
 /// User settings, persisted in UserDefaults. One shared instance, observed
 /// by the views that show them, and used only on the main actor.
 @MainActor
@@ -74,6 +81,11 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
     }
 
+    /// Used only when the host has the fast model (HostStatus.fastAvailable).
+    @Published var speechSpeed: SpeechSpeed {
+        didSet { UserDefaults.standard.set(speechSpeed.rawValue, forKey: Keys.speechSpeed) }
+    }
+
     /// The host's accepted range and default for `vad.end_silence_ms`.
     static let endSilenceRange = 200...2000
     static let defaultEndSilenceMs = 512
@@ -86,6 +98,7 @@ final class AppSettings: ObservableObject {
         static let endSilenceMs = "endSilenceMs"
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
         static let keepHistory = "keepHistory"
+        static let speechSpeed = "speechSpeed"
     }
 
     private init() {
@@ -98,5 +111,6 @@ final class AppSettings: ObservableObject {
         endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
         hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
         keepHistory = defaults.bool(forKey: Keys.keepHistory)
+        speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
     }
 }

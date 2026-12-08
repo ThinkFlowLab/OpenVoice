@@ -21,6 +21,9 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   on this Mac, in `~/Library/Application Support/OpenVoice/history.json`
   (the latest 200), left out of Time Machine backups; Clear, or turning
   it off, deletes it. The menu shows the latest five under Recent.
+- **Model**: the speech model's speed, sent as `options.speed` (Fast, the
+  host's smaller model, only while it answers), and whether each of the
+  host's models answers.
 - **Settings**: the hotkey, how long a pause ends a sentence, the host URL,
   the permissions walkthrough and the app's language.
 

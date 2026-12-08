@@ -1,9 +1,15 @@
 # Translation
 
-Status: Listen milestone, arriving in the host PRs split from #3 (see [reference.md](../reference.md)).
+Status: Listen milestone, on `main`. Code: `translate` in `host/sessions/app.py`, prompts in `host/sessions/prompts/`. API: `mode: "translate"` and `POST /v1/translate` in [reference.md](../reference.md).
 
-- **Spoken:** `mode: "translate"` with `output_language` (35 languages; see `GET /v1/capabilities`). The **raw** transcript is translated, because cleaning it with the LLM first risked answering or changing the language. Only hesitations (um, uh, ah, er, hmm, 呃, 嗯) in English or Chinese speech are dropped first, by a fixed rule with no model and no added time. A spoken self-correction ("2 p.m. No, 3 p.m.", "不对，三点") is the exception: a correction word anywhere, with or without punctuation ("no", "sorry", "I mean", "actually", "wait", "make it", "rather", "不对", "不是", "哦不", "说错"…), sends the sentence through the clean-up model and its guard first (~0.2–0.3 s more), so only the corrected version is translated. `"clean_up": false` turns both off. `raw` keeps what was said. About 0.2 s after recognition with Qwen3-4B.
-- **Typed or selected text:** `POST /v1/translate`.
+**Owns:** turning a transcript or typed text into another language. **Depends on:** the `mt` route ([provider-router](provider-router.md)), and for spoken self-corrections the clean-up model and guard ([asr-pipeline](asr-pipeline.md)).
+
+- **Spoken:** `mode: "translate"` with `output_language` (the set is `prompts.LANGUAGES`; `GET /v1/capabilities` lists it). The **raw** transcript is translated, because cleaning it with the LLM first risked answering it or changing its language. Before translating, for English and Chinese speech only:
+  - hesitations (`prompts.FILLER`) are dropped by a fixed rule, with no model and no added time (only English and Chinese, because "er" is a German word);
+  - a spoken self-correction ("2 p.m. No, 3 p.m.", "不对，三点"; cue words in `prompts.CORRECTION`) sends the sentence through the clean-up model and its guard first (~0.2–0.3 s more), so only what was meant is translated.
+
+  `"clean_up": false` turns both off. Replacements are applied to the source, and what they write is kept untranslated like a dictionary term (an address must not be translated). `raw` keeps what was said. About 0.2 s after recognition with Qwen3-4B.
+- **Typed or selected text:** `POST /v1/translate`, the same model and prompt without audio.
 - **Model:** the clean-up LLM by default, so there is no extra memory. Any OpenAI-compatible translation model can be routed in with `OPENVOICE_MT_URL` / `OPENVOICE_MT_MODEL`; the prompt is Hy-MT2's documented one, with its terminology form for dictionary terms. On 30 real transcripts (zh, mixed → en; en → zh):
 
 | Model, on the Mac (4-bit) | Median | Extra memory | Notes |
@@ -15,4 +21,4 @@ Status: Listen milestone, arriving in the host PRs split from #3 (see [reference
 The Qwen3-4B row was measured again after the prompt gained its documented line breaks (between dictionary terms, and before the text): 191 ms median, the same checks passed and the same meaning error. The Hy-MT2 rows are from the earlier prompt.
 
 - **Failure:** `text = raw` plus the warning `translate_failed` (speech), or `502 mt_failed` (`/v1/translate`).
-- **Long text:** the output budget grows with the text (about 2 tokens per character), up to the model server's context (`--max-model-len` for vLLM; the host reads it from `/v1/models`). A translation the model cuts off is a failure, never returned in part, so text longer than the server's context allows fails as above.
+- **Long text:** the output budget grows with the text (about 2 tokens per character), up to the model server's context (`--max-model-len` for vLLM; the host reads it from `/v1/models`). A translation the model cuts off is a failure, never returned in part, so text longer than the server's context allows fails as above. The budget does not subtract the prompt's own tokens yet, so a server that checks prompt plus output against its context may refuse text that would have fit.

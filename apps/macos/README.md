@@ -96,6 +96,24 @@ macOS would attribute its permission checks to the terminal.
 executable: it shows a Dock icon and its permission prompts go to the
 terminal.
 
+## Release
+
+```bash
+cd apps/macos
+./scripts/release.sh
+```
+
+builds a release into `.build/OpenVoice-0.1.N-arm64.dmg`, N the number of
+commits up to HEAD (every commit on `main` is release `0.1.N`), and checks it
+with `scripts/release-verify.sh`: the app and an Applications link, the
+version, Apple silicon, a valid signature. It signs with
+`OPENVOICE_SIGN_IDENTITY` (below), ad hoc without one. With a Developer ID
+and `OPENVOICE_NOTARY_PROFILE`, a `notarytool` keychain profile, the app gets
+the hardened runtime and the disk image is notarized and stapled.
+
+Until releases are notarized, macOS blocks the downloaded app on first open:
+System Settings → Privacy & Security → Open Anyway.
+
 ## Signing
 
 `build-app.sh` signs ad hoc by default, which needs no setup. macOS keeps

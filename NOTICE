@@ -29,3 +29,9 @@ Clean-up prompt (host/sessions/prompts/cleanup.txt), adapted
     and stripped of Auralink's remote services (docs/architecture.md, §5);
     its remote language models (the OpenAI-compatible transport, the services'
     presets and the Keychain code) came back in 2.1.
+
+CPython and the host's Python packages, bundled in the macOS release (apps/macos/scripts/bundle-host.sh)
+  A release's disk image carries a standalone CPython 3.12 (python-build-standalone, via uv), under the PSF
+  License Agreement, and the packages of host/requirements.txt, each under its own licence. In the app:
+  CPython's licence is Contents/Resources/host/python/lib/python3.12/LICENSE.txt; each package's licence is in
+  its .dist-info directory under Contents/Resources/host/site-packages.

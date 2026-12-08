@@ -5,7 +5,10 @@
 #   ./scripts/build-app.sh [debug|release]
 # OPENVOICE_SIGN_IDENTITY names a code-signing certificate; ad-hoc otherwise.
 # OPENVOICE_VERSION and OPENVOICE_BUILD set the bundle's version (release.sh
-# passes 0.1.N and N); 0.1.0 and 1 otherwise.
+# passes 0.1.N and N); 0.1.0 and 1 otherwise. OPENVOICE_WITH_HOST=1 puts the
+# host inside (scripts/bundle-host.sh), OPENVOICE_HARDENED=1 signs with the
+# hardened runtime and a timestamp, as notarization needs; release.sh sets
+# both as needed.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -90,14 +93,31 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+if [ "${OPENVOICE_WITH_HOST:-0}" = 1 ]; then
+    ./scripts/bundle-host.sh "$APP_BUNDLE"
+fi
+
 # macOS keeps permission grants per signature. --identifier pins the
 # signature's identifier to the bundle ID; without it codesign can fall back
 # to a hash of the binary, and every rebuild then looks like a new app. With
 # ad-hoc signing ("-") grants still reset on each rebuild; a code-signing
 # certificate (OPENVOICE_SIGN_IDENTITY) keeps them.
 IDENTITY="${OPENVOICE_SIGN_IDENTITY:--}"
+SIGN=(--force --sign "$IDENTITY")
+if [ "${OPENVOICE_HARDENED:-0}" = 1 ]; then
+    SIGN+=(--options runtime --timestamp)
+fi
 echo "==> codesign --sign \"$IDENTITY\" --identifier $BUNDLE_ID"
-codesign --force --deep --identifier "$BUNDLE_ID" --sign "$IDENTITY" "$APP_BUNDLE"
+# Code in Resources (the host's Python and its libraries) first: a signature
+# covers the files inside it, and codesign --deep doesn't reach Resources.
+find "$APP_BUNDLE/Contents/Resources" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) -print0 |
+    while IFS= read -r -d '' f; do
+        if file -b "$f" | grep -q Mach-O; then codesign "${SIGN[@]}" "$f" 2>/dev/null; fi
+    done
+if [ "${OPENVOICE_HARDENED:-0}" = 1 ]; then
+    SIGN+=(--entitlements scripts/OpenVoice.entitlements)
+fi
+codesign "${SIGN[@]}" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 
 echo
 echo "Built $APP_BUNDLE"

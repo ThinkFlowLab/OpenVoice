@@ -31,14 +31,9 @@ if [ -n "$NOTARY" ] && [ "$IDENTITY" = - ]; then
 fi
 
 echo "==> OpenVoice $VERSION"
-OPENVOICE_VERSION="$VERSION" OPENVOICE_BUILD="$BUILD" ./scripts/build-app.sh release
-
-if [ -n "$NOTARY" ]; then
-    # Notarization requires the hardened runtime and a secure timestamp.
-    echo "==> codesign with the hardened runtime"
-    codesign --force --options runtime --timestamp --entitlements scripts/OpenVoice.entitlements \
-        --identifier dev.openvoice.app --sign "$IDENTITY" "$APP"
-fi
+# Notarization requires the hardened runtime and a secure timestamp.
+OPENVOICE_VERSION="$VERSION" OPENVOICE_BUILD="$BUILD" OPENVOICE_WITH_HOST=1 \
+    OPENVOICE_HARDENED="$([ -n "$NOTARY" ] && echo 1 || echo 0)" ./scripts/build-app.sh release
 
 echo "==> $DMG"
 STAGE="$(mktemp -d)"

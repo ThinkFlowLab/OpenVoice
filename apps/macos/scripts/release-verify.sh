@@ -27,6 +27,10 @@ VERSION="$(plist CFBundleShortVersionString)"
 [ -n "$(plist NSMicrophoneUsageDescription)" ] || fail "no NSMicrophoneUsageDescription"
 lipo -archs "$APP/Contents/MacOS/OpenVoice" | grep -qw arm64 || fail "not built for arm64"
 
+HOST="$APP/Contents/Resources/host"
+PYTHONPATH="$HOST/site-packages:$HOST/src" "$HOST/python/bin/python3" -s -c "import host.sessions.app" 2>/dev/null \
+    || fail "the bundled host doesn't start"
+
 codesign --verify --deep --strict "$APP" || fail "the signature is not valid"
 INFO="$(codesign -dvv "$APP" 2>&1)"
 grep -q "^Identifier=dev.openvoice.app$" <<<"$INFO" || fail "the signature's identifier is not dev.openvoice.app"

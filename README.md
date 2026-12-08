@@ -193,10 +193,39 @@ what you mean.
 - **Cross-device handoff.** Continue long content on your phone from
   where the desktop stopped.
 
+## Install
+
+The macOS app has the host and the model runtime ([vllm-metal](https://github.com/vllm-project/vllm-metal)) inside, so
+there is nothing else to install. It isn't released yet (#142): builds will be on
+[Releases](https://github.com/ThinkFlowLab/OpenVoice/releases).
+
+1. **Download** `OpenVoice-0.1.N-arm64.dmg` from Releases, open it and drag **OpenVoice** to **Applications**.
+2. **Open OpenVoice.** Until releases are notarized, macOS blocks it the first time: open System Settings → Privacy &
+   Security and click **Open Anyway**. Then allow the microphone, Input Monitoring and Accessibility in the walkthrough.
+3. **Download the models** once in Terminal (about 7 GB, needs [uv](https://docs.astral.sh/uv/)), then quit and
+   reopen OpenVoice. The app doesn't download them itself yet.
+
+   ```bash
+   uvx --from huggingface_hub hf download Qwen/Qwen3-ASR-1.7B
+   uvx --from huggingface_hub hf download mlx-community/Qwen3-4B-Instruct-2507-4bit
+   ```
+
+4. Optional: for faster transcription, open the OpenVoice window's **Model** tab and click **Install Fast Model**
+   (about a minute; built on the Mac from the speech model, 2.1 GB).
+5. **Tap Left Option** in any app and speak: each sentence is pasted at the cursor. Tap it again, or press Esc, to stop.
+
+The models load at every launch, which takes up to a minute. More in `apps/macos/README.md`.
+
+### Requirements
+
+- A Mac with Apple silicon and macOS 15 or later.
+- 16 GB of memory: the models take about 11 GB while running.
+- About 2.3 GB for the app and 7 GB for the models, plus 2.1 GB for the fast speech model.
+
 ## Run the host
 
-The Personal Host runs the Listen milestone on a Mac with Apple silicon (macOS 15+). Everything stays on the
-computer: the models run locally and the host listens on `127.0.0.1` only.
+To run from the sources instead: the Personal Host runs the Listen milestone on a Mac with Apple silicon
+(macOS 15+). Everything stays on the computer: the models run locally and the host listens on `127.0.0.1` only.
 
 1. Install [vllm-metal](https://github.com/vllm-project/vllm-metal) under `~/openvoice-work` (see
    `docs/subsystems/model-workers.md`), then start the model servers: `host/workers/start_local.sh`. The first start

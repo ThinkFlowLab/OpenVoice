@@ -4,11 +4,12 @@ A native SwiftUI menu bar app: the macOS client of the local host
 (`host/`). It talks to the host's API on `http://127.0.0.1:8765`, always on
 this Mac.
 
-A release has the host inside and starts it there when the app launches,
-starts it again if it stops, and stops it when the app quits; its log is
-`~/Library/Logs/OpenVoice/host.log`. A host already answering on that
-address, such as one started from the sources, is used instead. Its models
-still run separately for now (`host/workers/start_local.sh`, #142).
+A release has the host and the model servers inside (vllm-metal): it
+starts them when the app launches, starts each again if it stops, and stops
+them when the app quits; their logs are in `~/Library/Logs/OpenVoice`. A
+server already answering on its port, such as one started from the sources
+(`host/workers/start_local.sh`), is used instead. Installing a release: the
+root `README.md`.
 
 ## Use
 

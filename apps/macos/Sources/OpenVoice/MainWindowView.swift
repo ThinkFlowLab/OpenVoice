@@ -1,8 +1,13 @@
 import SwiftUI
 
-/// The OpenVoice window's root view: the product name above the settings.
+/// The OpenVoice window's root view: one tabbed window instead of separate
+/// dialogs, so vocabulary, history, models and settings live in one place
+/// the user can move between without reopening anything.
 struct MainWindowView: View {
     var body: some View {
+        // A TabView as a Window's root takes over the title bar with its tab
+        // bar on macOS, leaving the window title blank, so the product name
+        // goes in the content, above the TabView, visible on every tab.
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 BrandIconView(size: 24)
@@ -12,7 +17,19 @@ struct MainWindowView: View {
             .padding([.horizontal, .top], 20)
             .padding(.bottom, 12)
 
-            SettingsView()
+            TabView {
+                VocabularyView()
+                    .tabItem { Label(tr("Vocabulary", "词库"), systemImage: "text.book.closed") }
+
+                HistoryView()
+                    .tabItem { Label(tr("History", "历史"), systemImage: "clock.arrow.circlepath") }
+
+                ModelsView()
+                    .tabItem { Label(tr("Model", "模型"), systemImage: "cpu") }
+
+                SettingsView()
+                    .tabItem { Label(tr("Settings", "设置"), systemImage: "gearshape") }
+            }
         }
         .frame(minWidth: 480, minHeight: 400)
     }

@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// One hands-free session on the host's `/v1/listen` WebSocket, in
-/// transcribe mode. The app streams microphone audio (16 kHz mono PCM16,
+/// transcribe or translate mode. The app streams microphone audio (16 kHz mono PCM16,
 /// see PCMStreamer); the host finds where each sentence starts and ends,
 /// sends live partial text while it is spoken and a transcript when it
 /// ends. Protocol: docs/reference.md.
@@ -19,8 +19,21 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         /// What sounded like speech was too short or quiet to be a sentence;
         /// no transcript follows.
         case speechDropped
-        /// The finished sentence's transcript.
-        case transcript(String)
+        /// The finished sentence: what to paste (in translate mode the
+        /// translation) and what was heard.
+        case transcript(String, raw: String)
+        /// Translate: the sentence was heard (`raw`) but not translated
+        /// (`translate_failed`); the host's `text` is then the untranslated
+        /// sentence, which must not be pasted as a translation.
+        case translationFailed(raw: String)
+        /// Agent: a piece of the answer as it is written. `transcript`
+        /// then carries the whole answer.
+        case answerDelta(String)
+        /// Agent: an action waits for the user's OK (MCP tools, when the
+        /// host has them). Answer with `confirm(id:approve:)`, or by voice.
+        case confirmRequest(id: String, label: String, timeoutSeconds: Int)
+        /// Agent: the user's spoken yes or no to a `confirmRequest`.
+        case confirmAnswered
         /// One sentence failed; the session goes on.
         case sentenceFailed(String)
         /// The session is over: the host rejected or ended it, or the
@@ -59,12 +72,28 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     /// Connects at once; `ready` follows when the host accepted the session.
     /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
-    init(hostBaseURL: URL, endSilenceMs: Int, onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
+    /// `dictionary`: words the speech model should expect (at most 500).
+    /// `speed`: accurate or fast. `outputLanguage`: what translate mode
+    /// translates into. `history`: Agent's earlier exchanges, as
+    /// `{role, content}` (at most 20), so a question can follow up on them.
+    init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, endSilenceMs: Int,
+         dictionary: [String], speed: String, history: [[String: String]] = [],
+         onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
+        var options: [String: Any] = ["mode": mode.rawValue, "language": "auto", "speed": speed]
+        if let outputLanguage {
+            options["output_language"] = outputLanguage
+        }
+        if !dictionary.isEmpty {
+            options["dictionary"] = dictionary.map { ["term": $0] }
+        }
+        if !history.isEmpty {
+            options["history"] = history
+        }
         let start: [String: Any] = [
             "type": "start",
             "audio": ["encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1],
-            "options": ["mode": "transcribe", "language": "auto"],
+            "options": options,
             "vad": ["model": "silero", "end_silence_ms": endSilenceMs, "partials": true],
         ]
         let data = try! JSONSerialization.data(withJSONObject: start)
@@ -99,6 +128,17 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// answers it, then sends `done`.
     func stop() {
         send(["type": "stop"])
+    }
+
+    /// Answers a `confirmRequest`.
+    func confirm(id: String, approve: Bool) {
+        send(["type": "confirm", "id": id, "approve": approve])
+    }
+
+    /// Agent: the host forgets this session's exchanges, after answering
+    /// what was already asked.
+    func reset() {
+        send(["type": "reset"])
     }
 
     /// Drops the session without waiting for the host. No more events follow.
@@ -160,9 +200,22 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
             deliver(.speechEnd)
         case "speech_dropped":
             deliver(.speechDropped)
+        case "delta":
+            deliver(.answerDelta(object["text"] as? String ?? ""))
+        case "confirm":
+            guard let id = object["id"] as? String else { break }
+            deliver(.confirmRequest(id: id, label: Self.actionLabel(object),
+                                    timeoutSeconds: object["timeout_s"] as? Int ?? 60))
+        case "transcript" where object["answer"] != nil:
+            deliver(.confirmAnswered)
         case "final":
             let result = object["result"] as? [String: Any]
-            deliver(.transcript(result?["text"] as? String ?? ""))
+            let raw = result?["raw"] as? String ?? ""
+            if (result?["warnings"] as? [String] ?? []).contains("translate_failed") {
+                deliver(.translationFailed(raw: raw))
+            } else {
+                deliver(.transcript(result?["text"] as? String ?? "", raw: raw))
+            }
         case "error":
             let message = (object["error"] as? [String: Any])?["message"] as? String ?? "The host reported an error."
             // With an utterance number, one sentence failed; without one, the
@@ -177,6 +230,16 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         default:
             break  // transcript: not used yet
         }
+    }
+
+    /// What a `confirm` event's action would do, for the user:
+    /// "mac: open_url (url: https://example.com)". The label alone doesn't
+    /// say it.
+    static func actionLabel(_ event: [String: Any]) -> String {
+        let label = event["label"] as? String ?? event["name"] as? String ?? "?"
+        let arguments = (event["arguments"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }
+            .map { "\($0.key): \($0.value)" }.joined(separator: ", ")
+        return arguments.isEmpty ? label : "\(label) (\(arguments))"
     }
 
     private func send(_ object: [String: Any]) {

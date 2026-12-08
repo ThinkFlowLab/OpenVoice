@@ -18,6 +18,7 @@ struct HostAddressTests {
             #expect(!HostAddress.isLoopback(url))
             #expect(HostAddress.isSecure(url))
             #expect(HostAddress.listenURL(url).absoluteString == "wss://voice.example.com/v1/listen")
+            #expect(HostAddress.httpURL(url).absoluteString == "https://voice.example.com")
         }
         let plain = try #require(HostAddress.parse("http://192.168.1.20:8765"))
         #expect(!HostAddress.isLoopback(plain))

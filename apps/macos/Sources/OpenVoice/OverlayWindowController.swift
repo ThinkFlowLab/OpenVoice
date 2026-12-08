@@ -19,6 +19,12 @@ final class OverlayWindowController {
 
     private init() {}
 
+    /// The running session's mode, shown in the card's header.
+    var mode: DictationMode? {
+        get { state.mode }
+        set { state.mode = newValue }
+    }
+
     /// Whether a flash (see `flash`) is still on screen.
     var isFlashing: Bool { flash != nil }
 

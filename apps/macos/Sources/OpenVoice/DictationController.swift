@@ -11,12 +11,16 @@ enum DictationStatus: Equatable {
     case error(String)
 }
 
-/// Hands-free dictation: tap the hotkey to start listening, speak as many
-/// sentences as you like (the host finds where each one ends and its
-/// transcript is pasted at the cursor), tap it again or press Esc to stop.
+/// Hands-free dictation: tap a mode's hotkey to start listening, speak as
+/// many sentences as you like (the host finds where each one ends, and its
+/// transcript or translation is pasted at the cursor; Agent's answer goes
+/// to the Agent window instead), tap the same key again or press Esc to
+/// stop. Another mode's key is ignored meanwhile.
 @MainActor
 final class DictationController: ObservableObject {
     @Published private(set) var status: DictationStatus = .idle
+    /// The running (or last) session's mode.
+    @Published private(set) var mode: DictationMode = .transcribe
 
     /// A session with no speech for this long stops by itself.
     private static let silenceTimeout: Duration = .seconds(8)
@@ -26,7 +30,8 @@ final class DictationController: ObservableObject {
     private let log = Logger(subsystem: "dev.openvoice.app", category: "dictation")
     private let injector = TextInjector()
     private let overlay = OverlayWindowController.shared
-    private var hotkey: HotkeyMonitor?
+    private let chat = AgentChat.shared
+    private var hotkeys: [HotkeyMonitor] = []
     private var escape: EscapeKeyMonitor?
     private var session: HostListenSession?
     /// Changes whenever a session starts or ends, so that events an ended
@@ -35,30 +40,52 @@ final class DictationController: ObservableObject {
     private var streamer: PCMStreamer?
     private var timer: Task<Void, Never>?
     private var hotkeyChange: AnyCancellable?
+    private var inputMonitoringChange: AnyCancellable?
 
     init() {
-        Permissions.requestMissing()
-        // A new hotkey takes effect at once, without a relaunch.
-        hotkeyChange = AppSettings.shared.$transcribeHotkey.sink { [weak self] option in
-            self?.hotkey?.invalidate()
-            self?.hotkey = HotkeyMonitor(option: option) { [weak self] in self?.toggle() }
+        chat.onConfirm = { [weak self] id, approve in self?.session?.confirm(id: id, approve: approve) }
+        chat.onClear = { [weak self] in
+            guard let self, self.mode == .respond else { return }
+            self.session?.reset()
         }
+        // A new hotkey takes effect at once, without a relaunch.
+        let settings = AppSettings.shared
+        hotkeyChange = settings.$transcribeHotkey.combineLatest(settings.$translateHotkey, settings.$respondHotkey).sink { [weak self] _ in
+            // @Published fires before the property changes: read it after.
+            DispatchQueue.main.async { self?.watchKeys() }
+        }
+        // So does Input Monitoring: monitors made before it was granted
+        // see nothing until they are made again.
+        Task { await HostStatus.shared.refresh() }
+        inputMonitoringChange = Permissions.shared.$inputMonitoring.dropFirst().filter { $0 }.sink { [weak self] _ in
+            self?.watchKeys()
+        }
+    }
+
+    private func watchKeys() {
+        hotkeys.forEach { $0.invalidate() }
+        let settings = AppSettings.shared
+        hotkeys = [(settings.transcribeHotkey, DictationMode.transcribe), (settings.translateHotkey, .translate),
+                   (settings.respondHotkey, .respond)].map { key, mode in
+            HotkeyMonitor(option: key) { [weak self] in self?.toggle(mode) }
+        }
+        escape?.invalidate()
         escape = EscapeKeyMonitor { [weak self] in
             if self?.status == .listening { self?.stop() }
         }
     }
 
-    /// Starts a session, or stops the one that is listening. A tap while the
-    /// last sentence is still finishing is ignored.
-    func toggle() {
+    /// Starts a session in `mode`, or stops the one listening in it. A tap
+    /// while the last sentence is still finishing is ignored.
+    func toggle(_ mode: DictationMode) {
         switch status {
-        case .idle, .error: start()
-        case .listening: stop()
-        case .finishing: break
+        case .idle, .error: start(mode)
+        case .listening where mode == self.mode: stop()
+        case .listening, .finishing: break
         }
     }
 
-    private func start() {
+    private func start(_ mode: DictationMode) {
         let settings = AppSettings.shared
         // Settings asks before saving a host that isn't on this Mac; this
         // also covers one written to the defaults some other way.
@@ -69,7 +96,14 @@ final class DictationController: ObservableObject {
         }
         sessionID += 1
         let id = sessionID
-        let session = HostListenSession(hostBaseURL: settings.hostURL, endSilenceMs: settings.endSilenceMs) { [weak self] event in
+        self.mode = mode
+        // A host without the fast model would refuse every sentence.
+        let speed: SpeechSpeed = HostStatus.shared.fastAvailable ? settings.speechSpeed : .accurate
+        let session = HostListenSession(hostBaseURL: settings.hostURL, mode: mode,
+                                        outputLanguage: mode == .translate ? settings.targetLanguage : nil,
+                                        endSilenceMs: settings.endSilenceMs,
+                                        dictionary: Vocabulary.shared.words, speed: speed.rawValue,
+                                        history: mode == .respond ? chat.history : []) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }
@@ -84,7 +118,12 @@ final class DictationController: ObservableObject {
         self.session = session
         self.streamer = streamer
         status = .listening
-        overlay.show(.listening)
+        if mode == .respond {
+            chat.sessionDidStart()
+        } else {
+            overlay.mode = mode
+            overlay.show(.listening)
+        }
         expire(after: Self.silenceTimeout) { $0.stop() }
     }
 
@@ -93,9 +132,16 @@ final class DictationController: ObservableObject {
         streamer?.stop()
         streamer = nil
         status = .finishing
-        overlay.show(.finishing)
+        if mode != .respond { overlay.show(.finishing) }
         session?.stop()
-        expire(after: Self.finishTimeout) { $0.fail(tr("The host didn't finish in time.", "Host 未能及时完成。")) }
+        waitForFinish()
+    }
+
+    /// Gives the host `finishTimeout` (or `extra` more) to send `done`.
+    /// Agent restarts it on each piece of answer, so a long answer still
+    /// being written isn't cut off.
+    private func waitForFinish(extra: Duration = .zero) {
+        expire(after: Self.finishTimeout + extra) { $0.fail(tr("The host didn't finish in time.", "Host 未能及时完成。")) }
     }
 
     private func handle(_ event: HostListenSession.Event) {
@@ -103,37 +149,94 @@ final class DictationController: ObservableObject {
         case .ready:
             break
         case .partial(let text):
-            if status == .listening, !text.isEmpty { overlay.show(.live(text)) }
+            guard status == .listening, !text.isEmpty else { break }
+            if mode == .respond { chat.hear(text) } else { overlay.show(.live(text)) }
         case .speechStart:
             timer?.cancel()
-        case .speechEnd, .speechDropped:
+        case .speechEnd:
             // speech_start stopped the silence timer: start it again.
             if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
-        case .transcript(let text):
+            if mode == .respond { chat.thinking() }
+        case .speechDropped:
+            if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
+            if mode == .respond { chat.hear("") } else { clearLiveText() }
+        case .answerDelta(let text):
+            chat.answerDelta(text)
+            if status == .finishing { waitForFinish() }
+        case .confirmRequest(let id, let label, let timeoutSeconds):
+            chat.askForOK(id: id, label: label)
+            // Keep listening, so a spoken yes or no is heard, and wait as
+            // long as the host does.
+            if status == .listening { timer?.cancel() } else { waitForFinish(extra: .seconds(timeoutSeconds)) }
+        case .confirmAnswered:
+            chat.actionSettled()
+            if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } } else { waitForFinish() }
+        case .transcript(let text, let raw) where mode == .respond:
+            // Shown in the Agent window, never pasted: an answer landing in
+            // whatever field has focus would be a surprise.
+            let question = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !question.isEmpty else { chat.dropDraft(); break }
+            let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let shown = answer.isEmpty ? tr("(No answer.)", "（没有回答。）") : answer
+            chat.add(question: question, answer: shown, failed: answer.isEmpty)
+            History.shared.add(question, mode: .respond, answer: shown)
+        case .translationFailed(let raw):
+            // Nothing is pasted or kept: the user sees what was lost.
+            let heard = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            overlay.flash(.error(tr("Couldn't translate, so nothing was pasted: ", "翻译失败，未粘贴：") + heard), for: 4) { [weak self] in self?.sessionCard }
+        case .transcript(let text, let raw):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { break }
+            guard !text.isEmpty else { clearLiveText(); break }
             injector.paste(text)
+            // In Translate, what was heard goes first and the pasted translation under it.
+            let heard = mode == .translate ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
+            let translation = mode == .translate ? text : nil
+            History.shared.add(heard, mode: mode, translation: translation)
             // Then back to what the session is doing; `done` hides the card.
-            overlay.flash(.result(text), for: 2) { [weak self] in
-                switch self?.status {
-                case .listening: .listening
-                case .finishing: .finishing
-                default: nil
-                }
-            }
+            overlay.flash(.result(heard, translation: translation), for: 2) { [weak self] in self?.sessionCard }
         case .sentenceFailed(let message):
             log.error("A sentence failed: \(message, privacy: .public)")
+            if mode == .respond {
+                if chat.liveQuestion.isEmpty {
+                    chat.dropDraft()
+                } else {
+                    chat.add(question: chat.liveQuestion, answer: tr("Failed: ", "失败：") + message, failed: true)
+                }
+            } else {
+                // Only this sentence is lost: say so, then keep listening.
+                overlay.flash(.error(tr("That sentence failed: ", "这句话失败了：") + message), for: 4) { [weak self] in
+                    self?.sessionCard
+                }
+            }
         case .failed(let message):
             fail(message)
         case .done:
+            if mode == .respond { chat.sessionDidEnd() }
             end()
             status = .idle
             if !overlay.isFlashing { overlay.hide() }
         }
     }
 
+    /// The card for what the session is doing now, or nil once it is over.
+    private var sessionCard: OverlayContent? {
+        switch status {
+        case .listening: .listening
+        case .finishing: .finishing
+        default: nil
+        }
+    }
+
+    /// A sentence ended with nothing to paste: take its partial text off
+    /// the card, unless a result or error is still showing.
+    private func clearLiveText() {
+        guard !overlay.isFlashing, let card = sessionCard else { return }
+        overlay.show(card)
+    }
+
     private func fail(_ message: String) {
         log.error("Dictation failed: \(message, privacy: .public)")
+        if mode == .respond { chat.sessionDidEnd() }
         end()
         status = .error(message)
         overlay.flash(.error(message), for: 4) { nil }
@@ -148,6 +251,7 @@ final class DictationController: ObservableObject {
         session?.cancel()
         session = nil
         sessionID += 1
+        Task { await HostStatus.shared.refresh() }
     }
 
     /// Runs `action` after `delay`, unless another expire() or end() comes first.

@@ -1,0 +1,21 @@
+import Testing
+@testable import OpenVoice
+
+struct AgentChatTests {
+    @Test func failedTurnsAreNotSentAsHistory() {
+        let turns = [AgentTurn(question: "What time is it in Tokyo?", answer: "3 pm."),
+                     AgentTurn(question: "And in Paris?", answer: "Failed: timeout", failed: true),
+                     AgentTurn(question: "Shorter", answer: "(No answer.)", failed: true)]
+        #expect(AgentChat.history(of: turns) == [["role": "user", "content": "What time is it in Tokyo?"],
+                                                 ["role": "assistant", "content": "3 pm."]])
+    }
+
+    @Test func historyKeepsTheLatestTenAnsweredTurns() {
+        let turns = (1...12).map { AgentTurn(question: "q\($0)", answer: "a\($0)") }
+            + [AgentTurn(question: "q13", answer: "Failed: x", failed: true)]
+        let history = AgentChat.history(of: turns)
+        #expect(history.count == 20)
+        #expect(history.first?["content"] == "q3")
+        #expect(history.last?["content"] == "a12")
+    }
+}

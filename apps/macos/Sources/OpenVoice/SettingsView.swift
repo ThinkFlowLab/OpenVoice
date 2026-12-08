@@ -4,6 +4,7 @@ import SwiftUI
 /// rest from the next dictation session.
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.openWindow) private var openWindow
     /// The Host URL being typed: saved on Return or when the field loses
     /// focus, if it is a host URL; one not on this Mac is confirmed first.
     @State private var hostDraft = AppSettings.shared.hostBaseURL
@@ -14,12 +15,34 @@ struct SettingsView: View {
         Form {
             Section(tr("Hotkeys", "热键")) {
                 Picker(tr("Transcribe", "转写"), selection: $settings.transcribeHotkey) {
-                    ForEach(HotkeyOption.allCases) { option in
+                    ForEach(HotkeyOption.allCases.filter { $0 != settings.translateHotkey && $0 != settings.respondHotkey }) { option in
                         Text(option.displayName).tag(option)
                     }
                 }
-                Text(tr("Tap the key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, pasting each one at the cursor, until you tap the same key again (or press Esc) to stop.",
-                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴到光标处，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。"))
+                Picker(tr("Translate", "翻译"), selection: $settings.translateHotkey) {
+                    ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey && $0 != settings.respondHotkey }) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                Picker(tr("Agent", "Agent"), selection: $settings.respondHotkey) {
+                    ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey && $0 != settings.translateHotkey }) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes the raw transcript. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. No two can be set to the same key.",
+                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会直接粘贴原文；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。三个热键不能设成同一个键。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(tr("Translation", "翻译")) {
+                Picker(tr("Translate to", "翻译目标语言"), selection: $settings.targetLanguage) {
+                    ForEach(LanguagePreset.all, id: \.code) { preset in
+                        Text(preset.label).tag(preset.code)
+                    }
+                }
+                Text(tr("The language the Translate hotkey above translates into.",
+                        "上方「翻译」热键会把语音翻译成这个语言。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -79,6 +102,17 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section(tr("Permissions", "权限")) {
+                Button(tr("Check system permissions…", "检查系统权限…")) {
+                    openWindow(id: "onboarding")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                Text(tr("Opens the Microphone / Input Monitoring / Accessibility permission walkthrough.",
+                        "打开麦克风 / 输入监控 / 辅助功能权限引导。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section(tr("Language", "语言")) {
                 Picker(tr("App language", "界面语言"), selection: $settings.appLanguage) {
                     ForEach(AppLanguage.allCases) { language in
@@ -114,9 +148,11 @@ struct SettingsView: View {
     private var hostCaption: String {
         let start = tr("The OpenVoice host (python -m host.sessions; host/workers/start_local.sh starts its model servers).",
                        "OpenVoice host（python -m host.sessions 启动；host/workers/start_local.sh 启动它的模型服务）。")
-        return HostAddress.isLoopback(settings.hostURL)
+        let place = HostAddress.isLoopback(settings.hostURL)
             ? start + " " + tr("It is on this Mac: nothing leaves the device.", "它在本机：数据不出设备。")
             : start + " " + tr("It is not on this Mac: microphone audio is sent to it.", "它不在本机：麦克风音频会发送给它。")
+        return place + " " + tr("See the Model tab for backend status and which models are running.",
+                                "后端状态和当前运行的模型见「模型」标签页。")
     }
 
     /// The field holds a valid host URL other than the one in use.

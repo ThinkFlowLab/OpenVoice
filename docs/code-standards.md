@@ -4,10 +4,10 @@ What every OpenVoice PR carries and what reviewers check before approving. The p
 
 ## Every PR
 
-- **One change, small.** Aim for under 200 changed lines. A larger PR says in its description why it can't be split. A feature built in several steps is a stack of PRs, each based on the one before and titled with its area; reviewers read only its last commit.
+- **One change, small.** Aim for under 200 changed lines. A larger PR explains why it can't be split. For a stacked feature, base each PR on the one before it and title it with its area. Review the full diff between each PR's base and head.
 - **Tests with the code.** Host behaviour is tested in `host/` with the model servers faked (`httpx.MockTransport`), so CI needs no models. A bug fix comes with the test that would have caught it.
 - **Docs with the code, in the same PR:**
-  - an API change updates [reference.md](reference.md) and, for HTTP, [openapi.yaml](openapi.yaml) (CI checks that routes and spec match);
+  - an API change updates [reference.md](reference.md) and, for HTTP, [openapi.yaml](openapi.yaml) (CI checks HTTP methods and paths against the spec and verifies the `/v1/listen` WebSocket);
   - a subsystem change updates its doc in [subsystems/](subsystems/README.md), describing the code as merged, never an API that doesn't exist yet;
   - `README.md` and `README.zh-CN.md` change together (CI checks this). No other doc has a Chinese twin.
 - **Description:** what changes and why, a **Checked:** section saying what was actually run (tests, a live run, on which machine), `Closes #N` for its issue, and `Depends on #N` in a stack.
@@ -19,7 +19,7 @@ What every OpenVoice PR carries and what reviewers check before approving. The p
 - Python 3.12. CI runs `ruff check host --select E9,F` (syntax errors, undefined names, unused imports) and `pytest -q host`.
 - **Fail soft after recognition.** A clean-up, translation or answer that fails returns the transcript with a warning; only recognition failures are errors (reference.md, principle 1).
 - **No content in logs.** Log names, sizes, timings and error types, never audio, transcripts, arguments or tool results.
-- **Nothing leaves the device by default.** Model servers are called without a proxy; anything that reaches the internet is opt-in by an environment variable and documented in reference.md.
+- **Nothing leaves the device by default.** Model routes default to loopback. The host ignores environment proxy settings for model requests (`trust_env=False`). Sending data to an off-device model server, even on a private network, requires the user's opt-in for that stage. Document every off-device data path in the API reference.
 - **Bounded everything.** Queues, caches, uploads and waits have a limit and say what happens at it.
 - Comments say why, not what. A known shortcut is marked `shortcut:` with what it gives up.
 - New dependencies go in `host/requirements.txt` with a reason in the PR. A bundled model needs its licence next to it and a line in `NOTICE` (CI checks this); no recordings and no file over 5 MB in the repository (CI checks both).
@@ -58,7 +58,7 @@ Agents read `AGENTS.md` in every session and the docs when they need them, so ev
 | Check | Job | Where |
 |---|---|---|
 | Lint and tests, models faked | `host` | `.github/workflows/ci.yml` |
-| Every served route is in `openapi.yaml`, and every spec path is served | `host` | `host/sessions/test_contract.py` |
+| HTTP methods and paths match `openapi.yaml`, and `/v1/listen` is the only WebSocket | `host` | `host/sessions/test_contract.py` |
 | `openapi.yaml` is valid | `docs` | `ci.yml` |
 | `README.md` and `README.zh-CN.md` change together | `docs` | `ci.yml` |
 | Links between repository files resolve | `docs` | `ci.yml` (lychee, offline) |

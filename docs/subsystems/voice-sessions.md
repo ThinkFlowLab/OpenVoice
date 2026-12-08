@@ -1,17 +1,40 @@
 # Voice Sessions
 
-Status: Listen milestone, arriving in the host PRs split from #3 (see [reference.md](../reference.md)). Code: `host/sessions/`.
+Status: Listen milestone, on `main`. Code: `host/sessions/app.py`. API: [reference.md](../reference.md) and [openapi.yaml](../openapi.yaml); this doc covers only what they don't: how the pieces fit and why.
 
-One request = one voice session: capture (on the client) → recognize → clean up, translate or respond → return. Over HTTP the host keeps nothing between requests: a respond-mode conversation is carried by the client as `history`. A listening session (`/v1/listen`) holds its conversation on the host for the life of the socket. API: [../reference.md](../reference.md).
+**Owns:** every route a client calls (`/v1/dictate`, `/v1/listen`, `/v1/respond`, `/v1/translate`, `/v1/confirm`, `/v1/health`, `/v1/capabilities`), auth, limits, and the order of the stages below. **Depends on:** [provider-router](provider-router.md) for where each stage goes, [model-workers](model-workers.md) for the servers, [asr-pipeline](asr-pipeline.md), [translation](translation.md), [mcp-tools](mcp-tools.md) and [speaker-labels](speaker-labels.md) for the stages themselves.
 
-| Step | Where | Notes |
-|---|---|---|
-| Capture | client | Push-to-talk (a listening session with `vad: {"model": "off"}`, or one recording), or hands-free: a listening session (`/v1/listen`) where the host runs Silero VAD (`vad.py`), sends live partials and processes each utterance |
-| Decode | `app.decode` | 16 kHz mono PCM16 WAV is read directly (no ffmpeg, about 35 ms saved); other formats go through ffmpeg (pipe only, bounded by `OPENVOICE_MAX_AUDIO_SECONDS`) |
-| Recognize | ASR worker | Accurate or fast route, per request (`speed`); see provider-router.md |
-| Post-process | `app.process` | `transcribe` / `polish` (asr-pipeline.md) / `translate` (translation.md) / `respond` |
-| Return | `/v1/dictate` | JSON, or server-sent events with `?stream=1` (`transcript`, `tool`, `delta`, `final`) |
+## One utterance
 
-- **Limits:** `OPENVOICE_MAX_SESSIONS` concurrent sessions (429 above it), and the audio length cap. Results are kept 10 minutes by `request_id`, so a client can retry safely after a dropped connection.
-- **Respond mode:** the LLM answers the request. With `context.selected_text` it works on that text (rewrite, reply, explain). The answer is streamed. Tools (`host/sessions/tools.py`: weather, Wikipedia) are offered only with `OPENVOICE_TOOLS=1`, because their queries leave the device, and never with selected text. Answers are plain text, since they are typed into other apps.
-- **Interrupt:** a client cancels by closing the connection (the HTTP stream or the `/v1/listen` WebSocket). Nothing is kept.
+`process()` in `app.py` is the single path every mode takes, from HTTP and from `/v1/listen` alike:
+
+1. **Decode** (`decode`): 16 kHz mono PCM16 WAV is read directly (about 35 ms saved); anything else goes through ffmpeg, pipe-only, capped at `OPENVOICE_MAX_AUDIO_SECONDS`.
+2. **Recognize** on the accurate or fast route (`speed`), with dictionary terms as the recognizer's prompt.
+3. **Drop noise** (`noise.py`): a cough or sneeze written as words, sound tags, or an utterance that is only hesitation. `raw` keeps what the recognizer heard; the warning `noise_removed` says something went.
+4. **Mode:** `transcribe` as is, `polish` ([asr-pipeline](asr-pipeline.md)), `translate` ([translation](translation.md)), or `respond` (below).
+5. **Replacements** ("btw" → "by the way") in `transcribe` and `polish`, after clean-up so the model never sees the expansion.
+
+Every stage after recognition fails soft: the transcript comes back with a warning (`polish_failed`, `translate_failed`, `respond_failed`). Only a recognizer failure is an error, and then the client keeps the audio.
+
+## Listening sessions (`/v1/listen`)
+
+The one streaming route (AGENTS.md); push-to-talk is the same socket with `vad: {"model": "off"}`.
+
+- **Endpointing** (`vad.py`): Silero VAD scores each 32 ms chunk and `Segmenter` turns scores into utterances, so typing and music don't start one. `level` (loudness) is kept for comparison only.
+- **Partials:** about every 0.6 s of new speech the growing utterance is recognized again, on the fast route when there is one, one at a time.
+- **Backpressure:** at most `QUEUED_UTTERANCES` (4) utterances wait for recognition; beyond that the host stops reading the socket rather than buffer audio. With voice detection on, an utterance is cut at 30 s (or the audio limit, if lower); with `vad: {"model": "off"}` (push-to-talk) it runs until `stop` or the audio limit.
+- **Conversation:** in respond mode the session keeps the last 20 turns for the life of the socket, so each utterance can be a follow-up; `reset` clears them in order with the utterances before it.
+- **Confirmations by voice:** an utterance while an action waits is first checked for yes or no (`prompts.yes_or_no`); anything else declines the action and is processed as a new request.
+
+## Respond mode
+
+The text model answers the request, or rewrites `context.selected_text`, streaming `delta`s that are only a preview: `final.text` is what to insert. Up to two tool rounds, then an answer without tools. A cut-off answer (`finish_reason: "length"`) is a failure, never inserted. Built-in lookups (`tools.py`: weather, Wikipedia search) are offered only with `OPENVOICE_TOOLS=1`, because the query leaves the device, and never with selected text; MCP tools are covered in [mcp-tools](mcp-tools.md).
+
+## Invariants
+
+- **Never lose what was said** (reference.md, principle 1): `raw` is always returned; later stages fall back to it.
+- **No persistent history.** An HTTP `/v1/dictate` result can be replayed from the in-memory cache for up to 10 minutes by `request_id`. Multipart uploads can use temporary files. See [storage](storage.md) for retention and cleanup.
+- **Logs hold names, sizes, timings and error types, never content.**
+- **Loopback by default.** Without `OPENVOICE_TOKEN` the host refuses to listen beyond `127.0.0.1` and refuses other web pages' origins (DNS rebinding), because any page the user opens can reach localhost.
+- **Interrupt** is closing the connection: an HTTP stream or the socket. The model request is cancelled with it.
+- **Limits:** `OPENVOICE_MAX_SESSIONS` limits concurrent requests or sessions (429 above). The host enforces a request-body byte cap and a 60 s upload timeout (`408 upload_timeout`) as the multipart parser reads the body.

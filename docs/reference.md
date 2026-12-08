@@ -4,22 +4,14 @@ This is the only interface between OpenVoice clients (desktop input method, phon
 
 Machine-readable form of the HTTP part: [`openapi.yaml`](openapi.yaml). The one WebSocket, `/v1/listen`, is specified below only (OpenAPI has no WebSocket type).
 
-**Status:** this is the API of the host in #3, which is being merged in small PRs (#46). Until they land, `main` has no host code. Each part arrives with:
-
-| Part | Arrives with |
-|---|---|
-| Auth, errors, `GET /v1/health`, `GET /v1/capabilities`, `POST /v1/dictate` (`transcribe`), `/v1/listen` (`transcribe`) | the host core PR |
-| `polish` and `translate` modes, `clean_up`, `POST /v1/translate` | the translation and spoken clean-up PR |
-| `respond` mode, `POST /v1/respond`, `?stream=1`, follow-ups, built-in tools | the voice answers PR |
-| `POST /v1/confirm`, `confirm` events, MCP tools | the MCP confirmations PR |
-| speaker fields in `/v1/listen` | the speaker labels PR (Meetings, behind Labs) |
+**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` are a Labs feature until the Meetings milestone. How the host is built behind it: [subsystems/](subsystems/README.md).
 
 ## Principles
 
 1. **Never lose what the user said.** If polishing fails, the host still returns the raw transcript (`text = raw`, plus a warning). If recognition fails, it returns an error, and the app keeps the audio for retry.
 2. **Thin apps.** Prompts, the dictionary merge and model choice live in the host. Apps send audio plus context and insert `text`.
 3. **Context is opt-in.** Every context field is optional. Apps send only what the user allowed (for example, no surrounding text unless the user turned it on).
-4. **No storage by default.** The host keeps no audio or text after the response. Logs hold ids, sizes, timings and error codes, never content.
+4. **No persistent history.** Multipart uploads can use temporary files, and finished `/v1/dictate` results are cached in memory for retries. See [storage](subsystems/storage.md) for retention and cleanup. Logs hold ids, sizes, timings and error codes, never content.
 5. **Versioned and additive.** All paths start with `/v1`. New fields may appear in v0.x; clients ignore unknown fields. A breaking change means `/v2`.
 
 ## Auth
@@ -173,8 +165,8 @@ Response: `200 DictateResult`, or an error as above. This is the whole MVP: reco
 - **Servers:** `OPENVOICE_MCP` names a JSON file in the common `mcpServers` format: stdio `{"command", "args", "env"?, "cwd"?}` or streamable HTTP `{"url", "headers"?}`. See `host/mcp.example.json` and the example server `host/mcp_servers/mac.py`. A server that fails to start is skipped with a warning.
   - Tools keep their own names; when two servers share a name, the later one is called `server__tool`.
   - `GET /v1/capabilities` lists them in `tools.mcp`.
-- **Which tools ask first:** a tool runs straight away if it declares `readOnlyHint`. Any other tool sends a `confirm` event and waits.
-  - Per server, `"confirm"` is `"auto"` (the default, as above) or `"always"` (every tool of that server asks first, read-only or not). There is no way to turn asking off: any other value is ignored with a warning in the host log, and the server keeps `"auto"`.
+- **Which tools ask first:** with `"confirm": "auto"` (the default), the host trusts the server's `readOnlyHint`. A tool marked read-only runs without a prompt. Other tools send a `confirm` event and wait.
+  - Set `"confirm": "always"` to prompt for every call to that server, even if its annotations mark the tool read-only. Unsupported values log a warning and fall back to `"auto"`.
 - **Answering:**
   - `POST /v1/confirm` with `{"id", "approve": true|false}`.
   - In a listening session, `{"type": "confirm", "id", "approve"}`, or simply say yes or no.
@@ -255,7 +247,7 @@ If the connection drops, the utterances not yet answered are lost. Recognition f
 1. Send `start`, the microphone as audio frames, and `stop`.
 2. Handle `ready`, `speech_start`, `partial`, `speech_end`, `final`, `error` and `done`.
 3. Ignore everything else.
-The macOS app in #5 does exactly this.
+The macOS app (`apps/macos`, in review in #109–#117) does exactly this.
 
 **How utterances are found:** voice activity comes from Silero VAD (MIT, bundled, CPU) on 32 ms chunks:
 - speech starts after ~96 ms of speech; ~256 ms of audio from before the start is kept

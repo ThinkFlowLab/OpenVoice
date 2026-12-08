@@ -1,6 +1,6 @@
 # Model Workers
 
-Status: Listen milestone, arriving in the host PRs split from #3 (see [reference.md](../reference.md)). Code: `host/workers/`.
+Status: Listen milestone, on `main`. Code: `host/workers/`. The host reaches these servers through the [provider router](provider-router.md).
 
 Local model servers with OpenAI-compatible APIs. On a Mac they are vLLM with the [vllm-metal](https://github.com/vllm-project/vllm-metal) plugin (MLX); on a GPU server, vLLM. `host/workers/start_local.sh` starts them.
 

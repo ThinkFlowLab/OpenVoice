@@ -15,17 +15,22 @@ struct SettingsView: View {
         Form {
             Section(tr("Hotkeys", "热键")) {
                 Picker(tr("Transcribe", "转写"), selection: $settings.transcribeHotkey) {
-                    ForEach(HotkeyOption.allCases.filter { $0 != settings.translateHotkey }) { option in
+                    ForEach(HotkeyOption.allCases.filter { $0 != settings.translateHotkey && $0 != settings.respondHotkey }) { option in
                         Text(option.displayName).tag(option)
                     }
                 }
                 Picker(tr("Translate", "翻译"), selection: $settings.translateHotkey) {
-                    ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey }) { option in
+                    ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey && $0 != settings.respondHotkey }) { option in
                         Text(option.displayName).tag(option)
                     }
                 }
-                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes the raw transcript. Translate always translates it (see below) before pasting. The two can't be set to the same key.",
-                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会直接粘贴原文；翻译会先翻译（见下方目标语言）再粘贴。两个热键不能设成同一个键。"))
+                Picker(tr("Agent", "Agent"), selection: $settings.respondHotkey) {
+                    ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey && $0 != settings.translateHotkey }) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes the raw transcript. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. No two can be set to the same key.",
+                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会直接粘贴原文；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。三个热键不能设成同一个键。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

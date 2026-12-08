@@ -9,11 +9,17 @@ struct HistoryEntry: Identifiable, Codable {
     var mode: DictationMode?
     /// Translate's translation, which is what was pasted.
     var translation: String?
+    /// Agent's answer to `text`.
+    var answer: String?
+
+    /// What came of `text`, shown under it and copied: the translation or
+    /// the answer.
+    var output: String? { translation ?? answer }
 }
 
-/// Every pasted sentence, newest first, when AppSettings.keepHistory is on:
-/// kept on this Mac only, in ~/Library/Application Support/OpenVoice/
-/// history.json, the latest 200. The file is left out of Time Machine
+/// Every pasted sentence and Agent exchange, newest first, when
+/// AppSettings.keepHistory is on: kept on this Mac only, in
+/// ~/Library/Application Support/OpenVoice/history.json, the latest 200. The file is left out of Time Machine
 /// backups, so Clear leaves no copy behind.
 @MainActor
 final class History: ObservableObject {
@@ -44,9 +50,9 @@ final class History: ObservableObject {
         }
     }
 
-    func add(_ text: String, mode: DictationMode, translation: String? = nil) {
+    func add(_ text: String, mode: DictationMode, translation: String? = nil, answer: String? = nil) {
         guard AppSettings.shared.keepHistory else { return }
-        entries.insert(HistoryEntry(id: UUID(), date: .now, text: text, mode: mode, translation: translation), at: 0)
+        entries.insert(HistoryEntry(id: UUID(), date: .now, text: text, mode: mode, translation: translation, answer: answer), at: 0)
         entries = Array(entries.prefix(Self.maxEntries))
         save()
     }

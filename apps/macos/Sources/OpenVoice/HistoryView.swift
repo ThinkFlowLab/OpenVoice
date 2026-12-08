@@ -62,7 +62,7 @@ struct HistoryView: View {
                 ContentUnavailableView(
                     tr("No history yet", "暂无历史记录"),
                     systemImage: "clock.arrow.circlepath",
-                    description: Text(tr("Transcribe or translate something and it'll show up here.", "转写或翻译后，结果会出现在这里。"))
+                    description: Text(tr("Transcribe, translate or ask Agent something and it'll show up here.", "转写、翻译或向 Agent 提问后，结果会出现在这里。"))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -114,8 +114,8 @@ private struct HistoryRow: View {
                 .font(.body)
                 .lineLimit(isExpanded ? nil : 2)
                 .textSelection(.enabled)
-            if let translation = entry.translation, !translation.isEmpty {
-                Text("→ \(translation)")
+            if let output = entry.output, !output.isEmpty {
+                Text("→ \(output)")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(isExpanded ? nil : 2)
@@ -134,7 +134,7 @@ private struct HistoryRow: View {
     private func copyToClipboard() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(entry.translation ?? entry.text, forType: .string)
+        pasteboard.setString(entry.output ?? entry.text, forType: .string)
         withAnimation(.easeInOut(duration: 0.1)) {
             justCopied = true
         }

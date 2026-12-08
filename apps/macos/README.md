@@ -15,22 +15,34 @@ menu show the state and any error.
 Tap Left Command instead to translate: each sentence is translated into the
 target language (Settings → Translation, English by default) and the
 translation is pasted. If the host can't translate a sentence, nothing
-is pasted: the card shows what was heard. While one is listening, the
-other key does nothing.
+is pasted: the card shows what was heard.
+
+Tap Left Control to ask Agent (the host's respond mode): it answers each
+question in the Agent window, streaming the answer as it is written, and
+pastes nothing. The window keeps this run's exchanges until Clear, and each
+session sends the latest ten answered ones as `options.history`, so a
+question can follow up on an earlier one ("shorter", "now in Chinese").
+Clear during a session makes the host forget too. One question at a
+time: wait for an answer before asking the next. An action that needs your
+OK (MCP tools, when the host has them) shows in the window: say yes or no,
+or click Allow or Decline.
+
+While one mode is listening, the other keys do nothing.
 
 The OpenVoice window (menu bar → Settings…) has a tab for each area:
 
 - **Vocabulary**: names and jargon the speech model should expect, sent as
   `options.dictionary`.
 - **History**: off until **Keep history** is turned on. Then what was
-  pasted, newest first; click an entry to expand it, or copy it. It stays
-  on this Mac, in `~/Library/Application Support/OpenVoice/history.json`
-  (the latest 200), left out of Time Machine backups; Clear, or turning
-  it off, deletes it. The menu shows the latest five under Recent.
+  pasted, and Agent's exchanges, newest first; click an entry to expand
+  it, or copy it. It stays on this Mac, in
+  `~/Library/Application Support/OpenVoice/history.json` (the latest 200),
+  left out of Time Machine backups; Clear, or turning it off, deletes it.
+  The menu shows the latest five under Recent.
 - **Model**: the speech model's speed, sent as `options.speed` (Fast, the
   host's smaller model, only while it answers), and whether each of the
   host's models answers.
-- **Settings**: the two hotkeys, the target language, how long a pause
+- **Settings**: the three hotkeys, the target language, how long a pause
   ends a sentence, the host URL, the permissions walkthrough and the app's
   language.
 

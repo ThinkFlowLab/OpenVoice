@@ -51,6 +51,13 @@ private final class SlowHost: @unchecked Sendable {
 }
 
 struct HostListenSessionTests {
+    @Test func confirmActionLabel() {
+        let event: [String: Any] = ["label": "mac: create_reminder", "name": "create_reminder",
+                                    "arguments": ["title": "Call Ali", "due": "15:00"]]
+        #expect(HostListenSession.actionLabel(event) == "mac: create_reminder (due: 15:00, title: Call Ali)")
+        #expect(HostListenSession.actionLabel(["name": "now"]) == "now")
+    }
+
     /// Audio from before the handshake finishes reaches the host after
     /// `start`, in order, so the first word isn't lost.
     @Test func audioBeforeHandshakeIsSentAfterStart() async throws {

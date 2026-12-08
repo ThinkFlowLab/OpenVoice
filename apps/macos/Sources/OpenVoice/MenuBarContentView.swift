@@ -47,8 +47,8 @@ struct MenuBarContentView: View {
                                 Text(entry.text)
                                     .font(.caption)
                                     .fixedSize(horizontal: false, vertical: true)
-                                if let translation = entry.translation, !translation.isEmpty {
-                                    Text("→ \(translation)")
+                                if let output = entry.output, !output.isEmpty {
+                                    Text("→ \(output)")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -97,6 +97,8 @@ struct MenuBarContentView: View {
                           key: settings.transcribeHotkey.displayName)
                 hotkeyRow(icon: DictationMode.translate.iconName, mode: DictationMode.translate.label,
                           key: settings.translateHotkey.displayName)
+                hotkeyRow(icon: DictationMode.respond.iconName, mode: DictationMode.respond.label,
+                          key: settings.respondHotkey.displayName)
             }
         case .listening:
             Text(tr("Listening… (tap the hotkey again to stop)", "正在聆听…（再按一次热键可停止）"))

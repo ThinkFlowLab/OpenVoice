@@ -71,6 +71,11 @@ final class AppSettings: ObservableObject {
 
     /// What Translate translates into: an `output_language` code from
     /// LanguagePreset.
+    /// The key that starts and stops Agent. Left Control by default.
+    @Published var respondHotkey: HotkeyOption {
+        didSet { UserDefaults.standard.set(respondHotkey.rawValue, forKey: Keys.respondHotkey) }
+    }
+
     @Published var targetLanguage: String {
         didSet { UserDefaults.standard.set(targetLanguage, forKey: Keys.targetLanguage) }
     }
@@ -108,6 +113,7 @@ final class AppSettings: ObservableObject {
         static let approvedRemoteHost = "approvedRemoteHost"
         static let transcribeHotkey = "transcribeHotkey"
         static let translateHotkey = "translateHotkey"
+        static let respondHotkey = "respondHotkey"
         static let targetLanguage = "outputLanguage"
         static let endSilenceMs = "endSilenceMs"
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
@@ -121,9 +127,12 @@ final class AppSettings: ObservableObject {
         hostBaseURL = defaults.string(forKey: Keys.hostBaseURL) ?? Self.defaultHostBaseURL
         approvedRemoteHost = defaults.string(forKey: Keys.approvedRemoteHost)
         let transcribe = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
+        let translate = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.translateHotkey) ?? "") ?? .leftCommand,
+                                  taken: [transcribe])
         transcribeHotkey = transcribe
-        translateHotkey = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.translateHotkey) ?? "") ?? .leftCommand,
-                                    taken: [transcribe])
+        translateHotkey = translate
+        respondHotkey = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.respondHotkey) ?? "") ?? .leftControl,
+                                  taken: [transcribe, translate])
         targetLanguage = defaults.string(forKey: Keys.targetLanguage) ?? LanguagePreset.defaultCode
         let stored = defaults.object(forKey: Keys.endSilenceMs) as? Int ?? Self.defaultEndSilenceMs
         endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)

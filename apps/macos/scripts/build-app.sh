@@ -6,7 +6,8 @@
 # OPENVOICE_SIGN_IDENTITY names a code-signing certificate; ad-hoc otherwise.
 # OPENVOICE_VERSION and OPENVOICE_BUILD set the bundle's version (release.sh
 # passes 0.1.N and N); 0.1.0 and 1 otherwise. OPENVOICE_WITH_HOST=1 puts the
-# host inside (scripts/bundle-host.sh), OPENVOICE_HARDENED=1 signs with the
+# host inside (scripts/bundle-host.sh), OPENVOICE_WITH_RUNTIME=1 also the
+# model runtime (scripts/bundle-runtime.sh), OPENVOICE_HARDENED=1 signs with the
 # hardened runtime and a timestamp, as notarization needs; release.sh sets
 # both as needed.
 set -euo pipefail
@@ -93,8 +94,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if [ "${OPENVOICE_WITH_HOST:-0}" = 1 ]; then
+if [ "${OPENVOICE_WITH_HOST:-0}" = 1 ] || [ "${OPENVOICE_WITH_RUNTIME:-0}" = 1 ]; then
     ./scripts/bundle-host.sh "$APP_BUNDLE"
+fi
+if [ "${OPENVOICE_WITH_RUNTIME:-0}" = 1 ]; then
+    ./scripts/bundle-runtime.sh "$APP_BUNDLE"
 fi
 
 # macOS keeps permission grants per signature. --identifier pins the

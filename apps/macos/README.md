@@ -110,14 +110,26 @@ cd apps/macos
 builds a release into `.build/OpenVoice-0.1.N-arm64.dmg`, N the number of
 commits up to HEAD (every commit on `main` is release `0.1.N`), and checks it
 with `scripts/release-verify.sh`: the app and an Applications link, the
-version, Apple silicon, a valid signature, and a host inside that starts.
+version, Apple silicon, a valid signature, a host inside that starts and
+a runtime that finds vllm-metal.
 
 A release carries the host (`scripts/bundle-host.sh`, needs
 [uv](https://docs.astral.sh/uv/)): a standalone Python with
 `host/requirements.txt` and the host's sources, in
 `Contents/Resources/host`, about 230 MB (55 MB in the disk image). Python
-and the packages are downloaded once into `.build/host-cache`. For a
-development build with the host: `OPENVOICE_WITH_HOST=1 ./scripts/build-app.sh`.
+and the packages are downloaded once into `.build/host-cache`.
+
+It also carries the model runtime (`scripts/bundle-runtime.sh`): vLLM's
+macOS wheel and vllm-metal's release wheel, pinned in the script, with what
+they need as released before a fixed date, in
+`Contents/Resources/runtime` on the host's Python, about 2.3 GB. The disk
+image is then about 500 MB. Compressing it takes most of a release build,
+about 7 minutes (lzma, for the smallest download); signing the runtime's
+binaries takes under a minute. Downloaded once into
+`.build/runtime-cache`.
+
+For a development build with the host: `OPENVOICE_WITH_HOST=1
+./scripts/build-app.sh`; with the runtime too: `OPENVOICE_WITH_RUNTIME=1`.
 
 A release is signed with `OPENVOICE_SIGN_IDENTITY` (below), ad hoc without
 one. With a Developer ID and `OPENVOICE_NOTARY_PROFILE`, a `notarytool`

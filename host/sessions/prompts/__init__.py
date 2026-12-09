@@ -203,6 +203,30 @@ def only_deleted(raw, candidate):
     return bool(after) and added <= len(after) // 10 and 0.3 * len(before) <= len(after) <= len(before)
 
 
+def without_repeats(ws, keep):
+    """`ws` with each run of 1-3 words said twice or more in a row ("这个这个这个", "I don't, I don't") kept once
+    (keep=True) or, when said 3 times or more, left out (keep=False); keep=None leaves `ws` as it is. Clean-up may
+    do either: a stutter keeps one copy, a filler such as 这个这个这个 none. A run said only twice always keeps one
+    copy: it may be a word, such as 妈妈, 常常 or "very very", which the edit must not drop."""
+    if keep is None:
+        return ws
+    out, i = [], 0
+    while i < len(ws):
+        for n in (3, 2, 1):
+            run = ws[i:i + n]
+            if len(run) == n and ws[i + n:i + 2 * n] == run:
+                start = i
+                i += n
+                while ws[i:i + n] == run:
+                    i += n
+                out += run if keep or (i - start) // n < 3 else []
+                break
+        else:
+            out.append(ws[i])
+            i += 1
+    return out
+
+
 def accepted(raw, candidate, dictionary=()):
     """Whether the clean-up model's edit may replace the transcript. A spoken self-correction may delete words but
     not add any or flip the meaning; a dictated question must stay the same question (the model sometimes answers
@@ -227,13 +251,14 @@ def accepted(raw, candidate, dictionary=()):
         # A question may lose hesitation or gain punctuation, never acquire an answer.
         fillers = {"um", "uh", "erm", "hmm", "ah", "呃", "嗯"}
 
-        def kept(ws):  # without fillers and stutters ("the, uh, the train")
-            ws = [w for w in ws if w not in fillers]
-            return [w for i, w in enumerate(ws) if not i or w != ws[i - 1]]
-        return (kept(before) == kept(after)
+        def kept(ws, keep):  # without fillers and repeats ("the, uh, the train", "这个这个这个这种情况")
+            return without_repeats([w for w in ws if w not in fillers], keep)
+        return (any(kept(before, keep) == kept(after, keep) for keep in (True, False))
                 and (not raw.rstrip().endswith(("?", "？")) or candidate.rstrip().endswith(("?", "？"))))
-    # Catches unrelated completions even when the recogniser left out the question mark.
-    return bool(after) and SequenceMatcher(None, before, after).ratio() >= 0.70
+    # Catches unrelated completions even when the recogniser left out the question mark. Repeats count once, or not
+    # at all, on both sides: dropping "这个这个这个" from a short sentence is no drift.
+    return bool(after) and any(SequenceMatcher(None, without_repeats(before, keep), without_repeats(after, keep)).ratio()
+                               >= 0.70 for keep in (None, True, False))
 
 
 # Target languages for translate (Hy-MT2's documented set, by name, so any chat model can follow the prompt too).

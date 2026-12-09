@@ -70,17 +70,27 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
 
+    /// The host's mode for `mode`. Transcribe with clean-up is the host's
+    /// `polish`: fillers, stutters and spoken self-corrections are removed,
+    /// and the text model runs only for a sentence that has one, so a clean
+    /// sentence is pasted as fast as without. Without clean-up it is
+    /// `transcribe`, the words as recognized.
+    nonisolated static func hostMode(_ mode: DictationMode, cleanUp: Bool) -> String {
+        mode == .transcribe && cleanUp ? "polish" : mode.rawValue
+    }
+
     /// Connects at once; `ready` follows when the host accepted the session.
     /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
     /// `dictionary`: words the speech model should expect (at most 500).
     /// `speed`: accurate or fast. `outputLanguage`: what translate mode
     /// translates into. `history`: Agent's earlier exchanges, as
     /// `{role, content}` (at most 20), so a question can follow up on them.
+    /// `cleanUp`: Transcribe asks for the host's clean-up (see hostMode).
     init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, endSilenceMs: Int,
-         dictionary: [String], speed: String, history: [[String: String]] = [],
+         dictionary: [String], speed: String, cleanUp: Bool, history: [[String: String]] = [],
          onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
-        var options: [String: Any] = ["mode": mode.rawValue, "language": "auto", "speed": speed]
+        var options: [String: Any] = ["mode": Self.hostMode(mode, cleanUp: cleanUp), "language": "auto", "speed": speed]
         if let outputLanguage {
             options["output_language"] = outputLanguage
         }

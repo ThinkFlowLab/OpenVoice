@@ -79,6 +79,13 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
     }
 
+    /// Whether Transcribe pastes what was said cleaned up (fillers,
+    /// stutters and self-corrections removed) or word for word. On by
+    /// default: clean-up is what Listen promises.
+    @Published var cleanUp: Bool {
+        didSet { UserDefaults.standard.set(cleanUp, forKey: Keys.cleanUp) }
+    }
+
     /// Used only when the host has the fast model (HostStatus.fastAvailable).
     @Published var speechSpeed: SpeechSpeed {
         didSet { UserDefaults.standard.set(speechSpeed.rawValue, forKey: Keys.speechSpeed) }
@@ -98,6 +105,7 @@ final class AppSettings: ObservableObject {
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
         static let keepHistory = "keepHistory"
         static let speechSpeed = "speechSpeed"
+        static let cleanUp = "cleanUp"
     }
 
     private init() {
@@ -115,6 +123,7 @@ final class AppSettings: ObservableObject {
         endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
         hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
         keepHistory = defaults.bool(forKey: Keys.keepHistory)
+        cleanUp = defaults.object(forKey: Keys.cleanUp) as? Bool ?? true
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
     }
 

@@ -58,13 +58,22 @@ struct HostListenSessionTests {
         #expect(HostListenSession.actionLabel(["name": "now"]) == "now")
     }
 
+    /// Clean-up turns Transcribe into the host's polish; it never changes
+    /// Translate or Agent.
+    @Test func cleanUpAsksForPolish() {
+        #expect(HostListenSession.hostMode(.transcribe, cleanUp: true) == "polish")
+        #expect(HostListenSession.hostMode(.transcribe, cleanUp: false) == "transcribe")
+        #expect(HostListenSession.hostMode(.translate, cleanUp: true) == "translate")
+        #expect(HostListenSession.hostMode(.respond, cleanUp: true) == "respond")
+    }
+
     /// Audio from before the handshake finishes reaches the host after
     /// `start`, in order, so the first word isn't lost.
     @Test func audioBeforeHandshakeIsSentAfterStart() async throws {
         let host = try SlowHost(delay: 0.5)
         let port = try await host.start()
         let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!, mode: .transcribe, outputLanguage: nil,
-                                        endSilenceMs: 512, dictionary: [], speed: "accurate") { _ in }
+                                        endSilenceMs: 512, dictionary: [], speed: "accurate", cleanUp: true) { _ in }
         let chunks = (1...3).map { Data(repeating: UInt8($0), count: 3200) }
         for chunk in chunks { session.sendAudio(chunk) }
 
@@ -79,6 +88,7 @@ struct HostListenSessionTests {
         try #require(received.count == 4)
         guard case .text(let start) = received[0] else { Issue.record("first message isn't start"); return }
         #expect(start.contains("\"type\":\"start\""))
+        #expect(start.contains("\"mode\":\"polish\""))
         #expect(Array(received.dropFirst()) == chunks.map { .data($0) })
     }
 }

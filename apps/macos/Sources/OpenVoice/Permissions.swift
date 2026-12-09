@@ -71,6 +71,7 @@ final class Permissions: ObservableObject {
             _ = CGRequestListenEventAccess()
         } else {
             openSettings("Privacy_ListenEvent")
+            DragHelper.show(tr("Input Monitoring", "输入监控"), granted: \.inputMonitoring)
         }
     }
 
@@ -96,6 +97,7 @@ final class Permissions: ObservableObject {
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         } else {
             openSettings("Privacy_Accessibility")
+            DragHelper.show(tr("Accessibility", "辅助功能"), granted: \.accessibility)
         }
     }
 

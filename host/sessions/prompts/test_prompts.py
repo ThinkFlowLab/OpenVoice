@@ -142,6 +142,19 @@ def test_guard_lets_a_correction_delete_but_not_add(raw, edit, ok):
     assert accepted(raw, edit) is ok
 
 
+@pytest.mark.parametrize("raw,edit,ok", [
+    # Recorded with Qwen3-4B: a repeated 这个 removed, which the guard used to refuse.
+    ("这个这个这个这种情况怎么处理。", "这种情况怎么处理。", True),  # a question
+    ("这个这个这个。我们明天开会。", "我们明天开会。", True),  # a short sentence
+    ("我们这个这个这个项目下周上线。", "我们这个项目下周上线。", True),
+    ("I I think so.", "I think so.", True),
+    ("这个这个这个这种情况怎么处理。", "这种情况可以先联系客服处理。", False),  # an answer
+    ("这个这个这个。我们明天开会。", "好的，我会准时参加明天的会议。", False),  # a reply, not the dictation
+])
+def test_guard_lets_repeats_go(raw, edit, ok):
+    assert accepted(raw, edit) is ok
+
+
 @pytest.mark.parametrize("text,out", [
     ("Btw, send it asap.", "By the way, send it ASAP."),
     ("请发到我的邮箱。", "请发到sam@example.com。"),

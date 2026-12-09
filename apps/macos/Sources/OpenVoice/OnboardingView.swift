@@ -3,7 +3,8 @@ import SwiftUI
 /// Shown automatically on first launch (see OpenVoiceApp's MenuBarIcon),
 /// and again from Settings → Permissions in case one is revoked later.
 /// Checks every second while open, so granting a permission in System
-/// Settings and coming back updates the dots without a relaunch.
+/// Settings and coming back updates the dots; Input Monitoring only after
+/// OpenVoice reopens, which it offers.
 struct OnboardingView: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var settings = AppSettings.shared
@@ -30,6 +31,17 @@ struct OnboardingView: View {
                 granted: permissions.inputMonitoring,
                 action: permissions.requestInputMonitoring
             )
+            if !permissions.inputMonitoring && permissions.inputMonitoringRequested {
+                HStack {
+                    Text(tr("Turned it on in System Settings? OpenVoice has to reopen before macOS lets it use Input Monitoring.",
+                            "已经在系统设置里打开了？OpenVoice 需要重新打开，macOS 才会让它使用输入监控。"))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button(tr("Reopen OpenVoice", "重新打开 OpenVoice"), action: permissions.reopen)
+                }
+                .padding(.leading, 22)
+            }
             PermissionRow(
                 title: tr("Accessibility", "辅助功能"),
                 detail: tr("Lets the app paste the result at your cursor.", "让应用能把结果粘贴到光标所在位置。"),

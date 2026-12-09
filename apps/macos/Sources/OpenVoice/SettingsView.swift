@@ -130,7 +130,8 @@ struct SettingsView: View {
         case .starting: (tr("Loading the model…", "正在加载模型…"), .secondary)
         case .running: (tr("Running", "运行中"), .green)
         case .external: (tr("Already running", "已在运行"), .green)
-        case .notDownloaded: (tr("Not downloaded", "未下载"), .orange)
+        case .notDownloaded: (tr("Not downloaded: Model tab", "未下载：见「模型」标签页"), .orange)
+        case .downloading: (tr("Downloading…", "正在下载…"), .secondary)
         case .installing: (tr("Installing…", "正在安装…"), .secondary)
         case .failed(let why): (tr("Couldn't start: ", "无法启动：") + why, .red)
         }

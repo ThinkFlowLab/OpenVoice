@@ -202,15 +202,9 @@ there is nothing else to install. It isn't released yet (#142): builds will be o
 1. **Download** `OpenVoice-0.1.N-arm64.dmg` from Releases, open it and drag **OpenVoice** to **Applications**.
 2. **Open OpenVoice.** Until releases are notarized, macOS blocks it the first time: open System Settings → Privacy &
    Security and click **Open Anyway**. Then allow the microphone, Input Monitoring and Accessibility in the walkthrough.
-3. **Download the models** once in Terminal (about 7 GB, needs [uv](https://docs.astral.sh/uv/)), then quit and
-   reopen OpenVoice. The app doesn't download them itself yet.
-
-   ```bash
-   uvx --from huggingface_hub hf download Qwen/Qwen3-ASR-1.7B
-   uvx --from huggingface_hub hf download mlx-community/Qwen3-4B-Instruct-2507-4bit
-   ```
-
-4. Optional: for faster transcription, open the OpenVoice window's **Model** tab and click **Install Fast Model**
+3. **Download the models**: open the OpenVoice window's **Model** tab and click **Download** next to the speech model
+   (4.7 GB) and the text model (2.3 GB). Each starts as soon as it is downloaded.
+4. Optional: for faster transcription, click **Install Fast Model** in the same tab
    (about a minute; built on the Mac from the speech model, 2.1 GB).
 5. **Tap Left Option** in any app and speak: each sentence is pasted at the cursor. Tap it again, or press Esc, to stop.
 

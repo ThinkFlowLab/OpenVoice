@@ -179,6 +179,12 @@ macOS app 内置了主机和模型运行时（[vllm-metal](https://github.com/vl
 
 API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host` 运行测试。
 
+## 社区
+
+加入 OpenVoice 开发者交流群，微信扫码：
+
+<img src="docs/assets/openvoice-dev-group-wechat-qr.png" alt="OpenVoice 开发者交流群" width="300">
+
 ## 文档
 
 - `docs/product-definition.zh-CN.md` — 产品定义、目标人群、整体架构与开发路标（English: `docs/product-definition.md`）

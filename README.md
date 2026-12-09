@@ -247,6 +247,12 @@ Optional, all off by default:
 
 `docs/reference.md` has the API and every setting; `.venv/bin/python -m pytest -q host` runs the tests.
 
+## Community
+
+Join the OpenVoice developer group on WeChat — scan the QR code:
+
+<img src="docs/assets/openvoice-dev-group-wechat-qr.png" alt="OpenVoice developer group on WeChat" width="300">
+
 ## Docs
 
 - `docs/product-definition.md` — product definition, target users, architecture, roadmap (中文: `docs/product-definition.zh-CN.md`)

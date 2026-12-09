@@ -35,6 +35,13 @@ struct AgentChatView: View {
                                     .foregroundStyle(.secondary)
                                 line("person.fill", turn.question, iconStyle: .secondary)
                                 line("sparkles", turn.answer, iconStyle: Color.accentColor)
+                                if !turn.notes.isEmpty {
+                                    line("doc.text", tr("From your notes: ", "来自你的笔记：")
+                                         + turn.notes.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "),
+                                         iconStyle: .secondary, textStyle: .secondary)
+                                        .font(.caption)
+                                        .help(turn.notes.joined(separator: "\n"))
+                                }
                             }
                         }
                         draft

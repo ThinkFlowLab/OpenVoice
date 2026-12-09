@@ -123,8 +123,8 @@ struct SettingsView: View {
                 }
             }
         }
-        Text(tr("Everything runs on this Mac, inside OpenVoice: nothing leaves the device. A server already running on its port, such as one started with host/workers/start_local.sh, is used instead.",
-                "全部在本机运行，内置于 OpenVoice：数据不出设备。如果某个端口上已经有服务在运行（比如用 host/workers/start_local.sh 启动的），就直接使用它。"))
+        Text(tr("Everything runs on this Mac, inside OpenVoice: nothing leaves the device, unless you turn on web lookups in Notes & Tools. A server already running on its port, such as one started with host/workers/start_local.sh, is used instead.",
+                "全部在本机运行，内置于 OpenVoice：数据不出设备（除非你在「笔记与工具」中开启网络查询）。如果某个端口上已经有服务在运行（比如用 host/workers/start_local.sh 启动的），就直接使用它。"))
             .font(.caption)
             .foregroundStyle(.secondary)
     }

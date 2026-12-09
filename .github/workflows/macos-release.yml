@@ -1,0 +1,151 @@
+# Builds the macOS app's disk image with apps/macos/scripts/release.sh (#142):
+# the app with its host and vllm-metal inside, signed ad hoc, checked by
+# release-verify.sh. Version 0.1.N, N the number of commits up to the commit
+# built, as on a Mac.
+#
+# - A tag macos-v0.1.N: a draft pre-release with the disk image and its
+#   SHA-256. The tag must name the version of the commit it points at.
+# - A pull request that changes the release path, or a run by hand: the disk
+#   image is an artifact of the run, kept 14 days.
+#
+# Not notarized yet: macOS blocks the downloaded app on first open (System
+# Settings → Privacy & Security → Open Anyway).
+name: macOS release
+
+on:
+  push:
+    tags: ["macos-v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/macos-release.yml"
+      - "apps/macos/scripts/**"
+      - "apps/macos/Package.swift"
+  workflow_dispatch:
+
+concurrency:
+  group: macos-release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # macOS 27 with Xcode 27: from the macOS 27 SDK on, SwiftUI's @State is a macro whose plugin ships with Xcode.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    # The build runs third-party code (uv, pip packages, wheels), so it gets no write token.
+    permissions:
+      contents: read
+    env:
+      IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/macos-v') }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: apps/macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The version counts the commits up to HEAD.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          # The uv the bundle scripts were last checked with; a newer one may lay out its Pythons differently.
+          version: "0.13.13"
+
+      - name: Tests
+        run: swift test
+
+      - name: Version
+        id: version
+        run: |
+          set -euo pipefail
+          version="0.1.$(git rev-list --count HEAD)"
+          if [[ "$IS_RELEASE" == "true" && "$GITHUB_REF_NAME" != "macos-v$version" ]]; then
+            echo "::error::$GITHUB_REF_NAME points at a commit of version $version: tag it macos-v$version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Python and the host's packages (about 230 MB) and the runtime (about 1.8 GB).
+      - name: Restore the host and runtime
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/macos/.build/host-cache
+            apps/macos/.build/runtime-cache
+          key: macos-bundle-${{ hashFiles('host/requirements.txt', 'apps/macos/scripts/bundle-host.sh', 'apps/macos/scripts/bundle-runtime.sh') }}
+
+      - name: Build and check the disk image
+        run: ./scripts/release.sh
+
+      - name: Collect the disk image
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/artifacts"
+          name="OpenVoice-$VERSION-arm64.dmg"
+          mkdir -p "$out"
+          cp ".build/$name" "$out/"
+          # The SHA-256 file names the disk image, not a local path, so shasum -c works after a download.
+          (cd "$out" && shasum -a 256 "$name" > "$name.sha256")
+          echo "ARTIFACTS_DIR=$out" >> "$GITHUB_ENV"
+          ls -l "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenVoice-macos
+          path: ${{ env.ARTIFACTS_DIR }}/*
+          if-no-files-found: error
+          retention-days: 14
+          # The disk image is already compressed.
+          compression-level: 0
+
+  release:
+    # Only a tag publishes, and only this job, which runs no build code, can write.
+    if: startsWith(github.ref, 'refs/tags/macos-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenVoice-macos
+          path: artifacts
+
+      - name: Create the draft pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd artifacts && sha256sum -c ./*.sha256)
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<NOTES
+          ### Requirements
+
+          - A Mac with Apple silicon and macOS 14 or later; 16 GB of memory for the speech and text models.
+
+          ### Install
+
+          1. Open OpenVoice-$VERSION-arm64.dmg and drag OpenVoice to Applications.
+          2. This build is not notarized yet: on first open, macOS blocks it. Open System Settings → Privacy & Security and click Open Anyway. Then allow the microphone, Input Monitoring and Accessibility in the walkthrough.
+          3. In the OpenVoice window's Model tab, click Download next to the speech model (4.7 GB) and the text model (2.3 GB).
+          4. Optional: click Install Fast Model in the same tab for faster transcription.
+
+          ### Known limits
+
+          - Signed ad hoc: macOS asks for the permissions again after each update.
+
+          ### Build
+
+          - Built from $GITHUB_SHA by the macOS release workflow. The SHA-256 checksum is attached.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag \
+            --title "OpenVoice for macOS $VERSION" --notes-file "$notes" artifacts/*

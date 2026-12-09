@@ -6,7 +6,7 @@
 | --- | --- |
 | Product | OpenVoice |
 | Positioning | Open-source voice input method and voice sprite: local-first, starting as a voice input method on macOS and growing milestone by milestone toward full-duplex conversation |
-| Foundation | **Powered by vLLM-Omni**, the planned runtime for Speak and Converse. Listen runs on vLLM (vllm-metal on a Mac) today and does not need it |
+| Foundation | **Powered by vLLM/vLLM-Omni**: Listen runs on vLLM (vllm-metal on a Mac) today; vLLM-Omni is the planned runtime for Speak and Converse |
 | First milestone: Listen | A voice input method, on macOS first: voice input, filler clean-up, real-time translation (multilingual; Chinese → English is the primary evaluated direction), summary and a local knowledge base |
 
 ---
@@ -115,7 +115,7 @@ Later milestones grow the input method into a voice sprite: Meetings (meetings a
 
 ### 4.1 Layers and Ownership
 
-![OpenVoice architecture: endpoints stream to an on-device Personal Host with voice processing, context and memory, and agent orchestration layers; inference runs locally on vLLM-Omni by default, and cloud inference needs per-stage consent](architecture-overview.svg)
+![OpenVoice architecture: endpoints stream to an on-device Personal Host with voice processing, context and memory, and agent orchestration layers; inference runs locally on vLLM/vLLM-Omni by default, and cloud inference needs per-stage consent](architecture-overview.svg)
 
 | Layer | Responsibilities and state |
 | --- | --- |
@@ -138,7 +138,7 @@ See the [subsystem map](subsystems/README.md) for ownership.
 | **TTS** speech synthesis | Speak | Text + tone → audio stream | Expressive reading and spoken answers, with a personal voice | CosyVoice, Kokoro, etc. | Local inference service | Naturalness, misreading rate, first-packet latency |
 | **Embedding** | Remember | Text → vector | Indexes and retrieves the local knowledge base to give the LLM personal context | bge-m3, etc. | Local inference service | Retrieval recall |
 
-> Candidates are evaluated in the milestone that first needs them, starting with ASR and translation; models already supported by vLLM-Omni come first. Before locking in, check each model's license allows open-source distribution and commercial use.
+> Candidates are evaluated in the milestone that first needs them, starting with ASR and translation; models already supported by vLLM or vLLM-Omni come first. Before locking in, check each model's license allows open-source distribution and commercial use.
 
 **How personalization reaches the models**: the personal lexicon serves as both ASR hotwords and the LLM glossary; the voice profile drives ASR accent adaptation and the TTS voice; the knowledge base is retrieved through Embedding and passed to the LLM as context. All three stay on the device, and tasks that touch private knowledge are forced onto local inference.
 

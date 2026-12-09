@@ -9,7 +9,7 @@ host/workers/start_local.sh          # local models (see subsystems/model-worker
 python -m host.sessions             # the host on 127.0.0.1:8765
 ```
 
-Install `host/requirements.txt` first (root `README.md`, "Run the host").
+Install `host/requirements.txt` first (root `README.md`, "Quick Start" → "Run from source").
 
 ## Find the host
 

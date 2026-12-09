@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>开源语音输入法与语音精灵，Powered by vLLM-Omni。</b></p>
+<p align="center"><b>开源语音输入法与语音精灵，Powered by vLLM/vLLM-Omni。</b></p>
 
 <p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
 
@@ -20,15 +20,79 @@ Local First：语音偏好与知识库存在本地，不上传云端；
   <a href="docs/architecture-overview.zh-CN.svg">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-overview-dark.zh-CN.svg">
-      <img alt="OpenVoice 架构：端侧经流式连接到本地 Personal Host，Host 内为语音处理、上下文与记忆、Agent 编排三层；默认在本地 vLLM-Omni 推理，云端推理需逐阶段授权" src="docs/architecture-overview.zh-CN.svg" width="720">
+      <img alt="OpenVoice 架构：端侧经流式连接到本地 Personal Host，Host 内为语音处理、上下文与记忆、Agent 编排三层；默认在本地 vLLM/vLLM-Omni 推理，云端推理需逐阶段授权" src="docs/architecture-overview.zh-CN.svg" width="720">
     </picture>
   </a>
 </p>
 
 - **端侧**：macOS 首发，Windows 与 HarmonyOS 随后跟进（同样从“听”做起），iOS 与 Android 后续支持。端侧负责采集音频、显示浮窗、把文字写入应用。
 - **Personal Host**：运行在本机的 Agent 运行时。语音依次经过三层：语音处理（VAD、流式 ASR、说话人标注，“说”里程碑起加入 TTS）、上下文与记忆（个人词库、会话记忆、本地知识库）、Agent 编排（技能、任务规划、模型路由，以及执行前先确认的 MCP 工具）。
-- **推理**：默认在本地推理。“听”目前运行在 vLLM（Mac 上为 vllm-metal）上，不需要 vLLM-Omni；vLLM-Omni 是“说”和“对话”计划使用的运行时。云端模型可选，每个阶段需单独授权。
+- **推理**：默认在本地用 vLLM/vLLM-Omni 推理。“听”目前运行在 vLLM（Mac 上为 vllm-metal）上；vLLM-Omni 是计划中的运行时，用于“听”的后续版本，以及语音输出（“说”）和全双工（“对话”）。云端模型可选，每个阶段需单独授权。
 - **设备边界**：个人数据留在本机。只有选中的音频或文字、且只在你授权的阶段才会出端。
+
+## 快速开始
+
+### 安装 macOS app
+
+macOS app 内置了主机和模型运行时（[vllm-metal](https://github.com/vllm-project/vllm-metal)），不需要另外安装任何东西。
+目前还没有发布（#142），之后的版本会放在 [Releases](https://github.com/ThinkFlowLab/OpenVoice/releases)。
+
+1. **下载**：从 Releases 下载 `OpenVoice-0.1.N-arm64.dmg`，打开后把 **OpenVoice** 拖到 **应用程序**。
+2. **打开 OpenVoice**：在完成公证之前，macOS 会在首次打开时拦截它。打开 系统设置 → 隐私与安全性，点击 **仍要打开**。
+   然后在引导里允许麦克风、输入监控和辅助功能。
+3. **下载模型**：打开 OpenVoice 窗口的 **模型** 标签页，在 ASR 模型（4.7 GB）和 LLM 模型（2.3 GB）旁点击 **下载**。
+   每个模型下载完就会自动启动。
+4. 可选：要更快的转写，在同一个标签页点击 **安装快速模型**
+   （约一分钟；在本机由语音模型生成，2.1 GB）。
+5. **轻按左 Option 键**，在任意 app 里说话：每句话会粘贴到光标处。再按一次或按 Esc 停止。
+
+每次启动都会把模型加载进内存，最多需要一分钟。更多说明见 `apps/macos/README.md`。
+
+### 系统要求
+
+- Apple 芯片的 Mac，macOS 15 或更高版本。
+- 16 GB 内存：模型运行时约占 11 GB。
+- app 约 2.5 GB，模型约 7 GB，快速语音模型另需 2.1 GB。
+
+### 从源码运行
+
+如果要从源码运行：个人主机（Personal Host）在 Apple 芯片的 Mac（macOS 15+）上运行“听”里程碑。
+所有内容都留在本机：模型在本地运行，主机只监听 `127.0.0.1`。
+
+1. 在 `~/openvoice-work` 下安装 [vllm-metal](https://github.com/vllm-project/vllm-metal)（见
+   `docs/subsystems/model-workers.md`），然后启动模型服务：`host/workers/start_local.sh`。首次启动会下载语音和文本模型（约 7 GB）。
+2. 安装并启动主机：
+
+   ```bash
+   python3 -m venv .venv && .venv/bin/pip install -r host/requirements.txt
+   .venv/bin/python -m host.sessions
+   ```
+
+3. 检查状态并听写一段录音：
+
+   ```bash
+   curl -s http://127.0.0.1:8765/v1/health
+   curl -s -F audio=@hello.wav -F 'options={"mode": "polish"}' http://127.0.0.1:8765/v1/dictate
+   ```
+
+可选项，默认全部关闭：
+- `OPENVOICE_TOOLS=1`：回答模式下的天气和网页搜索（查询会发送到本机之外）。
+- `OPENVOICE_MCP=host/mcp.example.json`：MCP 工具，例如示例 macOS 服务；执行操作前会先询问。
+- `OPENVOICE_NOTES=host/notes.example.json`（复制一份并填入你自己的文件夹）：回答模式根据你的笔记作答，读取和向量化都在本机完成。运行 `start_local.sh` 时也要设置，它会随之启动向量模型服务。
+- `OPENVOICE_STYLES=~/.openvoice/styles.json`：按应用或输入框类型自定义整理风格（格式见 `docs/reference.md`）。
+- `OPENVOICE_LABS=1`：后续里程碑的功能，目前是说话人标签（配置见 `host/README.md`）。
+
+API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host` 运行测试。
+
+## 状态
+
+“听”里程碑正在 macOS（Apple Silicon）上开发。目前 `main` 上已有：
+
+- **Personal Host**（`host/`）：流式 `/v1/listen`、口语清理、翻译、可追问的语音问答、本地知识库，以及执行前先确认的 MCP 工具。
+- **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及在模型标签页下载模型。
+- **发布构建**：GitHub Actions 构建磁盘映像，打标签的构建会生成预发布草稿。
+
+尚未完成：首个正式发布（构建尚未公证），以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 和 HarmonyOS 尚未开始。
 
 ## 发布计划
 
@@ -127,58 +191,6 @@ OpenVoice 持续发布：`main` 上每个通过 CI 的提交都会成为一个�
 - **全双工打断插话**：助手边说边听。说“停”“上一段”或“这是什么意思？”，它立即停下、回答，然后继续。
 - **跨设备接力**：在手机上从桌面停下的地方继续听长内容。
 
-## 安装
-
-macOS app 内置了主机和模型运行时（[vllm-metal](https://github.com/vllm-project/vllm-metal)），不需要另外安装任何东西。
-目前还没有发布（#142），之后的版本会放在 [Releases](https://github.com/ThinkFlowLab/OpenVoice/releases)。
-
-1. **下载**：从 Releases 下载 `OpenVoice-0.1.N-arm64.dmg`，打开后把 **OpenVoice** 拖到 **应用程序**。
-2. **打开 OpenVoice**：在完成公证之前，macOS 会在首次打开时拦截它。打开 系统设置 → 隐私与安全性，点击 **仍要打开**。
-   然后在引导里允许麦克风、输入监控和辅助功能。
-3. **下载模型**：打开 OpenVoice 窗口的 **模型** 标签页，在 ASR 模型（4.7 GB）和 LLM 模型（2.3 GB）旁点击 **下载**。
-   每个模型下载完就会自动启动。
-4. 可选：要更快的转写，在同一个标签页点击 **安装快速模型**
-   （约一分钟；在本机由语音模型生成，2.1 GB）。
-5. **轻按左 Option 键**，在任意 app 里说话：每句话会粘贴到光标处。再按一次或按 Esc 停止。
-
-每次启动都会把模型加载进内存，最多需要一分钟。更多说明见 `apps/macos/README.md`。
-
-### 系统要求
-
-- Apple 芯片的 Mac，macOS 15 或更高版本。
-- 16 GB 内存：模型运行时约占 11 GB。
-- app 约 2.5 GB，模型约 7 GB，快速语音模型另需 2.1 GB。
-
-## 运行主机
-
-如果要从源码运行：个人主机（Personal Host）在 Apple 芯片的 Mac（macOS 15+）上运行“听”里程碑。
-所有内容都留在本机：模型在本地运行，主机只监听 `127.0.0.1`。
-
-1. 在 `~/openvoice-work` 下安装 [vllm-metal](https://github.com/vllm-project/vllm-metal)（见
-   `docs/subsystems/model-workers.md`），然后启动模型服务：`host/workers/start_local.sh`。首次启动会下载语音和文本模型（约 7 GB）。
-2. 安装并启动主机：
-
-   ```bash
-   python3 -m venv .venv && .venv/bin/pip install -r host/requirements.txt
-   .venv/bin/python -m host.sessions
-   ```
-
-3. 检查状态并听写一段录音：
-
-   ```bash
-   curl -s http://127.0.0.1:8765/v1/health
-   curl -s -F audio=@hello.wav -F 'options={"mode": "polish"}' http://127.0.0.1:8765/v1/dictate
-   ```
-
-可选项，默认全部关闭：
-- `OPENVOICE_TOOLS=1`：回答模式下的天气和网页搜索（查询会发送到本机之外）。
-- `OPENVOICE_MCP=host/mcp.example.json`：MCP 工具，例如示例 macOS 服务；执行操作前会先询问。
-- `OPENVOICE_NOTES=host/notes.example.json`（复制一份并填入你自己的文件夹）：回答模式根据你的笔记作答，读取和向量化都在本机完成。运行 `start_local.sh` 时也要设置，它会随之启动向量模型服务。
-- `OPENVOICE_STYLES=~/.openvoice/styles.json`：按应用或输入框类型自定义整理风格（格式见 `docs/reference.md`）。
-- `OPENVOICE_LABS=1`：后续里程碑的功能，目前是说话人标签（配置见 `host/README.md`）。
-
-API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host` 运行测试。
-
 ## 文档
 
 - `docs/product-definition.zh-CN.md` — 产品定义、目标人群、整体架构与开发路标（English: `docs/product-definition.md`）
@@ -186,6 +198,21 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 - `docs/integrating.md` — 作为输入法或 SDK 接入 OpenVoice
 - `docs/code-standards.md` — 代码规范
 
-## 状态
 
-“听”里程碑开发中。主机（`host/`）、macOS app（`apps/macos`）和它的发布构建都已在 `main` 上。
+## 社区
+
+欢迎扫码加入微信 **OpenVoice 开发者交流群**，讨论使用体验、反馈问题、了解开发进展。问题和想法也可以提到 [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues)。
+
+<p align="center">
+  <img src="docs/assets/wechat-group.jpg" alt="OpenVoice 开发者交流群微信二维码" width="280">
+</p>
+
+如果 OpenVoice 对你有帮助，欢迎在 GitHub 上[点个 Star](https://github.com/ThinkFlowLab/OpenVoice)。
+
+## 参与贡献
+
+在 [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues) 中报告问题或提出建议，请使用问题报告或功能建议模板。代码或文档修改请通过 Pull Request 提交：每个 PR 需要包含什么、如何评审，见 [docs/code-standards.md](docs/code-standards.md)。修改 `README.md` 的 PR 必须同时修改 `README.zh-CN.md`（CI 会检查）。
+
+## 许可证
+
+OpenVoice 采用 [Apache License 2.0](LICENSE) 开源。仓库中的第三方内容见 [NOTICE](NOTICE)。

@@ -49,7 +49,8 @@ Cloud models are opt-in, per stage, chosen by the user.
 ### Install the macOS app
 
 The macOS app has the host and the model runtime ([vllm-metal](https://github.com/vllm-project/vllm-metal)) inside, so
-there is nothing else to install. It isn't released yet (#142): builds will be on
+there is nothing else to install. The first build,
+[0.1.158](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.158), is a pre-release; newer ones are on
 [Releases](https://github.com/ThinkFlowLab/OpenVoice/releases).
 
 1. **Download** `OpenVoice-0.1.N-arm64.dmg` from Releases, open it and drag **OpenVoice** to **Applications**.
@@ -107,9 +108,10 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
 - **Personal Host** (`host/`): streaming `/v1/listen`, clean-up, translation, voice answers with follow-ups, a local
   knowledge base and MCP tools that ask first.
 - **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and model downloads from the Model tab.
-- **Release build**: GitHub Actions builds the disk image; tagged builds become draft pre-releases.
+- **Release build**: GitHub Actions builds the disk image; tagged builds become draft pre-releases. The first,
+  0.1.158, is published.
 
-Not done yet: a first published release (builds aren't notarized) and the remaining Listen features in the app,
+Not done yet: notarized builds and automatic updates, and the remaining Listen features in the app,
 tracked in [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166). Windows and HarmonyOS haven't started.
 
 

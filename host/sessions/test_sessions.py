@@ -8,6 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from . import app as app_module
 from .app import create_app, wav
 from .noise import without_noise
 
@@ -1920,3 +1921,77 @@ def test_terminal_keeps_the_dictionary():
     r, chats = styled("Cube control get pods.", {"context": {"field_kind": "terminal"},
                                                  "dictionary": [{"term": "kubectl", "aliases": ["cube control"]}]})
     assert (r["text"], chats) == ("kubectl get pods", [])
+
+
+# --- warm-up: a tiny real request to each model, so the user's first request isn't the slow one ---
+
+def warm_backend(seen, down=()):
+    """Records (path, model) of each request; servers in `down` refuse the first connection, as while starting."""
+    refused = set()
+    def serve(req):
+        body = req.read()
+        model = json.loads(body)["model"] if req.headers.get("content-type", "").startswith("application/json") \
+            else re.search(rb'name="model"\r\n\r\n([^\r]+)', body).group(1).decode()
+        if model in down and model not in refused:
+            refused.add(model)
+            raise httpx.ConnectError("starting")
+        seen.append((req.url.path, model))
+        if req.url.path == "/v1/chat/completions":
+            assert json.loads(body)["max_tokens"] == 1
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Hi"}}]})
+        return httpx.Response(200, json={"text": "language English<asr_text>hi"})
+    return httpx.MockTransport(serve)
+
+
+def wait_for(seen, n):
+    deadline = time.monotonic() + 3
+    while len(seen) < n and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return sorted(seen)
+
+
+def test_the_host_warms_each_model_when_it_starts(backend, monkeypatch):
+    monkeypatch.setenv("OPENVOICE_WARM_UP", "1")
+    monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "http://127.0.0.1:8103")
+    monkeypatch.setattr(app_module, "WARM_RETRY", 0.01)
+    seen = []
+    with TestClient(create_app(warm_backend(seen, down={"Qwen3-ASR-1.7B-4bit"})), base_url="http://127.0.0.1"):
+        assert wait_for(seen, 3) == [("/v1/audio/transcriptions", "Qwen/Qwen3-ASR-1.7B"),
+                                     ("/v1/audio/transcriptions", "Qwen3-ASR-1.7B-4bit"),  # tried again once it is up
+                                     ("/v1/chat/completions", "mlx-community/Qwen3-4B-Instruct-2507-4bit")]
+
+
+@pytest.mark.parametrize("options, models", [
+    ({"mode": "transcribe"}, ["Qwen/Qwen3-ASR-1.7B"]),
+    ({"mode": "polish", "speed": "fast"}, ["Qwen3-ASR-1.7B-4bit", "mlx-community/Qwen3-4B-Instruct-2507-4bit"]),
+    ({"mode": "translate", "output_language": "zh"}, ["Hy-MT", "Qwen/Qwen3-ASR-1.7B"]),
+])
+def test_a_listening_session_warms_its_models_as_it_opens(backend, monkeypatch, options, models):
+    monkeypatch.setenv("OPENVOICE_WARM_UP", "1")
+    monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "http://127.0.0.1:8103")
+    monkeypatch.setenv("OPENVOICE_MT_URL", "http://127.0.0.1:8102")
+    monkeypatch.setenv("OPENVOICE_MT_MODEL", "Hy-MT")
+    monkeypatch.setattr(app_module, "WARM_GAP", 0)
+    seen = []
+    with TestClient(create_app(warm_backend(seen), vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        wait_for(seen, 4)  # the start-up warm-up of all four
+        seen.clear()
+        with c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+            ws.send_json({**START, "options": options})
+            assert ws.receive_json()["type"] == "ready"
+            assert sorted(m for _, m in wait_for(seen, len(models))) == models  # before any speech
+            ws.send_json({"type": "stop"})
+            listen_events(ws, "done")
+
+
+def test_a_model_warmed_recently_is_not_warmed_again(backend, monkeypatch):
+    monkeypatch.setenv("OPENVOICE_WARM_UP", "1")
+    seen = []
+    with TestClient(create_app(warm_backend(seen), vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        wait_for(seen, 2)
+        with c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+            ws.send_json({**START, "options": {"mode": "polish"}})
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_json({"type": "stop"})
+            listen_events(ws, "done")
+        assert len(seen) == 2

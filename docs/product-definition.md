@@ -6,7 +6,7 @@
 | --- | --- |
 | Product | OpenVoice |
 | Positioning | Open-source voice input method and voice sprite: local-first, starting as a voice input method on macOS and growing milestone by milestone toward full-duplex conversation |
-| Foundation | **Powered by vLLM-Omni** |
+| Foundation | **Powered by vLLM-Omni**, the planned runtime for Speak and Converse. Listen runs on vLLM (vllm-metal on a Mac) today and does not need it |
 | First milestone: Listen | A voice input method, on macOS first: voice input, filler clean-up, real-time translation (multilingual; Chinese → English is the primary evaluated direction), summary and a local knowledge base |
 
 ---
@@ -75,11 +75,11 @@ Later milestones grow the input method into a voice sprite: Meetings (meetings a
 
 ### Scenario A · Dictate into a supported app (Listen)
 
-1. Put the cursor in an agent chat box, email or document, **hold the hotkey** and speak;
-2. An overlay shows the live draft; **release the hotkey** and it is segmented and punctuated automatically;
-3. Fix any errors in the overlay, then **confirm to insert it once** at the cursor; press Esc to discard.
+1. Put the cursor in an agent chat box, email or document, **tap the hotkey** and speak;
+2. An overlay shows the live text; each sentence is cleaned up and **pasted at the cursor when you pause**;
+3. **Tap the hotkey again**, or press Esc, to stop.
 
-> Design note: the draft only updates inside the overlay, so the target app never receives duplicate text. If focus changes while recording, the result stays in the overlay with a copy button and is never typed into another window.
+> Planned, not built yet: hold the hotkey to talk, fix errors in the overlay, then **confirm to insert once**. The draft would then only update inside the overlay, so the target app never receives duplicate text, and if focus changes while recording, the result stays in the overlay with a copy button and is never typed into another window.
 
 ### Scenario B · Speak Chinese, send written English in a meeting (Listen)
 
@@ -123,7 +123,7 @@ Later milestones grow the input method into a voice sprite: Meetings (meetings a
 | Personal Host · voice processing | VAD and segmentation, streaming ASR, opt-in speaker labels and voiceprints, and speech output with TTS from Speak. |
 | Personal Host · context & memory | Personal lexicon, session memory, the local knowledge base, and cross-device context for handoff (Converse). Approved minutes are saved here. |
 | Personal Host · agent orchestration | Clean-up, translation and summary skills; app-aware rules; MCP tools that ask before acting; task planning and durable jobs that recover after restart. The model router checks task data, stage consent and provider before assembling a request. The device registry checks pairing, permissions and revocation before handoff. Keys live in the OS credential store. |
-| Inference | Local by default: model workers serve ASR and LLM, with TTS, embeddings and vision models in later milestones. vLLM-Omni is the default runtime, and any OpenAI-compatible local server can be plugged in. Device compatibility, streaming support and resource use need validation for each candidate. Cloud model APIs are optional and authorized per stage. |
+| Inference | Local by default: model workers serve ASR and LLM, with TTS, embeddings and vision models in later milestones. Listen runs on vLLM (vllm-metal on a Mac) today; vLLM-Omni is the planned runtime for speech output (Speak) and full duplex (Converse). Any OpenAI-compatible local server can be plugged in. Device compatibility, streaming support and resource use need validation for each candidate. Cloud model APIs are optional and authorized per stage. |
 
 See the [subsystem map](subsystems/README.md) for ownership.
 
@@ -132,7 +132,7 @@ See the [subsystem map](subsystems/README.md) for ownership.
 | Model | Role | Input → output | What it does in the product | Local candidates | Local execution location | Key metrics |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Audio front-end** (AEC / denoise / VAD) | Hear | Raw audio → clean audio + speech-onset events | Removes the assistant's own playback echo and detects when the user starts talking; **the trigger for full duplex** | WebRTC AEC3, Silero VAD, FSMN-VAD | Client | Barge-in detection rate, echo false triggers, detection latency |
-| **ASR** speech recognition | Understand | Audio stream → draft / final text | All of dictation; sets input quality for translation, meetings and Q&A | SenseVoice, streaming Paraformer, Whisper turbo | Local inference service | Character error rate, first-token latency, name recall |
+| **ASR** speech recognition | Understand | Audio stream → draft / final text | All of dictation; sets input quality for translation, meetings and Q&A | Listen uses Qwen3-ASR-1.7B and its 4-bit fast build | Local inference service | Character error rate, first-token latency, name recall |
 | **VLM** vision-language model (See) | See | Screen, image or video + text → text | Understands what is on screen for multimodal requests and smart completion | Qwen-VL family, small quantized | Local inference service | Grounding accuracy, latency |
 | **LLM** large language model | Think | Text + context → text | Translation, spoken-to-written, correction, meeting summaries, Q&A, briefing scripts | Qwen family 4B–8B quantized; cloud LLMs optional | Local inference service | Usable-translation rate, factual consistency, first-token latency |
 | **TTS** speech synthesis | Speak | Text + tone → audio stream | Expressive reading and spoken answers, with a personal voice | CosyVoice, Kokoro, etc. | Local inference service | Naturalness, misreading rate, first-packet latency |

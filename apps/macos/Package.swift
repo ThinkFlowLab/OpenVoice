@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "OpenVoice",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     targets: [
         .executableTarget(
             name: "OpenVoice",

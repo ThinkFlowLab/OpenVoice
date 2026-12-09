@@ -35,7 +35,7 @@ Local First：语音偏好与知识库存在本地，不上传云端；
 ### 安装 macOS app
 
 macOS app 内置了主机和模型运行时（[vllm-metal](https://github.com/vllm-project/vllm-metal)），不需要另外安装任何东西。
-目前还没有发布（#142），之后的版本会放在 [Releases](https://github.com/ThinkFlowLab/OpenVoice/releases)。
+首个构建 [0.1.158](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.158) 是预发布版本，之后的版本会放在 [Releases](https://github.com/ThinkFlowLab/OpenVoice/releases)。
 
 1. **下载**：从 Releases 下载 `OpenVoice-0.1.N-arm64.dmg`，打开后把 **OpenVoice** 拖到 **应用程序**。
 2. **打开 OpenVoice**：在完成公证之前，macOS 会在首次打开时拦截它。打开 系统设置 → 隐私与安全性，点击 **仍要打开**。
@@ -90,9 +90,9 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 
 - **Personal Host**（`host/`）：流式 `/v1/listen`、口语清理、翻译、可追问的语音问答、本地知识库，以及执行前先确认的 MCP 工具。
 - **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及在模型标签页下载模型。
-- **发布构建**：GitHub Actions 构建磁盘映像，打标签的构建会生成预发布草稿。
+- **发布构建**：GitHub Actions 构建磁盘映像，打标签的构建会生成预发布草稿。首个版本 0.1.158 已发布。
 
-尚未完成：首个正式发布（构建尚未公证），以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 和 HarmonyOS 尚未开始。
+尚未完成：经过公证的构建和自动更新，以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 和 HarmonyOS 尚未开始。
 
 ## 发布计划
 

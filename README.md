@@ -18,6 +18,12 @@ device.
 Local First: voice preferences and knowledge stay on the device.
 Cloud models are opt-in, per stage, chosen by the user.
 
+## Demo
+
+A short introduction to OpenVoice (in Chinese):
+
+VIDEO_URL_PENDING
+
 ## Architecture
 
 <p align="center">

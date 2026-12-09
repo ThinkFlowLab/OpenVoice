@@ -14,6 +14,12 @@ OpenVoice 从语音输入法做起：在任何应用里开口说话，光标处�
 Local First：语音偏好与知识库存在本地，不上传云端；
 云端大模型按阶段可选接入，由用户自行权衡隐私与效果。
 
+## 演示
+
+OpenVoice 宣传短片：
+
+VIDEO_URL_PENDING
+
 ## 架构
 
 <p align="center">

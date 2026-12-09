@@ -94,6 +94,14 @@ def options(data):
     return opts
 
 
+# Warm-up: the first real request a model server gets is slow (~1.2 s more on a fresh vllm-metal server), and so is
+# the first after a pause once macOS has swapped the weights out (2.5-5 s). A tiny request pays that instead of the user.
+WARM_GAP = 30  # seconds: a model warmed this recently is not warmed again when a session opens
+WARM_RETRY = 5  # seconds between tries while a model server is still starting
+WARM_TRIES = 120  # at start-up, keep trying for 10 minutes: the app may still be starting the servers
+WARM_AUDIO = b"\x40\x00\xc0\xff" * 8000  # 1 s of a quiet 4 kHz square wave, 16 kHz PCM16
+
+
 def wav(pcm):
     out = io.BytesIO()
     with wave.open(out, "wb") as stream:
@@ -195,6 +203,8 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
         cache[key] = (now + KEEP_SECONDS, result)
         return result
     active = 0
+    warm_on = os.getenv("OPENVOICE_WARM_UP", "1") != "0"
+    warmed, warming = {}, set()  # route -> when it was last warmed (time.monotonic); warm-ups in flight
     mcp_tools = mcp or MCPTools()
     # The user's notes folders (Listen: local knowledge base): off, and nothing stored, unless OPENVOICE_NOTES is set.
     notes_db = Path(os.getenv("OPENVOICE_DATA_DIR", "~/.openvoice")).expanduser() / "notes.sqlite"
@@ -256,6 +266,41 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
         kept = [t for t in session_terms if t not in new]
         session_terms[:] = (kept + new)[-notes_module.DICTATION_TERMS:]
 
+    async def warm(name, tries=1):
+        """One tiny real request to a model server; failures are ignored (a real request reports them)."""
+        if not warm_on or time.monotonic() - warmed.get(name, -WARM_GAP) < WARM_GAP:
+            return
+        warmed[name] = time.monotonic()
+        for attempt in range(tries):
+            try:
+                if name.startswith("asr"):
+                    r = await app.state.client.post(urls[name] + "/v1/audio/transcriptions", data={"model": models[name]},
+                                                    files={"file": ("warm.wav", wav(WARM_AUDIO), "audio/wav")})
+                elif name == "embed":
+                    r = await app.state.client.post(urls[name] + "/v1/embeddings", json={"model": models[name], "input": ["hi"]})
+                else:
+                    r = await app.state.client.post(urls[name] + "/v1/chat/completions", json={
+                        "model": models[name], "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1})
+                r.raise_for_status()
+                return
+            except httpx.RequestError:  # not up yet
+                if attempt + 1 < tries:
+                    await asyncio.sleep(WARM_RETRY)
+            except httpx.HTTPError:
+                return
+
+    def warm_for(opts):
+        """Warms, in the background, the models a session in this mode will use, while the user starts to speak."""
+        names = ["asr_fast" if opts.speed == "fast" else "asr"]
+        names += ["mt"] if opts.mode == "translate" else ["llm"] if opts.mode in ("polish", "summarize", "respond") else []
+        names += ["embed"] if opts.mode == "respond" and index else []
+        if "mt" in names and (urls["mt"], models["mt"]) == (urls["llm"], models["llm"]):
+            names[names.index("mt")] = "llm"  # one model serves both
+        for n in names:
+            task = asyncio.create_task(warm(n))
+            warming.add(task)  # a task nobody holds can be collected before it runs
+            task.add_done_callback(warming.discard)
+
     confirmations = {}  # confirm id -> Future[bool], while an action waits for the user
     speaker_jobs = set()  # labelling threads in flight, across sessions; they can outlive a disconnect
 
@@ -268,9 +313,14 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
             if mcp is None and os.getenv("OPENVOICE_MCP"):
                 await mcp_tools.start(os.environ["OPENVOICE_MCP"], stack)
             keeper = asyncio.create_task(keep_notes()) if index else None
+            names = [k for k in ("asr", "asr_fast", "llm") if k in urls] + (["embed"] if index else [])
+            names += ["mt"] if (urls["mt"], models["mt"]) != (urls["llm"], models["llm"]) else []
+            warmers = [asyncio.create_task(warm(n, WARM_TRIES)) for n in names]
             try:
                 yield
             finally:
+                for w in warmers:
+                    w.cancel()
                 if keeper:
                     keeper.cancel()
                     with suppress(asyncio.CancelledError):
@@ -859,6 +909,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                         encoding="pcm_s16le", sample_rate=16000, channels=1):
                     raise invalid()
                 opts = options(msg.get("options", {}))
+                warm_for(opts)
                 tuning = msg.get("vad") or {}
                 end_ms = tuning.get("end_silence_ms", 512)
                 if not isinstance(end_ms, int) or not 200 <= end_ms <= 2000:

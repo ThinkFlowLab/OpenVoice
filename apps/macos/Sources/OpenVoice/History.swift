@@ -57,6 +57,20 @@ final class History: ObservableObject {
         save()
     }
 
+    func remove(_ id: UUID) {
+        entries.removeAll { $0.id == id }
+        save()
+    }
+
+    /// The entries whose text or output contains `query`, in any case and
+    /// with or without accents; all of them for an empty query.
+    nonisolated static func matching(_ entries: [HistoryEntry], _ query: String) -> [HistoryEntry] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return entries }
+        let has = { (text: String) in text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        return entries.filter { has($0.text) || has($0.output ?? "") }
+    }
+
     func clear() {
         entries = []
         save()

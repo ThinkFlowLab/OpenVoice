@@ -22,7 +22,7 @@ Cloud models are opt-in, per stage, chosen by the user.
 
 A short introduction to OpenVoice (in Chinese):
 
-VIDEO_URL_PENDING
+https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
 
 ## Architecture
 

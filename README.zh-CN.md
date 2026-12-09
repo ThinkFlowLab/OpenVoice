@@ -18,7 +18,7 @@ Local First：语音偏好与知识库存在本地，不上传云端；
 
 OpenVoice 宣传短片：
 
-VIDEO_URL_PENDING
+https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
 
 ## 架构
 

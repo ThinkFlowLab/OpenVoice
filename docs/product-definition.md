@@ -6,7 +6,7 @@
 | --- | --- |
 | Product | OpenVoice |
 | Positioning | Open-source voice input method and voice sprite: local-first, starting as a voice input method on macOS and growing milestone by milestone toward full-duplex conversation |
-| Foundation | **Powered by vLLM/vLLM-Omni**: Listen runs on vLLM (vllm-metal on a Mac) today; vLLM-Omni is the planned runtime for Speak and Converse |
+| Foundation | **Powered by vLLM/vLLM-Omni**: Listen runs on vLLM (vllm-metal on a Mac) today; vLLM-Omni is the planned runtime for a later Listen release and for Speak and Converse |
 | First milestone: Listen | A voice input method, on macOS first: voice input, filler clean-up, real-time translation (multilingual; Chinese → English is the primary evaluated direction), summary and a local knowledge base |
 
 ---
@@ -123,7 +123,7 @@ Later milestones grow the input method into a voice sprite: Meetings (meetings a
 | Personal Host · voice processing | VAD and segmentation, streaming ASR, opt-in speaker labels and voiceprints, and speech output with TTS from Speak. |
 | Personal Host · context & memory | Personal lexicon, session memory, the local knowledge base, and cross-device context for handoff (Converse). Approved minutes are saved here. |
 | Personal Host · agent orchestration | Clean-up, translation and summary skills; app-aware rules; MCP tools that ask before acting; task planning and durable jobs that recover after restart. The model router checks task data, stage consent and provider before assembling a request. The device registry checks pairing, permissions and revocation before handoff. Keys live in the OS credential store. |
-| Inference | Local by default: model workers serve ASR and LLM, with TTS, embeddings and vision models in later milestones. Listen runs on vLLM (vllm-metal on a Mac) today; vLLM-Omni is the planned runtime for speech output (Speak) and full duplex (Converse). Any OpenAI-compatible local server can be plugged in. Device compatibility, streaming support and resource use need validation for each candidate. Cloud model APIs are optional and authorized per stage. |
+| Inference | Local by default: model workers serve ASR and LLM, with TTS, embeddings and vision models in later milestones. Listen runs on vLLM (vllm-metal on a Mac) today; vLLM-Omni is the planned runtime for a later Listen release, and for speech output (Speak) and full duplex (Converse). Any OpenAI-compatible local server can be plugged in. Device compatibility, streaming support and resource use need validation for each candidate. Cloud model APIs are optional and authorized per stage. |
 
 See the [subsystem map](subsystems/README.md) for ownership.
 

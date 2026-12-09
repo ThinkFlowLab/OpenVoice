@@ -344,7 +344,7 @@ For the model servers that `host/workers/start_local.sh` starts:
 
 ## How the host uses the model servers (informative, may change)
 
-Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible. vLLM-Omni is the planned runtime for later milestones (speech output and full duplex); Listen does not need it.
+Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible. vLLM-Omni is the planned runtime for a later Listen release and for later milestones (speech output and full duplex); today's Listen does not need it.
 - **Speech:** Qwen3-ASR (`vllm serve Qwen/Qwen3-ASR-1.7B`), called through `/v1/audio/transcriptions`. Dictionary terms go into its context prompt.
 - **Text (clean-up, translation, answers):** any OpenAI-compatible `/v1/chat/completions`.
 - **Live partials:** repeated recognition of the growing utterance, on the fast speech model when there is one. This is an internal choice behind the same WebSocket.

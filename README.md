@@ -38,9 +38,9 @@ Cloud models are opt-in, per stage, chosen by the user.
   local knowledge base), and agent orchestration (skills, task planning,
   model routing, and MCP tools that ask before acting).
 - **Inference.** Local by default on vLLM/vLLM-Omni. Listen runs on vLLM (vllm-metal on a
-  Mac) today; vLLM-Omni is the planned runtime for speech output (Speak)
-  and full duplex (Converse). Cloud models are optional and need consent
-  for each stage.
+  Mac) today. vLLM-Omni is the planned runtime for a later Listen release,
+  and for speech output (Speak) and full duplex (Converse). Cloud models
+  are optional and need consent for each stage.
 - **Device boundary.** Personal data stays on the device. Only the
   selected audio or text leaves it, and only for stages you authorize.
 

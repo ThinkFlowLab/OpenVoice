@@ -61,6 +61,12 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   running (with its log), the permissions walkthrough and the app's
   language.
 
+Each session tells the host which app was in front when it started (its
+bundle id, and whether a search field had focus), so the clean-up fits
+where the text goes: casual in chat apps, formal in mail, literal in
+terminals, code editors and search fields (docs/reference.md, "App-aware
+styles"). It stays on this Mac, like everything sent to the host.
+
 A tap is the key pressed and released on its own within half a second:
 Option shortcuts such as ⌥2 or ⌥-click don't start dictation. What the
 clipboard held, text, images or files, is put back after each paste.

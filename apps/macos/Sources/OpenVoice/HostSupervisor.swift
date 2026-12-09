@@ -105,17 +105,21 @@ final class HostSupervisor: ObservableObject {
     }
 
     /// Stops what the app started, and anything left of it (vLLM's engine
-    /// processes). It runs as the app quits, so it doesn't wait for vLLM's
-    /// slow shutdown: whatever still runs after 2 s is killed (stopLeftovers),
-    /// about 3 s in all.
+    /// processes, a download). It runs as the app quits, so it doesn't wait:
+    /// every process on the app's Python is asked to stop, and a small shell
+    /// that outlives the app kills what still runs 2 s later. The next launch
+    /// clears anything left (stopLeftovers).
     func stop() {
-        let running = Array(processes.values) + Array(downloaders.values)
         processes = [:]
         downloaders = [:]
-        running.forEach { $0.terminate() }
-        let deadline = Date().addingTimeInterval(2)
-        while running.contains(where: \.isRunning) && Date() < deadline { usleep(100_000) }
-        Self.stopLeftovers()
+        let pids = Self.ourPythons()
+        pids.forEach { kill($0, SIGTERM) }
+        if !pids.isEmpty {
+            let killer = Process()
+            killer.executableURL = URL(fileURLWithPath: "/bin/sh")
+            killer.arguments = ["-c", "sleep 2; kill -9 " + pids.map(String.init).joined(separator: " ") + " 2>/dev/null"]
+            try? killer.run()
+        }
         for service in Service.allCases where states[service] == .running || states[service] == .starting {
             states[service] = .off
         }
@@ -452,23 +456,29 @@ final class HostSupervisor: ObservableObject {
     }
 
     /// Stops every process running this app's Python: what outlived an app
-    /// that crashed, or vLLM's engine processes after their server stopped.
+    /// that crashed or was killed. At launch, before anything starts.
     private static func stopLeftovers() {
-        guard let host = bundledHost else { return }
+        let ours = ourPythons()
+        guard !ours.isEmpty else { return }
+        ours.forEach { kill($0, SIGTERM) }
+        usleep(1_000_000)
+        ours.forEach { kill($0, SIGKILL) }
+    }
+
+    /// The processes running this app's Python: the host, the model servers
+    /// and vLLM's engine processes, a download or an install.
+    private static func ourPythons() -> [pid_t] {
+        guard let host = bundledHost else { return [] }
         let prefix = host.appending(path: "python").resolvingSymlinksInPath().path + "/"
         let me = getpid()
         var pids = [pid_t](repeating: 0, count: 8192)
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-        let ours = pids.prefix(max(0, count)).filter { pid in
+        return pids.prefix(max(0, count)).filter { pid in
             guard pid > 0, pid != me else { return false }
             var path = [UInt8](repeating: 0, count: 4096)
             let length = proc_pidpath(pid, &path, UInt32(path.count))
             return length > 0 && isPython(String(decoding: path.prefix(Int(length)), as: UTF8.self), under: prefix)
         }
-        guard !ours.isEmpty else { return }
-        ours.forEach { kill($0, SIGTERM) }
-        usleep(1_000_000)
-        ours.forEach { kill($0, SIGKILL) }
     }
 
     nonisolated static func isPython(_ path: String, under prefix: String) -> Bool {

@@ -205,8 +205,9 @@ def only_deleted(raw, candidate):
 
 def without_repeats(ws, keep):
     """`ws` with each run of 1-3 words said twice or more in a row ("这个这个这个", "I don't, I don't") kept once
-    (keep=True) or left out (keep=False); keep=None leaves `ws` as it is. Clean-up may do either: a stutter keeps
-    one copy, a filler such as 这个 none."""
+    (keep=True) or, when said 3 times or more, left out (keep=False); keep=None leaves `ws` as it is. Clean-up may
+    do either: a stutter keeps one copy, a filler such as 这个这个这个 none. A run said only twice always keeps one
+    copy: it may be a word, such as 妈妈, 常常 or "very very", which the edit must not drop."""
     if keep is None:
         return ws
     out, i = [], 0
@@ -214,10 +215,11 @@ def without_repeats(ws, keep):
         for n in (3, 2, 1):
             run = ws[i:i + n]
             if len(run) == n and ws[i + n:i + 2 * n] == run:
+                start = i
                 i += n
                 while ws[i:i + n] == run:
                     i += n
-                out += run if keep else []
+                out += run if keep or (i - start) // n < 3 else []
                 break
         else:
             out.append(ws[i])

@@ -150,6 +150,11 @@ def test_guard_lets_a_correction_delete_but_not_add(raw, edit, ok):
     ("I I think so.", "I think so.", True),
     ("这个这个这个这种情况怎么处理。", "这种情况可以先联系客服处理。", False),  # an answer
     ("这个这个这个。我们明天开会。", "好的，我会准时参加明天的会议。", False),  # a reply, not the dictation
+    # A run said only twice may be a word: dropping it is not clean-up.
+    ("妈妈明天来吗？", "明天来吗？", False),
+    ("爸爸妈妈什么时候到？", "什么时候到？", False),
+    ("你常常去那里吗？", "你去那里吗？", False),
+    ("Is it very very cold?", "Is it cold?", False),
 ])
 def test_guard_lets_repeats_go(raw, edit, ok):
     assert accepted(raw, edit) is ok

@@ -25,8 +25,16 @@ struct SettingsView: View {
                         Text(option.displayName).tag(option)
                     }
                 }
-                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes the raw transcript. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. No two can be set to the same key.",
-                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会直接粘贴原文；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。三个热键不能设成同一个键。"))
+                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. No two can be set to the same key.",
+                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。三个热键不能设成同一个键。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(tr("Transcribe", "转写")) {
+                Toggle(tr("Clean up speech", "口语清理"), isOn: $settings.cleanUp)
+                Text(tr("Removes fillers (\"um\", \"uh\", \"嗯\"), stutters and repeats, and keeps only what you meant when you correct yourself (\"Tuesday, no, Wednesday\" → \"Wednesday\"). Only a sentence that needs it goes to the text model, about 0.2 s more; the others paste as fast as before. If clean-up fails, the words as recognized are pasted. Off: every word as recognized.",
+                        "去掉「嗯」「呃」「um」等语气词、结巴和重复；说错改口时只保留改正后的说法（「周二，不对，周三」→「周三」）。只有需要清理的句子才交给文本模型，多花约 0.2 秒，其他句子照常快速粘贴。清理失败时粘贴识别出的原话。关闭后逐字粘贴识别结果。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

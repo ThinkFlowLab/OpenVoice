@@ -52,9 +52,10 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   `~/Library/Application Support/OpenVoice/history.json` (the latest 200),
   left out of Time Machine backups; Clear, or turning it off, deletes it.
   The menu shows the latest five under Recent.
-- **Model**: the speech model's speed, sent as `options.speed` (Fast, the
-  host's smaller model, only while it answers), and whether each of the
-  host's models answers.
+- **Model**: downloads the ASR and LLM models and installs the fast
+  speech model; the speech model's speed, sent as `options.speed` (Fast,
+  the host's smaller model, only while it answers); and whether each of
+  the host's models answers.
 - **Settings**: the three hotkeys, whether Transcribe cleans up, the
   target language, how long a pause ends a sentence, whether the host is
   running (with its log), the permissions walkthrough and the app's
@@ -66,7 +67,7 @@ clipboard held, text, images or files, is put back after each paste.
 The hotkeys also work while an OpenVoice window is in front. With Finder or
 the desktop in front and no text field focused, nothing is pasted (Finder
 would save the text as a clipping file on the Desktop): the text is left on
-the clipboard, and the card says so.
+the clipboard, so what it held before is not put back, and the card says so.
 
 ## Permissions
 
@@ -94,7 +95,7 @@ walkthrough.
 
 ## Build and run
 
-Needs Apple Silicon, macOS 14 or later, and Xcode (not only the Command Line
+Needs Apple Silicon, macOS 15 or later (the model runtime needs it), and Xcode (not only the Command Line
 Tools: from the macOS 27 SDK on, SwiftUI's `@State` is a macro whose compiler
 plugin ships only with Xcode). After installing Xcode, select it once:
 

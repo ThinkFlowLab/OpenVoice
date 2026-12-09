@@ -37,8 +37,9 @@ Cloud models are opt-in, per stage, chosen by the user.
   and TTS from Speak), context and memory (lexicon, session memory,
   local knowledge base), and agent orchestration (skills, task planning,
   model routing, and MCP tools that ask before acting).
-- **Inference.** Local by default on vLLM-Omni. Cloud models are
-  optional and need consent for each stage.
+- **Inference.** Local by default. Listen runs on vLLM (vllm-metal on a
+  Mac) today and does not need vLLM-Omni, the planned runtime for Speak
+  and Converse. Cloud models are optional and need consent for each stage.
 - **Device boundary.** Personal data stays on the device. Only the
   selected audio or text leaves it, and only for stages you authorize.
 
@@ -202,8 +203,8 @@ there is nothing else to install. It isn't released yet (#142): builds will be o
 1. **Download** `OpenVoice-0.1.N-arm64.dmg` from Releases, open it and drag **OpenVoice** to **Applications**.
 2. **Open OpenVoice.** Until releases are notarized, macOS blocks it the first time: open System Settings → Privacy &
    Security and click **Open Anyway**. Then allow the microphone, Input Monitoring and Accessibility in the walkthrough.
-3. **Download the models**: open the OpenVoice window's **Model** tab and click **Download** next to the speech model
-   (4.7 GB) and the text model (2.3 GB). Each starts as soon as it is downloaded.
+3. **Download the models**: open the OpenVoice window's **Model** tab and click **Download** next to the ASR model
+   (4.7 GB) and the LLM model (2.3 GB). Each starts as soon as it is downloaded.
 4. Optional: for faster transcription, click **Install Fast Model** in the same tab
    (about a minute; built on the Mac from the speech model, 2.1 GB).
 5. **Tap Left Option** in any app and speak: each sentence is pasted at the cursor. Tap it again, or press Esc, to stop.
@@ -214,7 +215,7 @@ The models load at every launch, which takes up to a minute. More in `apps/macos
 
 - A Mac with Apple silicon and macOS 15 or later.
 - 16 GB of memory: the models take about 11 GB while running.
-- About 2.3 GB for the app and 7 GB for the models, plus 2.1 GB for the fast speech model.
+- About 2.5 GB for the app and 7 GB for the models, plus 2.1 GB for the fast speech model.
 
 ## Run the host
 
@@ -256,4 +257,4 @@ Optional, all off by default:
 
 ## Status
 
-Empty skeleton. Docs layout follows yetone/magpie.
+Listen is in progress. The host (`host/`), the macOS app (`apps/macos`) and its release build are on `main`.

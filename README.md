@@ -278,7 +278,7 @@ development. Questions and ideas are also welcome in
 [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues).
 
 <p align="center">
-  <img src="docs/assets/wechat-group.jpg" alt="QR code for the OpenVoice developer WeChat group" width="280">
+  <img src="docs/assets/openvoice-dev-group-wechat-qr.png" alt="QR code for the OpenVoice developer WeChat group" width="280">
 </p>
 
 If OpenVoice is useful to you, [star it on GitHub](https://github.com/ThinkFlowLab/OpenVoice).

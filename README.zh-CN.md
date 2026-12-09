@@ -204,7 +204,7 @@ OpenVoice 持续发布：`main` 上每个通过 CI 的提交都会成为一个�
 欢迎扫码加入微信 **OpenVoice 开发者交流群**，讨论使用体验、反馈问题、了解开发进展。问题和想法也可以提到 [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues)。
 
 <p align="center">
-  <img src="docs/assets/wechat-group.jpg" alt="OpenVoice 开发者交流群微信二维码" width="280">
+  <img src="docs/assets/openvoice-dev-group-wechat-qr.png" alt="OpenVoice 开发者交流群微信二维码" width="280">
 </p>
 
 如果 OpenVoice 对你有帮助，欢迎在 GitHub 上[点个 Star](https://github.com/ThinkFlowLab/OpenVoice)。

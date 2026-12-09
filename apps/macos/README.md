@@ -138,6 +138,13 @@ one. With a Developer ID and `OPENVOICE_NOTARY_PROFILE`, a `notarytool`
 keychain profile, the app gets the hardened runtime and the disk image is
 notarized and stapled.
 
+GitHub builds the same disk image (`.github/workflows/macos-release.yml`,
+on macOS 27 with Xcode 27): for a pull request that changes the release
+scripts, or run by hand, as an artifact of the run; for a tag
+`macos-v0.1.N`, which must name the version of the commit it points at, as
+a draft pre-release. Only the job that creates the release can write to the
+repository; the build job, which runs the downloaded packages, can't.
+
 Until releases are notarized, macOS blocks the downloaded app on first open:
 System Settings → Privacy & Security → Open Anyway.
 

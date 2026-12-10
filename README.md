@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>Open-source voice input method and voice sprite, powered by vLLM-Omni.</b></p>
+<p align="center"><b>Open-source voice input method and voice sprite, powered by vLLM/vLLM-Omni.</b></p>
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
@@ -18,13 +18,19 @@ device.
 Local First: voice preferences and knowledge stay on the device.
 Cloud models are opt-in, per stage, chosen by the user.
 
+## Demo
+
+A short introduction to OpenVoice (in Chinese):
+
+https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
+
 ## Architecture
 
 <p align="center">
   <a href="docs/architecture-overview.svg">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-overview-dark.svg">
-      <img alt="OpenVoice architecture: endpoints stream to an on-device Personal Host with voice processing, context and memory, and agent orchestration layers; inference runs locally on vLLM-Omni by default, and cloud inference needs per-stage consent" src="docs/architecture-overview.svg" width="720">
+      <img alt="OpenVoice architecture: endpoints stream to an on-device Personal Host with voice processing, context and memory, and agent orchestration layers; inference runs locally on vLLM/vLLM-Omni by default, and cloud inference needs per-stage consent" src="docs/architecture-overview.svg" width="720">
     </picture>
   </a>
 </p>
@@ -37,10 +43,83 @@ Cloud models are opt-in, per stage, chosen by the user.
   and TTS from Speak), context and memory (lexicon, session memory,
   local knowledge base), and agent orchestration (skills, task planning,
   model routing, and MCP tools that ask before acting).
-- **Inference.** Local by default on vLLM-Omni. Cloud models are
-  optional and need consent for each stage.
+- **Inference.** Local by default on vLLM/vLLM-Omni. Listen runs on vLLM (vllm-metal on a
+  Mac) today. vLLM-Omni is the planned runtime for a later Listen release,
+  and for speech output (Speak) and full duplex (Converse). Cloud models
+  are optional and need consent for each stage.
 - **Device boundary.** Personal data stays on the device. Only the
   selected audio or text leaves it, and only for stages you authorize.
+
+## Quick Start
+
+### Install the macOS app
+
+The macOS app has the host and the model runtime ([vllm-metal](https://github.com/vllm-project/vllm-metal)) inside, so
+there is nothing else to install. The first build,
+[0.1.158](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.158), is a pre-release; newer ones are on
+[Releases](https://github.com/ThinkFlowLab/OpenVoice/releases).
+
+1. **Download** `OpenVoice-0.1.N-arm64.dmg` from Releases, open it and drag **OpenVoice** to **Applications**.
+2. **Open OpenVoice.** Until releases are notarized, macOS blocks it the first time: open System Settings → Privacy &
+   Security and click **Open Anyway**. Then allow the microphone, Input Monitoring and Accessibility in the walkthrough.
+3. **Download the models**: open the OpenVoice window's **Model** tab and click **Download** next to the ASR model
+   (4.7 GB) and the LLM model (2.3 GB). Each starts as soon as it is downloaded.
+4. Optional: for faster transcription, click **Install Fast Model** in the same tab
+   (about a minute; built on the Mac from the speech model, 2.1 GB).
+5. **Tap Left Option** in any app and speak: each sentence is pasted at the cursor. Tap it again, or press Esc, to stop.
+
+The models load at every launch, which takes up to a minute. More in `apps/macos/README.md`.
+
+### Requirements
+
+- A Mac with Apple silicon and macOS 15 or later.
+- 16 GB of memory: the models take about 11 GB while running.
+- About 2.5 GB for the app and 7 GB for the models, plus 2.1 GB for the fast speech model.
+
+### Run from source
+
+To run from the sources instead: the Personal Host runs the Listen milestone on a Mac with Apple silicon
+(macOS 15+). Everything stays on the computer: the models run locally and the host listens on `127.0.0.1` only.
+
+1. Install [vllm-metal](https://github.com/vllm-project/vllm-metal) under `~/openvoice-work` (see
+   `docs/subsystems/model-workers.md`), then start the model servers: `host/workers/start_local.sh`. The first start
+   downloads the speech and text models (about 7 GB).
+2. Install the host and start it:
+
+   ```bash
+   python3 -m venv .venv && .venv/bin/pip install -r host/requirements.txt
+   .venv/bin/python -m host.sessions
+   ```
+
+3. Check it and dictate a recording:
+
+   ```bash
+   curl -s http://127.0.0.1:8765/v1/health
+   curl -s -F audio=@hello.wav -F 'options={"mode": "polish"}' http://127.0.0.1:8765/v1/dictate
+   ```
+
+Optional, all off by default:
+- `OPENVOICE_TOOLS=1`: weather and web search in respond mode (these send the query off the computer).
+- `OPENVOICE_MCP=host/mcp.example.json`: MCP tools, such as the example macOS server; actions ask before they run.
+- `OPENVOICE_NOTES=host/notes.example.json` (copy it and list your own folders): respond mode answers from your notes, read and embedded on this computer. Set it for `start_local.sh` too, which then starts the embedding server.
+- `OPENVOICE_STYLES=~/.openvoice/styles.json`: your own clean-up style per app or per kind of field (format in `docs/reference.md`).
+- `OPENVOICE_LABS=1`: features from later milestones, today speaker labels (setup in `host/README.md`).
+
+`docs/reference.md` has the API and every setting; `.venv/bin/python -m pytest -q host` runs the tests.
+
+## Status
+
+Listen is in progress on macOS (Apple Silicon). On `main` today:
+
+- **Personal Host** (`host/`): streaming `/v1/listen`, clean-up, translation, voice answers with follow-ups, a local
+  knowledge base and MCP tools that ask first.
+- **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and model downloads from the Model tab.
+- **Release build**: GitHub Actions builds the disk image; tagged builds become draft pre-releases. The first,
+  0.1.158, is published.
+
+Not done yet: notarized builds and automatic updates, and the remaining Listen features in the app,
+tracked in [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166). Windows and HarmonyOS haven't started.
+
 
 ## Release Plan
 
@@ -193,60 +272,6 @@ what you mean.
 - **Cross-device handoff.** Continue long content on your phone from
   where the desktop stopped.
 
-## Install
-
-The macOS app has the host and the model runtime ([vllm-metal](https://github.com/vllm-project/vllm-metal)) inside, so
-there is nothing else to install. It isn't released yet (#142): builds will be on
-[Releases](https://github.com/ThinkFlowLab/OpenVoice/releases).
-
-1. **Download** `OpenVoice-0.1.N-arm64.dmg` from Releases, open it and drag **OpenVoice** to **Applications**.
-2. **Open OpenVoice.** Until releases are notarized, macOS blocks it the first time: open System Settings → Privacy &
-   Security and click **Open Anyway**. Then allow the microphone, Input Monitoring and Accessibility in the walkthrough.
-3. **Download the models**: open the OpenVoice window's **Model** tab and click **Download** next to the speech model
-   (4.7 GB) and the text model (2.3 GB). Each starts as soon as it is downloaded.
-4. Optional: for faster transcription, click **Install Fast Model** in the same tab
-   (about a minute; built on the Mac from the speech model, 2.1 GB).
-5. **Tap Left Option** in any app and speak: each sentence is pasted at the cursor. Tap it again, or press Esc, to stop.
-
-The models load at every launch, which takes up to a minute. More in `apps/macos/README.md`.
-
-### Requirements
-
-- A Mac with Apple silicon and macOS 15 or later.
-- 16 GB of memory: the models take about 11 GB while running.
-- About 2.3 GB for the app and 7 GB for the models, plus 2.1 GB for the fast speech model.
-
-## Run the host
-
-To run from the sources instead: the Personal Host runs the Listen milestone on a Mac with Apple silicon
-(macOS 15+). Everything stays on the computer: the models run locally and the host listens on `127.0.0.1` only.
-
-1. Install [vllm-metal](https://github.com/vllm-project/vllm-metal) under `~/openvoice-work` (see
-   `docs/subsystems/model-workers.md`), then start the model servers: `host/workers/start_local.sh`. The first start
-   downloads the speech and text models (about 7 GB).
-2. Install the host and start it:
-
-   ```bash
-   python3 -m venv .venv && .venv/bin/pip install -r host/requirements.txt
-   .venv/bin/python -m host.sessions
-   ```
-
-3. Check it and dictate a recording:
-
-   ```bash
-   curl -s http://127.0.0.1:8765/v1/health
-   curl -s -F audio=@hello.wav -F 'options={"mode": "polish"}' http://127.0.0.1:8765/v1/dictate
-   ```
-
-Optional, all off by default:
-- `OPENVOICE_TOOLS=1`: weather and web search in respond mode (these send the query off the computer).
-- `OPENVOICE_MCP=host/mcp.example.json`: MCP tools, such as the example macOS server; actions ask before they run.
-- `OPENVOICE_NOTES=host/notes.example.json` (copy it and list your own folders): respond mode answers from your notes, read and embedded on this computer. Set it for `start_local.sh` too, which then starts the embedding server.
-- `OPENVOICE_STYLES=~/.openvoice/styles.json`: your own clean-up style per app or per kind of field (format in `docs/reference.md`).
-- `OPENVOICE_LABS=1`: features from later milestones, today speaker labels (setup in `host/README.md`).
-
-`docs/reference.md` has the API and every setting; `.venv/bin/python -m pytest -q host` runs the tests.
-
 ## Docs
 
 - `docs/product-definition.md` — product definition, target users, architecture, roadmap (中文: `docs/product-definition.zh-CN.md`)
@@ -254,6 +279,26 @@ Optional, all off by default:
 - `docs/integrating.md` — embed OpenVoice as an input method or SDK
 - `docs/code-standards.md` — code standards
 
-## Status
+## Community
 
-Empty skeleton. Docs layout follows yetone/magpie.
+Join the **OpenVoice 开发者交流群** on WeChat to discuss the app, report what works and what doesn't, and follow
+development. Questions and ideas are also welcome in
+[Issues](https://github.com/ThinkFlowLab/OpenVoice/issues).
+
+<p align="center">
+  <img src="docs/assets/openvoice-dev-group-wechat-qr.png" alt="QR code for the OpenVoice developer WeChat group" width="280">
+</p>
+
+If OpenVoice is useful to you, [star it on GitHub](https://github.com/ThinkFlowLab/OpenVoice).
+
+## Contributing
+
+Report bugs or suggest features in [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues), using the bug report
+or feature request template. Send code or documentation changes as a pull request: see
+[docs/code-standards.md](docs/code-standards.md) for what every PR carries and how it is reviewed. A PR that changes
+`README.md` must change `README.zh-CN.md` too (CI checks this).
+
+## License
+
+OpenVoice is released under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for third-party material in this
+repository.

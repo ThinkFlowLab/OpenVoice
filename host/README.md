@@ -10,6 +10,8 @@ Local Personal Host: the core of OpenVoice.
 - `storage/` — host-owned storage: SQLite memory / job state / audio files
 - `cloud/` — optional cloud provider, per-stage opt-in
 
+`jobs/`, `devices/`, `storage/` and `cloud/` are reserved for subsystems not built yet and hold no code.
+
 ## Labs: speaker labels (optional download)
 
 Speaker labels are a Labs feature until the Meetings milestone: off unless the host runs with `OPENVOICE_LABS=1`.

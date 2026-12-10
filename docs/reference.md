@@ -260,26 +260,26 @@ This is the one streaming route (#47). The client streams the microphone. The ho
 
 **Host → client.** Every event is a JSON text frame with a `type`. Events about one utterance carry `utterance` (1, 2, … from the start of the session). Ignore unknown types and fields.
 
-| Event | Fields | Sent when | Arrives with |
-|---|---|---|---|
-| `ready` | `request_id` | once, after a valid `start` | the host core PR |
-| `speech_start` | `utterance`, `start_ms` | speech begins | the host core PR |
-| `partial` | `utterance`, `text` | about every 0.6 s of new speech, while the utterance lasts. Raw text that may still change; from the fast speech model when the host has one | the host core PR |
-| `speech_end` | `utterance`, `start_ms`, `end_ms` | the utterance ended and is queued for processing | the host core PR |
-| `speech_dropped` | `utterance`, `start_ms`, `end_ms` | under ~0.2 s of speech (a click, a cough); nothing more follows for it | the host core PR |
-| `transcript` | `utterance`, `raw`, `language` | recognition is done, before clean-up, translation or the answer | the host core PR |
-| `final` | `utterance`, `result` (`DictateResult`) | the utterance is done: insert `result.text` | the host core PR |
-| `error` | `utterance`?, `error` `{code, message, retryable}` | with `utterance`: that utterance failed and the session goes on. Without: the session ends (see close codes) | the host core PR |
-| `done` | | after `stop`, once every utterance is answered; then close 1000 | the host core PR |
-| `tool` | `utterance`, `name`, `arguments` | respond mode: a lookup or action starts | the voice answers PR |
-| `delta` | `utterance`, `text` | respond mode: a piece of the answer | the voice answers PR |
-| `reset` | | the answer to `reset` | the voice answers PR |
-| `confirm` | `utterance`, `id`, `name`, `label`, `arguments`, `timeout_s` | an action waits for the user | the MCP confirmations PR |
-| `transcript` with `answer` | `utterance`, `raw`, `answer`: `"yes"` or `"no"` | the user spoke a reply to a `confirm` | the MCP confirmations PR |
+| Event | Fields | Sent when |
+|---|---|---|
+| `ready` | `request_id` | once, after a valid `start` |
+| `speech_start` | `utterance`, `start_ms` | speech begins |
+| `partial` | `utterance`, `text` | about every 0.6 s of new speech, while the utterance lasts. Raw text that may still change; from the fast speech model when the host has one |
+| `speech_end` | `utterance`, `start_ms`, `end_ms` | the utterance ended and is queued for processing |
+| `speech_dropped` | `utterance`, `start_ms`, `end_ms` | under ~0.2 s of speech (a click, a cough); nothing more follows for it |
+| `transcript` | `utterance`, `raw`, `language` | recognition is done, before clean-up, translation or the answer |
+| `final` | `utterance`, `result` (`DictateResult`) | the utterance is done: insert `result.text` |
+| `error` | `utterance`?, `error` `{code, message, retryable}` | with `utterance`: that utterance failed and the session goes on. Without: the session ends (see close codes) |
+| `done` | | after `stop`, once every utterance is answered; then close 1000 |
+| `tool` | `utterance`, `name`, `arguments` | respond mode: a lookup or action starts |
+| `delta` | `utterance`, `text` | respond mode: a piece of the answer |
+| `reset` | | the answer to `reset` |
+| `confirm` | `utterance`, `id`, `name`, `label`, `arguments`, `timeout_s` | an action waits for the user |
+| `transcript` with `answer` | `utterance`, `raw`, `answer`: `"yes"` or `"no"` | the user spoke a reply to a `confirm` |
 
 `start_ms` and `end_ms` are positions in the session's audio, in milliseconds from its first audio byte. They include the ~256 ms kept from before speech started, so `start_ms` to `end_ms` is exactly the audio the host recognised.
 
-`speaker` on `transcript` and `final` arrives with the speaker labels PR (Meetings, behind Labs).
+`speaker` on `transcript` and `final` is a Labs feature until Meetings (see Speaker labels below).
 
 **Order.**
 - For each utterance: `speech_start`, any `partial`s, then `speech_end` or `speech_dropped`; later `transcript`, any `tool`/`confirm`/`delta`, then `final` or `error`.
@@ -300,7 +300,7 @@ If the connection drops, the utterances not yet answered are lost. Recognition f
 1. Send `start`, the microphone as audio frames, and `stop`.
 2. Handle `ready`, `speech_start`, `partial`, `speech_end`, `final`, `error` and `done`.
 3. Ignore everything else.
-The macOS app (`apps/macos`, in review in #109–#117) does exactly this.
+The macOS app (`apps/macos`) does exactly this.
 
 **How utterances are found:** voice activity comes from Silero VAD (MIT, bundled, CPU) on 32 ms chunks:
 - speech starts after ~96 ms of speech; ~256 ms of audio from before the start is kept
@@ -320,9 +320,31 @@ In respond mode the session keeps the conversation (20 turns) for the life of th
 - In respond mode the model is told who spoke: each request it sees starts with `[Speaker S1]`, so it keeps track of who said what. `raw` and `text` stay untagged.
 - Labels are a hint for display, notes and the conversation. They never authorise an action.
 
+## Settings
+
+The host reads these environment variables at start-up. The others are described where they apply: `OPENVOICE_TOKEN` ([Auth](#auth)), `OPENVOICE_STYLES` (App-aware styles), `OPENVOICE_TOOLS` and `OPENVOICE_CONTACT` (respond mode), `OPENVOICE_MCP` ([MCP tools](#mcp-tools-and-confirmations)), `OPENVOICE_NOTES`, `OPENVOICE_DATA_DIR`, `OPENVOICE_EMBED_URL` and `OPENVOICE_EMBED_MODEL` ([Notes folders](#notes-folders)), `OPENVOICE_MAX_SESSIONS` (`/v1/listen`), and `OPENVOICE_LABS`, `OPENVOICE_DIAR_LIB` and `OPENVOICE_DIAR_MODEL` (speaker labels).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `OPENVOICE_HOST` | `127.0.0.1` | Address the host listens on. Any other address needs `OPENVOICE_TOKEN`. |
+| `OPENVOICE_PORT` | `8765` | Port the host listens on. |
+| `OPENVOICE_ASR_URL`, `OPENVOICE_ASR_MODEL` | `http://127.0.0.1:8100`, `Qwen/Qwen3-ASR-1.7B` | The speech model. |
+| `OPENVOICE_ASR_FAST_URL`, `OPENVOICE_ASR_FAST_MODEL` | `http://127.0.0.1:8103`, `Qwen3-ASR-1.7B-4bit` | The fast speech model, for `speed: "fast"` and live partials. `none` turns it off. |
+| `OPENVOICE_LLM_URL`, `OPENVOICE_LLM_MODEL` | `http://127.0.0.1:8101`, `mlx-community/Qwen3-4B-Instruct-2507-4bit` | The text model: clean-up, summaries and answers. |
+| `OPENVOICE_MT_URL`, `OPENVOICE_MT_MODEL` | the text model | The translation model. |
+| `OPENVOICE_MAX_AUDIO_SECONDS` | `600` | `max_audio_seconds`: the longest recording accepted (see [Audio](#audio)). |
+| `OPENVOICE_WARM_UP` | `1` | `0` stops the host warming the models at start-up and when a listening session opens ([model-workers](subsystems/model-workers.md)). |
+
+For the model servers that `host/workers/start_local.sh` starts:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `OPENVOICE_WORK` | `~/openvoice-work` | Where vllm-metal is installed; logs go to its `logs/`. |
+| `OPENVOICE_MLX_CACHE_MIB` | unset (the script sets `128` for the speech servers) | Caps the MLX buffer cache, in MiB, of a server started with `host/workers/mlx_cache_profile` on its `PYTHONPATH`. `128` about halves the speech servers' memory. |
+
 ## How the host uses the model servers (informative, may change)
 
-Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible. vLLM-Omni is the planned runtime for later milestones (speech output and full duplex); Listen does not need it.
+Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible. vLLM-Omni is the planned runtime for a later Listen release and for later milestones (speech output and full duplex); today's Listen does not need it.
 - **Speech:** Qwen3-ASR (`vllm serve Qwen/Qwen3-ASR-1.7B`), called through `/v1/audio/transcriptions`. Dictionary terms go into its context prompt.
 - **Text (clean-up, translation, answers):** any OpenAI-compatible `/v1/chat/completions`.
 - **Live partials:** repeated recognition of the growing utterance, on the fast speech model when there is one. This is an internal choice behind the same WebSocket.

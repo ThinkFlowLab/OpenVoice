@@ -1,6 +1,6 @@
 # Subsystems
 
-One doc per subsystem, grouped by the layers in the [architecture overview](../architecture-overview.svg). “Release” is the version where each one first ships.
+One doc per subsystem, grouped by the layers in the [architecture overview](../architecture-overview.svg). “Milestone” is the milestone where each one first ships.
 
 ## Endpoints
 

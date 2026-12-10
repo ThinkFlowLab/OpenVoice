@@ -16,10 +16,14 @@ root `README.md`.
 With the models running (and, for a build without the host inside, the
 host: see `host/README.md`), tap Left Option in any app and speak: each
 sentence is pasted at the cursor when you pause, and OpenVoice keeps
-listening. Tap Left Option again, or press Esc, to stop; it
-also stops after 8 seconds without speech. A card near the bottom of the
-screen shows what it hears and what it pasted; the menu bar icon and its
-menu show the state and any error.
+listening. It is cleaned up first, the host's `polish` mode: fillers,
+stutters and spoken self-corrections are removed, and the text model runs
+only for a sentence that has one. Settings → Transcribe → **Clean up
+speech** turns that off, for the words as recognized (`transcribe`).
+Tap Left Option again, or press Esc, to stop; it also stops after 8
+seconds without speech. A card near the bottom of the screen shows what
+it hears and what it pasted; the menu bar icon and its menu show the
+state and any error.
 
 While a model is still loading, up to a minute after launch, the menu bar
 icon is an hourglass and the menu says so. A hotkey then doesn't start
@@ -54,23 +58,42 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   `~/Library/Application Support/OpenVoice/history.json` (the latest 200),
   left out of Time Machine backups; Clear, or turning it off, deletes it.
   The menu shows the latest five under Recent.
-- **Model**: the speech model's speed, sent as `options.speed` (Fast, the
-  host's smaller model, only while it answers), and whether each of the
-  host's models answers.
-- **Settings**: the three hotkeys, the target language, how long a pause
-  ends a sentence, whether the host is running (with its log), the
-  permissions walkthrough and the app's language.
+- **Model**: downloads the ASR and LLM models and installs the fast
+  speech model; the speech model's speed, sent as `options.speed` (Fast,
+  the host's smaller model, only while it answers); and whether each of
+  the host's models answers.
+- **Settings**: the three hotkeys, whether Transcribe cleans up, the
+  target language, how long a pause ends a sentence, whether the host is
+  running (with its log), the permissions walkthrough and the app's
+  language.
+
+Each session tells the host which app was in front when it started (its
+bundle id, and whether a search field had focus), so the clean-up fits
+where the text goes: casual in chat apps, formal in mail, literal in
+terminals, code editors and search fields (docs/reference.md, "App-aware
+styles"). It stays on this Mac, like everything sent to the host.
 
 A tap is the key pressed and released on its own within half a second:
 Option shortcuts such as ⌥2 or ⌥-click don't start dictation. What the
 clipboard held, text, images or files, is put back after each paste.
+The hotkeys also work while an OpenVoice window is in front. With Finder or
+the desktop in front and no text field focused, nothing is pasted (Finder
+would save the text as a clipping file on the Desktop): the text is left on
+the clipboard, so what it held before is not put back, and the card says so.
 
 ## Permissions
 
 On first launch OpenVoice opens a walkthrough: each permission, what it is
 for, and a dot that turns green once it is granted. **Allow** shows the
 system prompt or opens its page in System Settings → Privacy & Security; the
-window updates when you come back. Open it again from Settings → Permissions.
+window updates when you come back. If OpenVoice isn't in the list there,
+drag its icon into the list: for Input Monitoring and Accessibility,
+**Allow** shows the icon in a small window in front of System Settings, with
+an arrow, and the walkthrough shows it next to **Allow**. macOS asks for
+your password and adds OpenVoice a few seconds later; the small window
+closes once the permission is granted (for Input Monitoring, after
+reopening, so close it yourself). Open the walkthrough again from
+Settings → Permissions.
 Permissions granted later, even after **Continue without granting**, work
 without a relaunch, except Input Monitoring: macOS applies it only once
 OpenVoice reopens, so the walkthrough offers **Reopen OpenVoice**. While one is missing, the menu says which and opens the
@@ -84,7 +107,7 @@ walkthrough.
 
 ## Build and run
 
-Needs Apple Silicon, macOS 14 or later, and Xcode (not only the Command Line
+Needs Apple Silicon, macOS 15 or later (the model runtime needs it), and Xcode (not only the Command Line
 Tools: from the macOS 27 SDK on, SwiftUI's `@State` is a macro whose compiler
 plugin ships only with Xcode). After installing Xcode, select it once:
 

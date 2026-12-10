@@ -1,6 +1,6 @@
 # Integrating OpenVoice
 
-How a client (desktop input method, phone app, web page) talks to the Personal Host. The full API is in [reference.md](reference.md); this guide is the path through it. Which host PR brings each part is in the status table at the top of reference.md.
+How a client (desktop input method, phone app, web page) talks to the Personal Host. The full API is in [reference.md](reference.md); this guide is the path through it.
 
 ## Start the host
 
@@ -9,7 +9,7 @@ host/workers/start_local.sh          # local models (see subsystems/model-worker
 python -m host.sessions             # the host on 127.0.0.1:8765
 ```
 
-The host and its `host/requirements.txt` arrive with the host core PR.
+Install `host/requirements.txt` first (root `README.md`, "Quick Start" → "Run from source").
 
 ## Find the host
 
@@ -75,7 +75,7 @@ The client only captures audio and renders events, so desktop, phone and web beh
 6. When the user stops, send `{"type": "stop"}` and wait for `done`. To drop everything instead, close the socket.
 7. Ignore event types you don't use (`speech_dropped`, `transcript`, `tool`, `delta`, `confirm`, `reset`).
 
-Match events by `utterance`. The user can start the next sentence while the host is still processing the last one, so events for two utterances can interleave. The macOS app (`apps/macos`, in review in #109–#117) is such a client. In a browser, capture with `AudioContext({sampleRate: 16000})` and send `Int16Array` frames.
+Match events by `utterance`. The user can start the next sentence while the host is still processing the last one, so events for two utterances can interleave. The macOS app (`apps/macos`) is such a client. In a browser, capture with `AudioContext({sampleRate: 16000})` and send `Int16Array` frames.
 
 Measured on an M1 Max, with live speech at real-time pace:
 - 1.5 s of key clicks and 1.5 s of loud noise started nothing
@@ -86,7 +86,7 @@ Measured on an M1 Max, with live speech at real-time pace:
 
 **Retrying a failed utterance.** An utterance `error` (`asr_failed`, `backend_unavailable`) means the host dropped that audio. `speech_start` and `speech_end` carry `start_ms` and `end_ms` (from the session's first audio byte), so keep each utterance's audio, from `start_ms` to `end_ms`, until its `final`, `error` or `speech_dropped` arrives, then drop it; send a failed one to `POST /v1/dictate`. Keep audio that no `speech_start` covers yet as well, because a later `speech_start` can still claim it. This ties what you keep to the results, not to a fixed time: a long push-to-talk press, or a host that has fallen behind, can report a failure minutes after the speech.
 
-## Live answers and follow-ups (respond mode; the voice answers PR)
+## Live answers and follow-ups (respond mode)
 
 - **Stream:** add `?stream=1` and read `text/event-stream`.
   - The events are `transcript` (what was heard), `tool` (a lookup started), `delta` (`{text}`, append it) and `final` (the whole result).
@@ -111,7 +111,7 @@ for (;;) {
 }
 ```
 
-## Tools: MCP servers (the MCP confirmations PR)
+## Tools: MCP servers
 
 Give respond mode tools by listing MCP servers in a JSON file (the `mcpServers` format other MCP clients use) and starting the host with `OPENVOICE_MCP=host/mcp.example.json`. The example server (`host/mcp_servers/mac.py`) offers these tools, all on this Mac:
 - read-only: the time, your Shortcuts
@@ -128,7 +128,7 @@ Measured on an M1 Max, with live speech:
 
 ## Who is speaking (Meetings, behind Labs)
 
-Speaker labels arrive with the speaker labels PR, behind a Labs switch that is off by default.
+Speaker labels are behind a Labs switch that is off by default (setup in `host/README.md`).
 - When `GET /v1/capabilities` shows `listen.speakers: true`, send `"speakers": true` in the listen `start` message. Each `transcript` and `final` then carries `speaker: {id, score, also?}`. Voices are `S1`, `S2`, … within a session.
 - While it shows `false`, don't send `"speakers": true`: the session would end with `unsupported_option`.
 - Use labels for display and notes only, never to allow an action.

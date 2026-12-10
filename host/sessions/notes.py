@@ -14,9 +14,11 @@ import re
 import sqlite3
 import stat
 import time
+import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 from typing import Annotated
@@ -40,7 +42,7 @@ class UseFor(Fields):
 class Settings(Fields):
     folders: list[Annotated[str, StringConstraints(min_length=1, max_length=4096)]] = Field(min_length=1, max_length=20)
     extensions: list[Annotated[str, StringConstraints(pattern=r"^\.[A-Za-z0-9]{1,10}$")]] = Field(
-        default_factory=lambda: [".md", ".markdown", ".txt"], min_length=1, max_length=20)
+        default_factory=lambda: [".md", ".markdown", ".txt", ".pdf", ".docx"], min_length=1, max_length=20)
     max_file_kb: int = Field(default=1024, ge=1, le=102400)
     max_files: int = Field(default=5000, ge=1, le=100000)
     min_score: float = Field(default=0.45, ge=0, le=1)
@@ -86,6 +88,7 @@ def note_files(settings):
     symbolic links are never followed, so nothing outside the chosen folders is read."""
     exts = {e.lower() for e in settings.extensions}
     found, seen, skipped, limit = [], set(), 0, settings.max_file_kb * 1024
+    # A PDF or Word file is mostly layout and pictures: its file may be 20 times the size of a text note.
     for folder in settings.folders:
         root = Path(folder).expanduser().resolve()
         if not root.is_dir():
@@ -102,7 +105,8 @@ def note_files(settings):
                     continue
                 if not stat.S_ISREG(st.st_mode):
                     continue  # a symbolic link, a device or a pipe
-                if st.st_size > limit or len(found) >= settings.max_files:
+                if st.st_size > limit * (DOCUMENT_SCALE if p.suffix.lower() in DOCUMENTS else 1) \
+                        or len(found) >= settings.max_files:
                     skipped += 1
                     continue
                 seen.add(p)
@@ -168,12 +172,25 @@ def passages(text):
 COMMON = set("""i ok am pm tbd faq etc monday tuesday wednesday thursday friday saturday sunday january february march
 april may june july august september october november december""".split())
 TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+HAN = re.compile(r"[\u4e00-\u9fff]")
+HAN_WORD = re.compile(r"[\u4e00-\u9fff]{2,8}")
+NAME_TAGS = {"nr", "nrfg", "nrt", "ns", "nt", "nz"}  # jieba's people, places, organisations, other proper nouns
+
+
+def chinese_names(text):
+    """Chinese names in a passage: the words jieba's dictionary tags as people, places, organisations or other
+    proper nouns, 2 to 8 characters. Jargon it doesn't know (a new product name) is missed: extra_terms adds it."""
+    if not HAN.search(text):
+        return []
+    import jieba
+    import jieba.posseg  # loaded at the first Chinese note: about 1 s
+    jieba.setLogLevel(logging.WARNING)
+    return [w for w, tag in jieba.posseg.cut(text) if tag in NAME_TAGS and HAN_WORD.fullmatch(w)]
 
 
 def terms(text, exclude=()):
     """Distinctive terms in a passage, first seen first, at most 20: words with an inner capital (openJiuwen), letters
-    with digits (Qwen3, GB10), acronyms (MCP) and capitalised words inside a sentence (names).
-    shortcut: Latin-script terms only; Chinese names need a segmenter, add one if users ask."""
+    with digits (Qwen3, GB10), acronyms (MCP), capitalised words inside a sentence (names) and Chinese names."""
     skip = {e.casefold() for e in exclude}
     out = []
     for m in TOKEN.finditer(text):
@@ -188,6 +205,11 @@ def terms(text, exclude=()):
         name = len(tok) > 1 and tok[0].isupper() and tok[1:].islower() and not starts
         if inner or mixed or acronym or name:
             out.append(tok)
+            if len(out) == 20:
+                return out
+    for word in chinese_names(text):
+        if word not in out and word.casefold() not in skip:
+            out.append(word)
             if len(out) == 20:
                 break
     return out
@@ -223,10 +245,47 @@ class Hit:
     score: float
 
 
+DOCUMENTS, DOCUMENT_SCALE = (".pdf", ".docx"), 20
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
 def read_note(path):
-    """The note's text, or "" for a binary file (a NUL byte early on); undecodable bytes are replaced."""
+    """The note's text, or "" for a binary file (a NUL byte early on) or a document whose text can't be read
+    (encrypted, damaged, or a scan without text); undecodable bytes are replaced."""
+    if path.suffix.lower() in DOCUMENTS:
+        try:
+            return (pdf_text if path.suffix.lower() == ".pdf" else docx_text)(path)
+        except OSError:
+            raise
+        except Exception as exc:  # whatever a damaged file makes the parser raise: no passages, the scan goes on
+            log.info("Document not read: %s", type(exc).__name__)
+            return ""
     data = path.read_bytes()
     return "" if b"\0" in data[:8192] else data.decode("utf-8", errors="replace")
+
+
+def pdf_text(path):
+    from pypdf import PdfReader
+    reader = PdfReader(path)
+    return "" if reader.is_encrypted else "\n\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+def docx_text(path):
+    """A Word file's paragraphs, its headings as Markdown headings, so passages split at them as in a note."""
+    with zipfile.ZipFile(path) as z:
+        info = z.getinfo("word/document.xml")
+        if info.file_size > 64 << 20:
+            raise ValueError("too large unpacked")  # a zip bomb
+        root = ElementTree.fromstring(z.read(info))
+    out = []
+    for p in root.iter(W + "p"):
+        text = "".join(e.text or "" if e.tag == W + "t" else "\t" if e.tag == W + "tab" else "\n"
+                       for e in p.iter() if e.tag in (W + "t", W + "tab", W + "br")).strip()
+        style = p.find(f"{W}pPr/{W}pStyle")
+        level = re.fullmatch(r"Heading([1-6])", style.get(W + "val", "")) if style is not None else None
+        if text:
+            out.append("#" * int(level[1]) + " " + text if level else text)
+    return "\n\n".join(out)
 
 
 class Index:
@@ -326,6 +385,7 @@ class Index:
         except OSError:
             return  # gone or unreadable since the walk; the next pass sees it again
         parts = passages(text)
+        found = await asyncio.to_thread(lambda: [terms(f"{h}. {t}") for h, t in parts])  # jieba: off the event loop
         vectors = []
         for i in range(0, len(parts), BATCH):
             vectors += await self.embed([f"{h}\n{t}" if h else t for h, t in parts[i:i + BATCH]])
@@ -333,11 +393,11 @@ class Index:
             raise ValueError("embedding count")
         with self.db:
             self.db.execute("DELETE FROM passages WHERE path = ?", (path,))
-            for (heading, body), vector in zip(parts, vectors):
+            for (heading, body), vector, words in zip(parts, vectors, found):
                 v = np.asarray(vector, dtype=np.float32)
                 v /= np.linalg.norm(v) or 1
                 self.db.execute("INSERT INTO passages(path, heading, text, terms, vector) VALUES (?, ?, ?, ?, ?)",
-                                (path, heading, body, json.dumps(terms(f"{heading}. {body}")), v.tobytes()))
+                                (path, heading, body, json.dumps(words), v.tobytes()))
             self.db.execute("INSERT OR REPLACE INTO files VALUES (?, ?, ?)", (path, *stamp))
 
     def search(self, vector, k, min_score):

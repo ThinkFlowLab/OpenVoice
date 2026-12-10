@@ -42,6 +42,14 @@ struct AgentChatView: View {
                                         .font(.caption)
                                         .help(turn.notes.joined(separator: "\n"))
                                 }
+                                if turn.replaceable {
+                                    Button(tr("Replace selection", "替换选中的文字")) { chat.replace(turn.id) }
+                                        .padding(.leading, 24)
+                                        .help(tr("Put this answer in place of the text you selected",
+                                                 "用这个回答替换你选中的文字"))
+                                } else if let note = turn.note {
+                                    Text(note).font(.caption).foregroundStyle(.secondary).padding(.leading, 24)
+                                }
                             }
                         }
                         draft

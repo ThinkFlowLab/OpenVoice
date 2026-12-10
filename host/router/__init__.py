@@ -30,4 +30,7 @@ def load():
     # Embedding model for the user's notes (host/sessions/notes.py); used only when OPENVOICE_NOTES is set.
     routes["embed"] = Route(env("OPENVOICE_EMBED_URL", "http://127.0.0.1:8106").rstrip("/"),
                             env("OPENVOICE_EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B"))
+    # Speech output (Labs until Speak): a /v1/audio/speech server such as vLLM-Omni. Only when set: no local default yet.
+    if env("OPENVOICE_TTS_URL", "none") not in ("", "none"):
+        routes["tts"] = Route(env("OPENVOICE_TTS_URL").rstrip("/"), env("OPENVOICE_TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"))
     return routes

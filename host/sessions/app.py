@@ -11,15 +11,15 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 
 from .. import router
-from . import diarizer, notes as notes_module, prompts, tools, vad as vad_module
+from . import diarizer, notes as notes_module, prompts, speech, tools, vad as vad_module
 from .mcp_tools import MCPTools
 from .noise import without_noise
-from .options import Options, RespondRequest, SummarizeRequest, Term, TranslateRequest, Turn
+from .options import Options, RespondRequest, SpeakRequest, SummarizeRequest, Term, TranslateRequest, Turn
 
 MODES = ("transcribe", "polish", "translate", "respond", "summarize")
 
@@ -185,6 +185,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
     # Later-milestone features land behind Labs, off by default (AGENTS.md): speaker labels until Meetings.
     labels_on = os.getenv("OPENVOICE_LABS") == "1" and (speaker_factory is not None or diarizer.available())
     speaker_factory = speaker_factory or (lambda: diarizer.DiarSession(diarizer.load()))
+    speak_on = os.getenv("OPENVOICE_LABS") == "1" and "tts" in urls  # speech output, until Speak
     limit = int(os.getenv("OPENVOICE_MAX_AUDIO_SECONDS", "600"))
     capacity = int(os.getenv("OPENVOICE_MAX_SESSIONS", "4"))
     if min(limit, capacity) < 1:
@@ -375,7 +376,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                 return any(row["id"] == models[k] for row in response.json()["data"])
             except (httpx.HTTPError, KeyError, TypeError, ValueError):
                 return False
-        names = [k for k in ("asr", "llm", "asr_fast") if k in urls] + (["embed"] if index else [])
+        names = [k for k in ("asr", "llm", "asr_fast") if k in urls] + (["embed"] if index else []) + (["tts"] if speak_on else [])
         if (urls["mt"], models["mt"]) != (urls["llm"], models["llm"]):
             names.append("mt")  # a separate translation model
         backends = {k: dict(ok=ok, model=models[k]) for k, ok in zip(names, await asyncio.gather(*map(probe, names)))}
@@ -391,6 +392,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
             notes = dict(enabled=True, files=index.files, passages=index.passages, skipped=index.skipped,
                          indexing=index.state)
         return dict(contract="0.9", modes=list(MODES), notes=notes,
+                    speak=dict(enabled=speak_on, model=models["tts"] if speak_on else None),
                     listen=dict(available=vad_module.MODEL.is_file(), vad="silero", vad_models=["silero", "level", "off"],
                                 speakers=labels_on, speaker_model=diarizer.MODEL_ID if labels_on else None),
                     speeds=["accurate", "fast"] if "asr_fast" in urls else ["accurate"], languages=["auto", "en", "zh"],
@@ -728,6 +730,30 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
             return dict(request_id=req.request_id or uuid.uuid4().hex, source=req.text, text=translation,
                         output_language=req.output_language, warnings=[], timings_ms=dict(translate=ms, total=ms),
                         models=dict(mt=models["mt"]))
+
+    @app.post("/v1/speak")
+    async def speak(request: Request):
+        """Text in, a WAV out (Labs: speech output), for example a voice answer for the app to play."""
+        auth(request)
+        if not speak_on:
+            raise Fault(409, "speak_off", "Speech output is a Labs feature: set OPENVOICE_LABS=1 and OPENVOICE_TTS_URL.")
+        start = time.monotonic()
+        with slot():
+            try:
+                req = SpeakRequest.model_validate_json(await request.body())
+            except ValueError:
+                raise invalid() from None
+            try:
+                audio = await speech.synthesize(app.state.client, urls["tts"], models["tts"], req.text, req.voice,
+                                                req.language)
+            except (httpx.RequestError, TimeoutError):
+                raise Fault(503, "backend_unavailable", "The speech output model is not reachable or too slow.") from None
+            except speech.TooLong:
+                raise Fault(413, "text_too_long", "The speech is longer than the model makes in one call: send less text.") from None
+            except speech.SpeechFailed:
+                raise Fault(502, "tts_failed", "The speech output model returned no whole audio.") from None
+        return Response(audio, media_type="audio/wav",
+                        headers={"Server-Timing": f"tts;dur={round((time.monotonic()-start)*1000)}"})
 
     @app.post("/v1/summarize")
     async def summarize_text(request: Request):

@@ -15,7 +15,7 @@ One doc per subsystem, grouped by the layers in the [architecture overview](../a
 | --- | --- | --- |
 | [ASR Pipeline](asr-pipeline.md) | Recognize, clean up, insert | Listen |
 | [Speaker Labels](speaker-labels.md) | Diarization and voiceprint enrolment | Meetings |
-| [TTS Director](tts-director.md) | Expressive TTS with an LLM director | Speak |
+| [TTS Director](tts-director.md) | Speech output (Labs), then expressive TTS with an LLM director | Speak |
 | [Full-Duplex](full-duplex.md) | Barge-in, rewind, resume | Converse |
 
 ## Personal Host · context & memory

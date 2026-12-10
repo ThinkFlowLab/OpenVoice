@@ -70,6 +70,36 @@ paths:
                   timings_ms: { type: object }
         "400": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
+  /v1/speak:
+    post:
+      summary: Read text aloud (Labs, speech output until the Speak milestone)
+      description: >
+        Returns the speech as one WAV from the speech server (OPENVOICE_TTS_URL). A clip the server marks as
+        cut off at its length limit (X-Audio-Truncated) is 413 text_too_long. 409 speak_off without OPENVOICE_LABS=1
+        and OPENVOICE_TTS_URL.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              additionalProperties: false
+              properties:
+                text: { type: string, minLength: 1, maxLength: 2000 }
+                language: { type: string, default: auto, description: "BCP-47; sent to the server as its language name (English, Chinese, ...)" }
+                voice: { type: string, pattern: "^[A-Za-z0-9_-]{0,64}$", description: "The server's voice name; empty for its default" }
+      responses:
+        "200":
+          description: The speech, as WAV; header `Server-Timing` gives the host's time (`tts;dur=<ms>`)
+          content:
+            audio/wav:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/summarize:
     post:
       summary: Summarize typed or selected text
@@ -366,6 +396,12 @@ components:
             passages: { type: integer }
             skipped: { type: integer, description: Notes left out for size or count }
             indexing: { type: string, enum: [indexing, ready, failed] }
+        speak:
+          type: object
+          description: Speech output, POST /v1/speak (Labs; OPENVOICE_LABS=1 and OPENVOICE_TTS_URL)
+          properties:
+            enabled: { type: boolean }
+            model: { type: [string, "null"] }
         max_audio_seconds: { type: integer }
         max_dictionary_terms: { type: integer }
         audio_formats: { type: array, items: { type: string } }

@@ -96,17 +96,25 @@ final class DictationController: ObservableObject {
             return
         }
         let settings = AppSettings.shared
+        // A host without the fast model would refuse every sentence.
+        let speed: SpeechSpeed = HostStatus.shared.fastAvailable ? settings.speechSpeed : .accurate
+        // Every sentence would fail while a model it needs is loading: the card
+        // would show what was heard and paste nothing. Say why instead.
+        if let wait = HostSupervisor.shared.wait(for: mode, fast: speed == .fast) {
+            self.mode = mode
+            fail(Self.describe(wait))
+            return
+        }
         sessionID += 1
         let id = sessionID
         self.mode = mode
-        // A host without the fast model would refuse every sentence.
-        let speed: SpeechSpeed = HostStatus.shared.fastAvailable ? settings.speechSpeed : .accurate
         let session = HostListenSession(hostBaseURL: AppSettings.hostURL, mode: mode,
                                         outputLanguage: mode == .translate ? settings.targetLanguage : nil,
                                         endSilenceMs: settings.endSilenceMs,
                                         dictionary: Vocabulary.shared.words, speed: speed.rawValue,
                                         cleanUp: settings.cleanUp,
-                                        history: mode == .respond ? chat.history : []) { [weak self] event in
+                                        history: mode == .respond ? chat.history : [],
+                                        context: AppContext.current()) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }
@@ -241,6 +249,20 @@ final class DictationController: ObservableObject {
     private func clearLiveText() {
         guard !overlay.isFlashing, let card = sessionCard else { return }
         overlay.show(card)
+    }
+
+    private static func describe(_ wait: HostSupervisor.Wait) -> String {
+        switch wait {
+        case .loading(let service):
+            tr("The \(service.label.lowercased()) is still loading; try again in a moment.",
+               "\(service.label)还在加载，请稍后再试。")
+        case .notDownloaded(let service):
+            tr("The \(service.label.lowercased()) isn't downloaded yet: see the Model tab.",
+               "\(service.label)还没下载：见「模型」标签页。")
+        case .failed(let service):
+            tr("The \(service.label.lowercased()) couldn't start: see Settings → Host.",
+               "\(service.label)无法启动：见「设置 → 主机」。")
+        }
     }
 
     private func fail(_ message: String) {

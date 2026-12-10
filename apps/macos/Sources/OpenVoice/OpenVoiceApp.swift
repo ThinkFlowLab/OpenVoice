@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct OpenVoiceApp: App {
     @StateObject private var controller = DictationController()
+    @ObservedObject private var supervisor = HostSupervisor.shared
 
     init() {
         HostSupervisor.shared.start()
@@ -30,7 +31,7 @@ struct OpenVoiceApp: App {
 
     private var statusSymbol: String {
         switch controller.status {
-        case .idle: return "mic"
+        case .idle: return supervisor.loadingModels ? "hourglass" : "mic"
         case .listening: return "mic.fill"
         case .finishing: return "waveform"
         case .error: return "exclamationmark.triangle"

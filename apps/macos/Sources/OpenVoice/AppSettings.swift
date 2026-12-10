@@ -92,6 +92,13 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(cleanUp, forKey: Keys.cleanUp) }
     }
 
+    /// Whether a question spoken to Agent goes into the Agent window's box,
+    /// to check and edit before it is asked, instead of being asked at once.
+    /// Off by default.
+    @Published var agentDraft: Bool {
+        didSet { UserDefaults.standard.set(agentDraft, forKey: Keys.agentDraft) }
+    }
+
     /// Used only when the host has the fast model (HostStatus.fastAvailable).
     @Published var speechSpeed: SpeechSpeed {
         didSet { UserDefaults.standard.set(speechSpeed.rawValue, forKey: Keys.speechSpeed) }
@@ -113,6 +120,7 @@ final class AppSettings: ObservableObject {
         static let keepHistory = "keepHistory"
         static let speechSpeed = "speechSpeed"
         static let cleanUp = "cleanUp"
+        static let agentDraft = "agentDraft"
     }
 
     private init() {
@@ -132,6 +140,7 @@ final class AppSettings: ObservableObject {
         hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
         keepHistory = defaults.bool(forKey: Keys.keepHistory)
         cleanUp = defaults.object(forKey: Keys.cleanUp) as? Bool ?? true
+        agentDraft = defaults.bool(forKey: Keys.agentDraft)
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
     }
 

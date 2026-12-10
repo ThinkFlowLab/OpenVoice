@@ -26,4 +26,14 @@ struct AgentChatTests {
         #expect(history.first?["content"] == "q3")
         #expect(history.last?["content"] == "a12")
     }
+
+    /// Reviewing first, a spoken question is only written down, cleaned up
+    /// as Transcribe would be, and the host doesn't answer it.
+    @Test func aQuestionToReviewIsOnlyWrittenDown() {
+        #expect(HostListenSession.hostMode(.respond, cleanUp: true) == "respond")
+        #expect(HostListenSession.hostMode(.respond, cleanUp: true, draft: true) == "polish")
+        #expect(HostListenSession.hostMode(.respond, cleanUp: false, draft: true) == "transcribe")
+        #expect(HostListenSession.hostMode(.transcribe, cleanUp: true) == "polish")
+        #expect(HostListenSession.hostMode(.translate, cleanUp: true, draft: true) == "translate")
+    }
 }

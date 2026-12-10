@@ -38,6 +38,10 @@ final class AgentChat: ObservableObject {
     @Published private(set) var isListening = false
     /// A typed question is being answered.
     @Published private(set) var isAsking = false
+    /// The question box's text: typed, or spoken to review before asking.
+    @Published var draftText = ""
+    /// Counts the spoken words put into the box, so the view focuses it.
+    @Published private(set) var draftFilled = 0
     /// An action waiting for the user's OK: its id and what it does.
     @Published private(set) var pendingAction: (id: String, label: String)?
     /// Sends the user's answer to `pendingAction`; set by DictationController.
@@ -121,6 +125,16 @@ final class AgentChat: ObservableObject {
             isAsking = false
             asking = nil
         }
+    }
+
+    /// Adds a spoken question to the box, after anything already there, and
+    /// brings the window forward to check it: Return asks it, Esc clears it.
+    func addToDraft(_ text: String) {
+        liveQuestion = ""
+        guard !text.isEmpty else { return }
+        draftText = draftText.isEmpty ? text : draftText + " " + text
+        draftFilled += 1
+        open()
     }
 
     /// Stops a typed question being answered, and drops it.

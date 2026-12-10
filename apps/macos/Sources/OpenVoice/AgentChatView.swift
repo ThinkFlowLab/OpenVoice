@@ -5,7 +5,6 @@ import SwiftUI
 struct AgentChatView: View {
     @ObservedObject var chat: AgentChat
     @ObservedObject private var settings = AppSettings.shared
-    @State private var question = ""
     @FocusState private var questionFocused: Bool
 
     var body: some View {
@@ -66,24 +65,32 @@ struct AgentChatView: View {
             }
             Divider()
             HStack(spacing: 8) {
-                TextField(tr("Ask, or follow up…", "提问或追问…"), text: $question)
+                TextField(tr("Ask, or follow up…", "提问或追问…"), text: $chat.draftText)
                     .textFieldStyle(.roundedBorder)
                     .focused($questionFocused)
                     .onSubmit(send)
+                    .onExitCommand { chat.draftText = "" }
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)
                 }
                 .buttonStyle(.borderless)
-                .disabled(!chat.canAsk || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!chat.canAsk || chat.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help(tr("Ask (Return)", "提问（回车）"))
             }
             .padding([.horizontal, .top], 10)
+            .onChange(of: chat.draftFilled) { questionFocused = true }
             HStack {
                 Text(tr("\(chat.turns.count) exchanges this run", "本次运行 \(chat.turns.count) 轮对话"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Toggle(tr("Review before sending", "发送前检查"), isOn: $settings.agentDraft)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.caption)
+                    .help(tr("Off: a spoken question is asked at once. On: it goes into the box above, to check and edit; Return asks it, Esc clears it.",
+                             "关闭：说出的问题立即提问。开启：问题先放进上方输入框，检查修改后按回车提问，按 Esc 清空。"))
                 Button(tr("Clear", "清空"), role: .destructive) { chat.clear() }
                     .disabled(chat.turns.isEmpty)
             }
@@ -123,7 +130,8 @@ struct AgentChatView: View {
             HStack(spacing: 8) {
                 Image(systemName: "mic.fill")
                     .foregroundStyle(Color.accentColor)
-                Text(tr("Listening…", "正在聆听…"))
+                Text(settings.agentDraft ? tr("Listening… your words go into the box below to check.", "正在聆听…你说的话会放进下方输入框供检查。")
+                                         : tr("Listening…", "正在聆听…"))
                     .foregroundStyle(.secondary)
             }
         }
@@ -145,9 +153,9 @@ struct AgentChatView: View {
     /// Asks what was typed, unless a question is being heard or answered;
     /// the text then stays, to send once that is done.
     private func send() {
-        guard chat.canAsk, !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        chat.ask(question)
-        question = ""
+        guard chat.canAsk, !chat.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        chat.ask(chat.draftText)
+        chat.draftText = ""
         questionFocused = true
     }
 

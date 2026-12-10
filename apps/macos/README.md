@@ -60,8 +60,11 @@ While one mode is listening, the other keys do nothing.
 
 The OpenVoice window (menu bar → Settings…) has a tab for each area:
 
-- **Vocabulary**: names and jargon the speech model should expect, sent as
-  `options.dictionary`.
+- **Vocabulary**: names and jargon the speech model should expect, each
+  with how it tends to be misheard ("work swarm" for WorkSwarm), sent as
+  `options.dictionary` with `aliases`; and shortcuts, a phrase you say and
+  what to write instead ("btw" → "by the way"), sent as
+  `options.replacements` in every mode but Agent.
 - **History**: off until **Keep history** is turned on. Then what was
   pasted, and Agent's exchanges, newest first; click an entry to expand
   it; search it, copy an entry to paste it again, or delete it. It stays on this Mac, in
@@ -72,8 +75,9 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   that text to the host, and the answer, which often repeats it, is kept
   here too.
 - **Notes & Tools**: all off until turned on. **Answer from my notes**
-  takes up to 20 folders of Markdown and text notes: Agent answers from
-  them, naming the notes it used under the answer, and dictation keeps the names in them spelled right. They are read
+  takes up to 20 folders of Markdown and text notes, PDF and Word files:
+  Agent answers from them, naming the notes it used under the answer, and
+  dictation keeps the names in them, English or Chinese, spelled right. They are read
   and indexed on this Mac by the notes model (Qwen3 Embedding 0.6B, 1.2 GB,
   downloaded in the Model tab, running only while notes are on), and never
   changed; the tab shows how many are indexed. **Web lookups** lets Agent

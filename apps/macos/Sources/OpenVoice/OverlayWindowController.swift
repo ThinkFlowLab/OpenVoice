@@ -4,8 +4,8 @@ import SwiftUI
 /// A floating card near the bottom of the screen that shows what dictation
 /// is doing: listening, the sentence as it is spoken, the pasted result,
 /// or an error. It never becomes key or activates OpenVoice, so it never
-/// takes focus from the app being dictated into; while listening it takes
-/// clicks on its Stop button, and otherwise ignores the mouse.
+/// takes focus from the app being dictated into; while the session is
+/// listening it takes clicks on its Stop button, and otherwise ignores the mouse.
 @MainActor
 final class OverlayWindowController {
     static let shared = OverlayWindowController()
@@ -26,10 +26,20 @@ final class OverlayWindowController {
         set { state.mode = newValue }
     }
 
-    /// What the card's Stop button does; it shows only while listening.
+    /// What the card's Stop button does.
     var onStop: (@MainActor () -> Void)? {
         get { state.onStop }
         set { state.onStop = newValue }
+    }
+
+    /// Whether the card offers Stop: while the session is listening, whatever
+    /// the card shows. Only then does it take clicks.
+    var canStop: Bool {
+        get { state.canStop }
+        set {
+            state.canStop = newValue
+            window?.ignoresMouseEvents = !newValue
+        }
     }
 
     /// Whether a flash (see `flash`) is still on screen.
@@ -64,7 +74,7 @@ final class OverlayWindowController {
         state.content = content
         let window = window ?? makeWindow()
         self.window = window
-        window.ignoresMouseEvents = !content.isListening
+        window.ignoresMouseEvents = !state.canStop
         fit(window)
         window.orderFrontRegardless()
         // SwiftUI may lay out the new content only on the next turn of the

@@ -9,14 +9,6 @@ enum OverlayContent: Equatable {
     /// translation that was pasted.
     case result(String, translation: String? = nil)
     case error(String)
-
-    /// Listening, before or after the first words: the card offers Stop.
-    var isListening: Bool {
-        switch self {
-        case .listening, .live: true
-        default: false
-        }
-    }
 }
 
 @MainActor
@@ -24,7 +16,10 @@ final class OverlayState: ObservableObject {
     @Published var content: OverlayContent = .listening
     /// The running session's mode, shown next to the product name.
     @Published var mode: DictationMode?
-    /// What the Stop button does while listening.
+    /// Whether the session is listening: the card then offers Stop,
+    /// whatever it shows (a sentence just pasted, too).
+    @Published var canStop = false
+    /// What the Stop button does.
     var onStop: (@MainActor () -> Void)?
 }
 
@@ -48,6 +43,15 @@ struct OverlayView: View {
                 if let mode = state.mode {
                     Text("· \(mode.label)")
                 }
+                if state.canStop, let onStop = state.onStop {
+                    Spacer(minLength: 8)
+                    Button(action: onStop) {
+                        Label(tr("Stop", "停止"), systemImage: "stop.fill")
+                    }
+                    .controlSize(.small)
+                    .foregroundStyle(.primary)
+                    .help(tr("Stop listening (or tap the hotkey again, or press Esc)", "停止聆听（也可再按一次热键或按 Esc）"))
+                }
             }
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -64,9 +68,9 @@ struct OverlayView: View {
     private var content: some View {
         switch state.content {
         case .listening:
-            row("mic.fill", tr("Listening…", "正在聆听…"), .accentColor, stop: true)
+            row("mic.fill", tr("Listening…", "正在聆听…"), .accentColor)
         case .live(let text):
-            row("mic.fill", text, .accentColor, lines: 6, stop: true)
+            row("mic.fill", text, .accentColor, lines: 6)
         case .finishing:
             row("waveform", tr("Finishing…", "正在完成…"), .accentColor)
         case .result(let text, let translation):
@@ -85,21 +89,13 @@ struct OverlayView: View {
         }
     }
 
-    private func row(_ icon: String, _ text: String, _ tint: Color, lines: Int = 2, stop: Bool = false) -> some View {
+    private func row(_ icon: String, _ text: String, _ tint: Color, lines: Int = 2) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
                 .foregroundStyle(tint)
                 .font(.title2)
             Text(text)
                 .lineLimit(lines)
-            if stop, let onStop = state.onStop {
-                Spacer(minLength: 8)
-                Button(action: onStop) {
-                    Label(tr("Stop", "停止"), systemImage: "stop.fill")
-                }
-                .controlSize(.small)
-                .help(tr("Stop listening (or tap the hotkey again, or press Esc)", "停止聆听（也可再按一次热键或按 Esc）"))
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

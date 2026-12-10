@@ -18,7 +18,9 @@ enum DictationStatus: Equatable {
 /// stop. Another mode's key is ignored meanwhile.
 @MainActor
 final class DictationController: ObservableObject {
-    @Published private(set) var status: DictationStatus = .idle
+    @Published private(set) var status: DictationStatus = .idle {
+        didSet { overlay.canStop = status == .listening }
+    }
     /// The running (or last) session's mode.
     @Published private(set) var mode: DictationMode = .transcribe
 

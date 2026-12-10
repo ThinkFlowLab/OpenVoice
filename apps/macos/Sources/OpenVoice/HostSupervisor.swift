@@ -76,8 +76,11 @@ final class HostSupervisor: ObservableObject {
     /// The model servers a session in `mode` needs. Transcribe needs only
     /// speech: if clean-up can't run, the host pastes the words as recognized.
     /// Translate and Agent need the text model too, or nothing is pasted.
-    nonisolated static func needed(for mode: DictationMode, fast: Bool) -> [Service] {
-        [fast ? .asrFast : .asr] + (mode == .transcribe ? [] : [.llm])
+    /// A stage the user sent to another server (`elsewhere`) needs no model here.
+    nonisolated static func needed(for mode: DictationMode, fast: Bool, elsewhere: Set<Stage> = []) -> [Service] {
+        let speech: [Service] = elsewhere.contains(.asr) ? [] : [fast ? .asrFast : .asr]
+        let text = mode != .transcribe && !elsewhere.contains(mode == .translate ? .mt : .llm)
+        return speech + (text ? [.llm] : [])
     }
 
     /// The first of `needed` that isn't ready in `states`, and why; nil when
@@ -97,7 +100,7 @@ final class HostSupervisor: ObservableObject {
 
     /// Whether a session in `mode` must wait, and why.
     func wait(for mode: DictationMode, fast: Bool) -> Wait? {
-        Self.wait(for: Self.needed(for: mode, fast: fast), in: states)
+        Self.wait(for: Self.needed(for: mode, fast: fast, elsewhere: Set(StageEndpoints.shared.endpoints.keys)), in: states)
     }
 
     /// Whether any model server is loading its model, for the menu bar.
@@ -310,11 +313,14 @@ final class HostSupervisor: ObservableObject {
         }
     }
 
-    /// What the host gets from NotesAndTools. Writes nothing.
+    /// What the host gets from NotesAndTools, and the stages the user sent to
+    /// another server (Model tab, with their keys from the keychain). Writes nothing.
     private func notesAndToolsSettings(_ host: URL) -> NotesAndTools.HostFiles {
-        NotesAndTools.shared.hostFiles(
+        var files = NotesAndTools.shared.hostFiles(
             python: host.appending(path: "python/bin/python3").path,
             pythonPath: host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path)
+        files.environment.merge(StageEndpoints.shared.environment()) { $1 }
+        return files
     }
 
     /// Brings what runs in line with the Notes & tools settings: the host
@@ -338,6 +344,12 @@ final class HostSupervisor: ObservableObject {
             hostSettings = settings
         }
         applyNotesModel()
+    }
+
+    /// The Model tab changed where a stage runs: the host restarts with it,
+    /// as for Notes & tools, once no session is running.
+    func applyEndpoints() {
+        applyNotesAndTools()
     }
 
     private func applyNotesModel() {
@@ -367,6 +379,52 @@ final class HostSupervisor: ObservableObject {
         cancelDownload(service)
         if let process = processes.removeValue(forKey: service) { process.terminate() }
         if states[service] != .external { states[service] = .off }
+    }
+
+    /// The folder of `service`'s model on this Mac, if it is there.
+    nonisolated static func modelFolder(_ service: Service) -> URL? {
+        let folder = service == .asrFast ? fastModel : downloadable(service).map {
+            FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/huggingface/hub")
+                .appending(path: "models--" + $0.replacingOccurrences(of: "/", with: "--"))
+        }
+        return folder.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+    }
+
+    /// The disk space the files under `folder` take; links count as links, so
+    /// a Hugging Face snapshot's files count once, in its blobs.
+    nonisolated static func size(of folder: URL) -> Int64 {
+        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
+        var total: Int64 = 0
+        while let file = files?.nextObject() as? URL {
+            total += Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
+        }
+        return total
+    }
+
+    /// Whether `service`'s model can be removed: it is here, the app runs its
+    /// server or none, and nothing is being downloaded or installed.
+    func canRemove(_ service: Service) -> Bool {
+        guard Self.bundledRuntime != nil, Self.modelFolder(service) != nil else { return false }
+        switch states[service] {
+        case .external, .downloading, .installing: return false
+        default: return installer == nil || service != .asr
+        }
+    }
+
+    /// Stops `service`'s server and deletes its model; it can be downloaded
+    /// (or, the fast model, installed) again. Returns the bytes freed.
+    func remove(_ service: Service) async -> Int64 {
+        guard canRemove(service), let folder = Self.modelFolder(service) else { return 0 }
+        if let process = processes.removeValue(forKey: service) {
+            process.terminate()
+            for _ in 0..<50 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+        let freed = Self.size(of: folder)
+        let removed = (try? FileManager.default.removeItem(at: folder)) != nil
+        states[service] = removed ? .notDownloaded : .failed(tr("Couldn't delete \(folder.path).", "无法删除 \(folder.path)。"))
+        await HostStatus.shared.refresh()
+        return removed ? freed : 0
     }
 
     /// Whether the fast speech model can be installed here: the bundled runtime
@@ -525,10 +583,10 @@ final class HostSupervisor: ObservableObject {
     }
 
     nonisolated private static let speechModel = "Qwen/Qwen3-ASR-1.7B"
-    nonisolated private static let textModel = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+    nonisolated static let textModel = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     /// The host's default embedding model (OPENVOICE_EMBED_MODEL).
     nonisolated private static let embedModel = "Qwen/Qwen3-Embedding-0.6B"
-    private static let fastModel = modelDirectory.appending(path: "qwen3-asr-1.7b-q4")
+    nonisolated private static let fastModel = modelDirectory.appending(path: "qwen3-asr-1.7b-q4")
 
     /// Whether a Hugging Face model is in the local cache, where
     /// start_local.sh's servers put it too.

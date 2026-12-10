@@ -504,6 +504,11 @@ def respond(raw, options, actions=False, speakers=False, notes=(), unmatched=Fal
                    # last on purpose: after a text-only turn in the history, the model claimed "reminder created"
                    # without calling the tool; the same hint in the user turn flipped Chinese answers to English
                    "For any action, call the tool; never say it is done unless a tool result says so.")
+    else:
+        # No action tools (Mac actions off, or hidden after an answer from notes): the model then answered "Reminder
+        # added" and made up a shortcut's output. Longer wordings broke its arithmetic ("15% of 80" -> 10.4, host/eval).
+        system += (" You have no tools that act on the computer: asked to set a reminder, open something, send a "
+                   "message or run a shortcut, say you can't do that here, and never claim it is done.")
     if options.output_language:
         system += f" Write the answer in {LANGUAGES[options.output_language]}."
     else:

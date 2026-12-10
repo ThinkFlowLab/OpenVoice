@@ -3,8 +3,9 @@ import SwiftUI
 
 /// A floating card near the bottom of the screen that shows what dictation
 /// is doing: listening, the sentence as it is spoken, the pasted result,
-/// or an error. It ignores the mouse and never becomes key, so it never
-/// takes focus from the app being dictated into.
+/// or an error. It never becomes key or activates OpenVoice, so it never
+/// takes focus from the app being dictated into; while the session is
+/// listening it takes clicks on its Stop button, and otherwise ignores the mouse.
 @MainActor
 final class OverlayWindowController {
     static let shared = OverlayWindowController()
@@ -23,6 +24,22 @@ final class OverlayWindowController {
     var mode: DictationMode? {
         get { state.mode }
         set { state.mode = newValue }
+    }
+
+    /// What the card's Stop button does.
+    var onStop: (@MainActor () -> Void)? {
+        get { state.onStop }
+        set { state.onStop = newValue }
+    }
+
+    /// Whether the card offers Stop: while the session is listening, whatever
+    /// the card shows. Only then does it take clicks.
+    var canStop: Bool {
+        get { state.canStop }
+        set {
+            state.canStop = newValue
+            window?.ignoresMouseEvents = !newValue
+        }
     }
 
     /// Whether a flash (see `flash`) is still on screen.
@@ -57,6 +74,7 @@ final class OverlayWindowController {
         state.content = content
         let window = window ?? makeWindow()
         self.window = window
+        window.ignoresMouseEvents = !state.canStop
         fit(window)
         window.orderFrontRegardless()
         // SwiftUI may lay out the new content only on the next turn of the
@@ -67,16 +85,15 @@ final class OverlayWindowController {
     }
 
     private func makeWindow() -> NSWindow {
-        let hostingView = NSHostingView(rootView: OverlayView(state: state))
+        let hostingView = FirstClickHostingView(rootView: OverlayView(state: state))
         self.hostingView = hostingView
-        let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = CardPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
         // The card draws its own rounded shadow; the system one would trace
         // the window's rectangle instead.
         window.hasShadow = false
         window.level = .floating
-        window.ignoresMouseEvents = true
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         window.contentView = hostingView
         return window
@@ -96,4 +113,16 @@ final class OverlayWindowController {
                                height: height),
                         display: true)
     }
+}
+
+/// A panel that is clicked without becoming key or activating OpenVoice,
+/// so the app being dictated into stays in front.
+private final class CardPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Takes the first click, so the Stop button works without OpenVoice being active.
+private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

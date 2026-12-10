@@ -92,21 +92,18 @@ struct MenuBarContentView: View {
         .onAppear { permissions.refresh() }
     }
 
-    /// When idle, a row per hotkey: an icon and the mode on the left, the
-    /// key as a small badge on the right, like a native menu's shortcut
-    /// hint. Every other status is one headline line, since it describes
-    /// one thing happening.
+    /// When idle, a row per mode: an icon and the mode on the left, the
+    /// hotkey as a small badge on the right, like a native menu's shortcut
+    /// hint. Clicking a row starts that mode, as its hotkey does. Every other
+    /// status is one headline line, since it describes one thing happening.
     @ViewBuilder
     private var statusView: some View {
         switch controller.status {
         case .idle:
-            VStack(alignment: .leading, spacing: 6) {
-                hotkeyRow(icon: DictationMode.transcribe.iconName, mode: DictationMode.transcribe.label,
-                          key: settings.transcribeHotkey.displayName)
-                hotkeyRow(icon: DictationMode.translate.iconName, mode: DictationMode.translate.label,
-                          key: settings.translateHotkey.displayName)
-                hotkeyRow(icon: DictationMode.respond.iconName, mode: DictationMode.respond.label,
-                          key: settings.respondHotkey.displayName)
+            VStack(alignment: .leading, spacing: 0) {
+                modeRow(.transcribe, key: settings.transcribeHotkey.displayName)
+                modeRow(.translate, key: settings.translateHotkey.displayName)
+                modeRow(.respond, key: settings.respondHotkey.displayName)
             }
         case .listening:
             Text(tr("Listening… (tap the hotkey again to stop)", "正在聆听…（再按一次热键可停止）"))
@@ -123,25 +120,85 @@ struct MenuBarContentView: View {
         }
     }
 
-    private func hotkeyRow(icon: String, mode: String, key: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-            Text(mode)
-                .font(.callout)
-            Spacer()
-            Text(key)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
-                )
+    private func modeRow(_ mode: DictationMode, key: String) -> some View {
+        ModeRow(icon: mode.iconName, title: mode.label, key: key) {
+            Self.leaveMenu { controller.toggle(mode) }
         }
+    }
+
+    /// Closes the dropdown and gives focus back to the app the user was in
+    /// (`PreviousApp`), then runs `action`. The dropdown doesn't close by
+    /// itself on a click (`.menuBarExtraStyle(.window)`), and the paste goes
+    /// to the frontmost app. Only deactivating OpenVoice let macOS pick the
+    /// next app, often Finder, which has no text field to paste into.
+    /// `action` waits until that app is frontmost, for at most half a second.
+    private static func leaveMenu(then action: @escaping @MainActor () -> Void) {
+        NSApp.keyWindow?.close()
+        let previous = PreviousApp.shared.app
+        if let previous, !previous.isTerminated {
+            NSApp.yieldActivation(to: previous)
+            previous.activate()
+        } else {
+            NSApp.deactivate()
+        }
+        Task { @MainActor in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(50))
+                let front = NSWorkspace.shared.frontmostApplication
+                if let previous, front?.processIdentifier == previous.processIdentifier { break }
+                if previous == nil, front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { break }
+            }
+            action()
+        }
+    }
+}
+
+/// A clickable row in the dropdown's status area: an icon, a title and, on
+/// the right, its hotkey as a small badge. Styled like `MenuRow` (and, like
+/// it, with the padding, background and contentShape inside the label, so
+/// the row takes clicks in the popover).
+private struct ModeRow: View {
+    let icon: String
+    let title: String
+    let key: String?
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                Text(title)
+                    .font(.callout)
+                Spacer()
+                if let key {
+                    Text(key)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.primary.opacity(0.08))
+                        )
+                }
+            }
+            // The hover highlight reaches 6 pt past the icon and the badge;
+            // the negative padding below keeps them where they were.
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isHovering ? Color.primary.opacity(0.08) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -6)
+        .onHover { isHovering = $0 }
     }
 }
 

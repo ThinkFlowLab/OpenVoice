@@ -16,6 +16,11 @@ final class OverlayState: ObservableObject {
     @Published var content: OverlayContent = .listening
     /// The running session's mode, shown next to the product name.
     @Published var mode: DictationMode?
+    /// Whether the session is listening: the card then offers Stop,
+    /// whatever it shows (a sentence just pasted, too).
+    @Published var canStop = false
+    /// What the Stop button does.
+    var onStop: (@MainActor () -> Void)?
 }
 
 /// The card: fixed width, as tall as its content.
@@ -37,6 +42,15 @@ struct OverlayView: View {
                 Text("OpenVoice")
                 if let mode = state.mode {
                     Text("· \(mode.label)")
+                }
+                if state.canStop, let onStop = state.onStop {
+                    Spacer(minLength: 8)
+                    Button(action: onStop) {
+                        Label(tr("Stop", "停止"), systemImage: "stop.fill")
+                    }
+                    .controlSize(.small)
+                    .foregroundStyle(.primary)
+                    .help(tr("Stop listening (or tap the hotkey again, or press Esc)", "停止聆听（也可再按一次热键或按 Esc）"))
                 }
             }
             .font(.caption2)

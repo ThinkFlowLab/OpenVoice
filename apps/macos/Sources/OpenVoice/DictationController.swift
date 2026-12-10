@@ -63,6 +63,7 @@ final class DictationController: ObservableObject {
             case .copied(let why): return why
             }
         }
+        chat.onMicrophone = { [weak self] in self?.toggle(.respond) }
         chat.onClear = { [weak self] in
             guard let self, self.mode == .respond else { return }
             self.session?.reset()

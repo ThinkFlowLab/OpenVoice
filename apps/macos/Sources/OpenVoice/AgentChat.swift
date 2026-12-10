@@ -51,6 +51,9 @@ final class AgentChat: ObservableObject {
     /// Puts the answer in place of the selection; set by DictationController.
     /// Returns what happened, to show under the answer.
     var onReplace: ((String) async -> String)?
+    /// Starts or stops a spoken Agent session, as the Agent hotkey does;
+    /// set by DictationController.
+    var onMicrophone: (() -> Void)?
 
     private var window: NSWindow?
     private var asking: Task<Void, Never>?

@@ -70,6 +70,18 @@ struct AgentChatView: View {
                     .focused($questionFocused)
                     .onSubmit(send)
                     .onExitCommand { chat.draftText = "" }
+                Button {
+                    chat.onMicrophone?()
+                } label: {
+                    Image(systemName: chat.isListening ? "stop.circle.fill" : "mic.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(chat.isListening ? Color.red : Color.accentColor)
+                }
+                .buttonStyle(.borderless)
+                .disabled(chat.isAsking)
+                .help(chat.isListening
+                      ? tr("Stop listening", "停止聆听")
+                      : tr("Ask by voice (or tap \(settings.respondHotkey.displayName))", "用语音提问（或按 \(settings.respondHotkey.displayName)）"))
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)

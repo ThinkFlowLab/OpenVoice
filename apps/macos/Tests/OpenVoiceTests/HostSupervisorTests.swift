@@ -3,6 +3,28 @@ import Testing
 @testable import OpenVoice
 
 struct HostSupervisorTests {
+    /// Transcribe waits only for speech; Translate and Agent for the text
+    /// model too, since without it nothing is pasted.
+    @Test func eachModeWaitsForTheModelsItNeeds() {
+        #expect(HostSupervisor.needed(for: .transcribe, fast: false) == [.asr])
+        #expect(HostSupervisor.needed(for: .transcribe, fast: true) == [.asrFast])
+        #expect(HostSupervisor.needed(for: .translate, fast: false) == [.asr, .llm])
+        #expect(HostSupervisor.needed(for: .respond, fast: true) == [.asrFast, .llm])
+    }
+
+    @Test func aSessionWaitsUntilItsModelsAnswer() {
+        let speech: [HostSupervisor.Service] = [.asr], both: [HostSupervisor.Service] = [.asr, .llm]
+        #expect(HostSupervisor.wait(for: speech, in: [.asr: .starting]) == .loading(.asr))
+        #expect(HostSupervisor.wait(for: speech, in: [.asr: .notDownloaded]) == .notDownloaded(.asr))
+        #expect(HostSupervisor.wait(for: speech, in: [.asr: .downloading]) == .notDownloaded(.asr))
+        #expect(HostSupervisor.wait(for: speech, in: [.asr: .failed("x")]) == .failed(.asr))
+        #expect(HostSupervisor.wait(for: speech, in: [.asr: .running, .llm: .starting]) == nil)  // Transcribe goes ahead
+        #expect(HostSupervisor.wait(for: both, in: [.asr: .running, .llm: .starting]) == .loading(.llm))
+        // Models the app doesn't run (no runtime inside, or already running) are the host's to report.
+        #expect(HostSupervisor.wait(for: both, in: [.asr: .external, .llm: .external]) == nil)
+        #expect(HostSupervisor.wait(for: both, in: [:]) == nil)
+    }
+
     @Test func onlyThisAppsPythonIsTakenForALeftover() {
         let prefix = "/Applications/OpenVoice.app/Contents/Resources/host/python/"
         #expect(HostSupervisor.isPython(prefix + "bin/python3.12", under: prefix))

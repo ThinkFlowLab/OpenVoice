@@ -19,17 +19,21 @@ class TooLong(Exception):
 
 
 def has_audio(wav):
-    """A RIFF/WAVE file with a format chunk, then a data chunk that holds audio and fits in the file. Reads only the
-    chunk headers, so any encoding passes."""
+    """A RIFF/WAVE file with a format chunk, then a data chunk that fits in the file and holds at least one whole frame.
+    Reads only the chunk headers, so any encoding passes."""
     if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
         return False
-    at, fmt = 12, False
-    while at + 8 <= len(wav):
+    riff = int.from_bytes(wav[4:8], "little")
+    # A writer that streams can't know the sizes and writes 0xFFFFFFFF: then the file and its audio end with the bytes.
+    end = len(wav) if riff == 0xFFFFFFFF else min(len(wav), 8 + riff)
+    at, frame = 12, 0
+    while at + 8 <= end:
         kind, size = wav[at:at + 4], int.from_bytes(wav[at + 4:at + 8], "little")
+        if kind == b"fmt " and size >= 16 and at + 24 <= end:
+            frame = int.from_bytes(wav[at + 20:at + 22], "little")  # block align: the bytes in one frame
         if kind == b"data":
-            # A writer that streams can't know the size and writes 0xFFFFFFFF: the rest of the file is the audio.
-            return fmt and len(wav) > at + 8 and (size == 0xFFFFFFFF or 0 < size <= len(wav) - at - 8)
-        fmt = fmt or kind == b"fmt "
+            audio = end - at - 8 if size == 0xFFFFFFFF else size
+            return 0 < frame <= audio <= end - at - 8
         at += 8 + size + size % 2  # chunks are padded to an even length
     return False
 

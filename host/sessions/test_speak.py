@@ -4,10 +4,12 @@ import json
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from . import speech
 from .app import create_app, wav
+from .test_contract import SPEC
 
 TTS = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 CLIP = wav(b"\1\0" * 2400)
@@ -46,6 +48,7 @@ def tts(monkeypatch):
         assert (req.url.host, req.url.path) == ("tts", "/v1/audio/speech")
         state["calls"].append(json.loads(req.read()))
         state["auth"] = req.headers.get("authorization")
+        state["sent"] = dict(encoding=req.headers.get("accept-encoding"), timeout=req.extensions["timeout"]["read"])
         out = state["reply"](req)
         return await out if inspect.isawaitable(out) else out
     state["client"] = lambda: TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1")
@@ -60,6 +63,8 @@ def test_speak_returns_the_servers_wav(tts):
         assert c.get("/v1/health").json()["backends"]["tts"] == dict(ok=True, model=TTS, local=False, host="tts")
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content == CLIP
     assert r.headers["server-timing"].startswith("tts;dur=") and plain.status_code == 200
+    # Uncompressed, so the byte limit holds in memory, and a read may wait as long as the whole call.
+    assert tts["sent"] == dict(encoding="identity", timeout=speech.MAX_SECONDS)
     # The server's own language names. No voice or language when the request has none (the server's defaults).
     assert tts["calls"] == [dict(model=TTS, input="It is 3 p.m.", response_format="wav", voice="vivian", language="English"),
                             dict(model=TTS, input="Hi", response_format="wav")]
@@ -117,12 +122,18 @@ async def slow(req):
     (lambda req: httpx.Response(500, content=CLIP), 502, "tts_failed"),  # an error status, whatever the body
     (lambda req: httpx.Response(200, content=body(CLIP, wait=1)), 503, "backend_unavailable"),  # body past MAX_SECONDS
     (lambda req: httpx.Response(200, content=body(b"\x1f\x8b..."), headers={"content-encoding": "gzip"}), 502, "tts_failed"),
+    (lambda req: httpx.Response(200, content=body(CLIP), headers={"content-encoding": "br"}), 502, "tts_failed"),
+    (lambda req: httpx.Response(200, content=body(CLIP[:30], CLIP[30:], b"\0\0")), 502, "tts_failed"),  # in parts, past MAX_BYTES
+    (lambda req: httpx.Response(200, content=b"RIFX" + CLIP[4:]), 502, "tts_failed"),  # big-endian, not RIFF
     (lambda req: httpx.Response(200, json={"error": {"message": "unknown voice", "type": "BadRequestError"}}), 502, "tts_failed"),
     (lambda req: httpx.Response(200, content=EMPTY), 502, "tts_failed"),
     (lambda req: httpx.Response(200, content=riff(FMT, b"data\0\0\0\0", b"LIST\4\0\0\0abcd")), 502, "tts_failed"),
     (lambda req: httpx.Response(200, content=riff(FMT, b"data\x08\0\0\0\1")), 502, "tts_failed"),  # shorter than it says
     (lambda req: httpx.Response(200, content=riff(DATA)), 502, "tts_failed"),  # no format chunk
     (lambda req: httpx.Response(200, content=riff(DATA, FMT)), 502, "tts_failed"),  # audio before its format
+    (lambda req: httpx.Response(200, content=riff(FMT) + DATA), 502, "tts_failed"),  # audio past the RIFF size
+    (lambda req: httpx.Response(200, content=riff(b"fmt \0\0\0\0", DATA)), 502, "tts_failed"),  # an empty format
+    (lambda req: httpx.Response(200, content=riff(FMT, b"data\xff\xff\xff\xff\1")), 502, "tts_failed"),  # half a frame
     (lambda req: httpx.Response(200, content=CLIP[:8] + b"AVI " + CLIP[12:]), 502, "tts_failed"),  # RIFF, not a WAV
     (lambda req: httpx.Response(200, content=CLIP + CLIP), 502, "tts_failed"),  # past MAX_BYTES
 ])
@@ -149,13 +160,26 @@ def test_speak_refuses_a_clip_cut_off_at_the_models_length_limit(tts, monkeypatc
         code="text_too_long", message="The speech is longer than the model makes in one call: send less text.", retryable=False)
 
 
-# A chunk of odd size, padded, and a writer that streams and leaves the data size unknown (0xFFFFFFFF).
-@pytest.mark.parametrize("clip", [riff(FMT, b"LIST\3\0\0\0abc\0", DATA), riff(FMT, b"data\xff\xff\xff\xff" + DATA[8:])])
-def test_speak_returns_other_whole_wavs(tts, clip):
-    tts["reply"] = lambda req: httpx.Response(200, content=clip)
+# A chunk of odd size, padded; a writer that streams and leaves the sizes unknown (0xFFFFFFFF); a clip in parts, at
+# exactly MAX_BYTES.
+@pytest.mark.parametrize("clip, parts", [
+    (riff(FMT, b"LIST\3\0\0\0abc\0", DATA), 1),
+    (b"RIFF\xff\xff\xff\xffWAVE" + FMT + b"data\xff\xff\xff\xff" + DATA[8:], 1),
+    (CLIP, 2),
+])
+def test_speak_returns_other_whole_wavs(tts, monkeypatch, clip, parts):
+    monkeypatch.setattr(speech, "MAX_BYTES", len(clip))
+    tts["reply"] = lambda req: httpx.Response(200, content=body(*(clip[:30], clip[30:])[:parts]) if parts > 1 else clip)
     with tts["client"]() as c:
         r = c.post("/v1/speak", json={"text": "Hi"})
     assert r.status_code == 200 and r.content == clip
+
+
+def test_speak_errors_are_in_the_api_spec():
+    spec = yaml.safe_load(SPEC.read_text(encoding="utf-8"))
+    codes = spec["components"]["schemas"]["Error"]["properties"]["error"]["properties"]["code"]["enum"]
+    assert {"speak_off", "text_too_long", "tts_failed", "backend_unavailable", "bad_request"} <= set(codes)
+    assert {"409", "413", "502", "503"} <= set(spec["paths"]["/v1/speak"]["post"]["responses"])
 
 
 @pytest.mark.parametrize("body", [{}, {"text": ""}, {"text": "x" * 2001}, {"text": "Hi", "voice": "a b"},

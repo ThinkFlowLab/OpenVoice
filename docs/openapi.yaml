@@ -359,6 +359,8 @@ components:
             properties:
               ok: { type: boolean }
               model: { type: string }
+              local: { type: boolean, description: "Runs on this device; false for a server the user set, their own or a cloud model" }
+              host: { type: string, description: "The stage's server host name (never its path or API key)" }
     Capabilities:
       type: object
       required: [contract, modes, listen, max_audio_seconds]

@@ -40,6 +40,6 @@ One doc per subsystem, grouped by the layers in the [architecture overview](../a
 | Doc | Covers | Milestone |
 | --- | --- | --- |
 | [Model Workers](model-workers.md) | ASR, LLM, TTS and vision workers | Listen |
-| [Cloud Provider](cloud-provider.md) | Optional cloud, selected content only | Listen |
+| [Cloud Provider](cloud-provider.md) | Another server per stage, with its key and the user's consent | Listen |
 
 The end-to-end design for handoff is in [cross-device-handoff](../cross-device-handoff.md) (Converse).

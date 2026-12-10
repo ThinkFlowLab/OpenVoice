@@ -20,8 +20,8 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         /// no transcript follows.
         case speechDropped
         /// The finished sentence: what to paste (in translate mode the
-        /// translation) and what was heard.
-        case transcript(String, raw: String)
+        /// translation) and what was heard; `notes`, the notes an Agent answer used.
+        case transcript(String, raw: String, notes: [String])
         /// Translate: the sentence was heard (`raw`) but not translated
         /// (`translate_failed`); the host's `text` is then the untranslated
         /// sentence, which must not be pasted as a translation.
@@ -228,7 +228,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
             if (result?["warnings"] as? [String] ?? []).contains("translate_failed") {
                 deliver(.translationFailed(raw: raw))
             } else {
-                deliver(.transcript(result?["text"] as? String ?? "", raw: raw))
+                deliver(.transcript(result?["text"] as? String ?? "", raw: raw, notes: result?["notes"] as? [String] ?? []))
             }
         case "error":
             let message = (object["error"] as? [String: Any])?["message"] as? String ?? "The host reported an error."

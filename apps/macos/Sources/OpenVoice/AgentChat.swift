@@ -10,6 +10,10 @@ struct AgentTurn: Identifiable {
     /// No real answer ("(No answer.)", "Failed: …"): shown, but not sent as
     /// history, where the model would read it as its own reply.
     var failed = false
+    /// The notes the answer came from (the result's `notes`), shown under it.
+    /// Kept apart from `answer`: the host recognizes an answer written from
+    /// notes in `history` by its exact text.
+    var notes: [String] = []
 }
 
 /// The Agent window's conversation, for this run of the app. Each session
@@ -80,9 +84,9 @@ final class AgentChat: ObservableObject {
     func thinking() { isThinking = true }
     func answerDelta(_ text: String) { liveAnswer += text }
 
-    func add(question: String, answer: String, failed: Bool = false) {
+    func add(question: String, answer: String, failed: Bool = false, notes: [String] = []) {
         resetDraft()
-        turns.append(AgentTurn(question: question, answer: answer, failed: failed))
+        turns.append(AgentTurn(question: question, answer: answer, failed: failed, notes: notes))
     }
 
     /// During a session the host also forgets: `onClear` sends it `reset`.

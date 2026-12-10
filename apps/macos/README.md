@@ -58,7 +58,23 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   `~/Library/Application Support/OpenVoice/history.json` (the latest 200),
   left out of Time Machine backups; Clear, or turning it off, deletes it.
   The menu shows the latest five under Recent.
-- **Model**: downloads the ASR and LLM models and installs the fast
+- **Notes & Tools**: all off until turned on. **Answer from my notes**
+  takes up to 20 folders of Markdown and text notes: Agent answers from
+  them, naming the notes it used under the answer, and dictation keeps the names in them spelled right. They are read
+  and indexed on this Mac by the notes model (Qwen3 Embedding 0.6B, 1.2 GB,
+  downloaded in the Model tab, running only while notes are on), and never
+  changed; the tab shows how many are indexed. **Web lookups** lets Agent
+  look up the weather and Wikipedia, so the question leaves this Mac.
+  **Mac actions** runs the host's Mac tools server: the time, your
+  Shortcuts, opening a web page and adding reminders, asking first before
+  anything that changes something. The first reminder also makes macOS ask
+  whether OpenVoice may control Reminders. **Edit Servers File…** opens your own
+  MCP servers (`~/Library/Application Support/OpenVoice/mcp-servers.json`,
+  in the common `mcpServers` format); Reload applies an edit. A change
+  restarts the built-in host, which takes a few seconds; the models keep
+  running. A host the app didn't start keeps its own settings.
+- **Model**: downloads the ASR and LLM models (and the notes model while
+  notes are on) and installs the fast
   speech model; the speech model's speed, sent as `options.speed` (Fast,
   the host's smaller model, only while it answers); and whether each of
   the host's models answers.

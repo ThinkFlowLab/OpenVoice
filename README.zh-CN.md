@@ -81,7 +81,7 @@ macOS app 内置了主机和模型运行时（[vllm-metal](https://github.com/vl
    curl -s -F audio=@hello.wav -F 'options={"mode": "polish"}' http://127.0.0.1:8765/v1/dictate
    ```
 
-可选项，默认全部关闭：
+可选项，默认全部关闭。在 macOS 应用中，「笔记与工具」标签页可设置前三项：
 - `OPENVOICE_TOOLS=1`：回答模式下的天气和网页搜索（查询会发送到本机之外）。
 - `OPENVOICE_MCP=host/mcp.example.json`：MCP 工具，例如示例 macOS 服务；执行操作前会先询问。
 - `OPENVOICE_NOTES=host/notes.example.json`（复制一份并填入你自己的文件夹）：回答模式根据你的笔记作答，读取和向量化都在本机完成。运行 `start_local.sh` 时也要设置，它会随之启动向量模型服务。

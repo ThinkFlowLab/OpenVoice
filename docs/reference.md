@@ -127,7 +127,7 @@ The LLM never causes an error response; its failures become `warnings: ["polish_
 
 ### `GET /v1/health`
 
-`200 {"status": "ok" | "degraded" | "down", "version": "0.1.0", "backends": {"asr": {"ok": true, "model": "..."}, "llm": {"ok": false, "model": "..."}}}`. `degraded` means ASR works but LLM does not, so `polish` falls back to raw text.
+`200 {"status": "ok" | "degraded" | "down", "version": "0.1.0", "backends": {"asr": {"ok": true, "model": "...", "local": true, "host": "127.0.0.1"}, "llm": {"ok": false, "model": "...", "local": false, "host": "api.example.com"}}}`. `degraded` means ASR works but LLM does not, so `polish` falls back to raw text. `local` says whether a stage runs on this device; `host` names its server, which can be one the user set for that stage ([cloud-provider](subsystems/cloud-provider.md)).
 
 ### `GET /v1/capabilities`
 
@@ -243,7 +243,7 @@ Read text aloud, for example a voice answer from respond mode. JSON body `{"text
 Returns `200` with the speech as `audio/wav` (Qwen3-TTS: 24 kHz mono). The header `Server-Timing: tts;dur=<ms>` gives the host's time.
 
 - **Off by default.** It needs `OPENVOICE_LABS=1` and a speech server, `OPENVOICE_TTS_URL` (see [Settings](#settings)); otherwise `409 speak_off`. `GET /v1/capabilities` shows `speak.enabled`, and `GET /v1/health` lists the `tts` backend (it does not change `status`).
-- **Off the device:** the text goes to `OPENVOICE_TTS_URL` and nowhere else. A server that is not on this device receives the text, which in respond mode can quote the user's notes; set one only with the user's opt-in for this stage. The host logs neither the text nor the audio.
+- **Off the device:** the text goes to `OPENVOICE_TTS_URL` and nowhere else, with `OPENVOICE_TTS_KEY` if set ([cloud-provider](subsystems/cloud-provider.md)). A server that is not on this device receives the text, which in respond mode can quote the user's notes; set one only with the user's opt-in for this stage. The host logs neither the text nor the audio.
 - **Failures are errors:** a server that can't be reached, or doesn't finish within 120 s, gives `503 backend_unavailable`. An error status, a reply that is not a WAV, a clip with no samples, or a reply over 32 MB gives `502 tts_failed`. Audio the server marks as cut off at its length limit (`X-Audio-Truncated: true`, which vLLM-Omni sends) gives `413 text_too_long`: the same text would stop again, so send it in shorter parts. A server that doesn't send that header can return a cut-off clip as `200`.
 
 ## WebSocket: `GET /v1/listen` (the streaming route)

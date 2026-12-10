@@ -18,7 +18,7 @@ EMPTY = b"RIFF\x3a\0\0\0WAVE" + CLIP[12:36] + b"LIST\x0a\0\0\0INFOISFT\0\0" + b"
 @pytest.fixture
 def tts(monkeypatch):
     """A host with speech output on (Labs) and a fake speech server; `reply` sets what the server answers."""
-    for k in ("HOST", "TOKEN", "TTS_MODEL", "LLM_URL", "MT_URL"):
+    for k in ("HOST", "TOKEN", "TTS_MODEL", "TTS_KEY", "LLM_URL", "MT_URL"):
         monkeypatch.delenv("OPENVOICE_" + k, raising=False)
     monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "none")
     monkeypatch.setenv("OPENVOICE_LABS", "1")
@@ -30,6 +30,7 @@ def tts(monkeypatch):
             return httpx.Response(200, json={"data": [{"id": TTS}]})
         assert (req.url.host, req.url.path) == ("tts", "/v1/audio/speech")
         state["calls"].append(json.loads(req.read()))
+        state["auth"] = req.headers.get("authorization")
         out = state["reply"](req)
         return await out if inspect.isawaitable(out) else out
     state["client"] = lambda: TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1")
@@ -41,12 +42,20 @@ def test_speak_returns_the_servers_wav(tts):
         r = c.post("/v1/speak", json={"text": "It is 3 p.m.", "voice": "vivian", "language": "en-US"})
         plain = c.post("/v1/speak", json={"text": "Hi"})
         assert c.get("/v1/capabilities").json()["speak"] == dict(enabled=True, model=TTS)
-        assert c.get("/v1/health").json()["backends"]["tts"] == dict(ok=True, model=TTS)
+        assert c.get("/v1/health").json()["backends"]["tts"] == dict(ok=True, model=TTS, local=False, host="tts")
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content == CLIP
     assert r.headers["server-timing"].startswith("tts;dur=") and plain.status_code == 200
     # The server's own language names; no voice or language when the request has none (the server's defaults).
     assert tts["calls"] == [dict(model=TTS, input="It is 3 p.m.", response_format="wav", voice="vivian", language="English"),
                             dict(model=TTS, input="Hi", response_format="wav")]
+
+
+def test_speak_sends_the_tts_key_to_the_speech_server(tts, monkeypatch):
+    monkeypatch.setenv("OPENVOICE_TTS_URL", "https://tts")
+    monkeypatch.setenv("OPENVOICE_TTS_KEY", "tts-key")
+    with tts["client"]() as c:
+        assert c.post("/v1/speak", json={"text": "Hi"}).status_code == 200
+    assert tts["auth"] == "Bearer tts-key"
 
 
 @pytest.mark.parametrize("language, sent", [("zh-Hant", "Chinese"), ("auto", None), ("yue", None)])

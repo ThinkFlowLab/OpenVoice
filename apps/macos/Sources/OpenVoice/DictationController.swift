@@ -127,6 +127,7 @@ final class DictationController: ObservableObject {
         self.session = session
         self.streamer = streamer
         status = .listening
+        HostSupervisor.shared.sessionStarted()
         if mode == .respond {
             chat.sessionDidStart()
         } else {
@@ -180,20 +181,20 @@ final class DictationController: ObservableObject {
         case .confirmAnswered:
             chat.actionSettled()
             if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } } else { waitForFinish() }
-        case .transcript(let text, let raw) where mode == .respond:
+        case .transcript(let text, let raw, let notes) where mode == .respond:
             // Shown in the Agent window, never pasted: an answer landing in
             // whatever field has focus would be a surprise.
             let question = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !question.isEmpty else { chat.dropDraft(); break }
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let shown = answer.isEmpty ? tr("(No answer.)", "（没有回答。）") : answer
-            chat.add(question: question, answer: shown, failed: answer.isEmpty)
+            chat.add(question: question, answer: shown, failed: answer.isEmpty, notes: notes)
             History.shared.add(question, mode: .respond, answer: shown)
         case .translationFailed(let raw):
             // Nothing is pasted or kept: the user sees what was lost.
             let heard = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             overlay.flash(.error(tr("Couldn't translate, so nothing was pasted: ", "翻译失败，未粘贴：") + heard), for: 4) { [weak self] in self?.sessionCard }
-        case .transcript(let text, let raw):
+        case .transcript(let text, let raw, _):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { clearLiveText(); break }
             let pasted = injector.paste(text)
@@ -272,6 +273,7 @@ final class DictationController: ObservableObject {
 
     /// Releases the microphone and the session.
     private func end() {
+        HostSupervisor.shared.sessionEnded()
         timer?.cancel()
         timer = nil
         streamer?.stop()

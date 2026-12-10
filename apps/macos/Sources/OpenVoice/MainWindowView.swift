@@ -24,6 +24,9 @@ struct MainWindowView: View {
                 HistoryView()
                     .tabItem { Label(tr("History", "历史"), systemImage: "clock.arrow.circlepath") }
 
+                NotesAndToolsView()
+                    .tabItem { Label(tr("Notes & Tools", "笔记与工具"), systemImage: "books.vertical") }
+
                 ModelsView()
                     .tabItem { Label(tr("Model", "模型"), systemImage: "cpu") }
 

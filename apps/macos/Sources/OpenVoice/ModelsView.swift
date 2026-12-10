@@ -9,6 +9,7 @@ struct ModelsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var host = HostStatus.shared
     @ObservedObject private var supervisor = HostSupervisor.shared
+    @ObservedObject private var notesAndTools = NotesAndTools.shared
 
     var body: some View {
         Form {
@@ -16,6 +17,9 @@ struct ModelsView: View {
                 Section(tr("Models on this Mac", "本机模型")) {
                     modelRow(.asr, name: tr("ASR model", "ASR 模型"), detail: "Qwen3-ASR 1.7B · 4.7 GB")
                     modelRow(.llm, name: tr("LLM model", "LLM 模型"), detail: "Qwen3 4B Instruct, 4-bit · 2.3 GB")
+                    if notesAndTools.notesActive {
+                        modelRow(.embed, name: tr("Notes model", "笔记模型"), detail: "Qwen3 Embedding 0.6B · 1.2 GB")
+                    }
                     Text(tr("Downloaded once from Hugging Face, then everything runs on this Mac. The ASR model is needed to dictate; the LLM model cleans up, translates and answers.",
                             "从 Hugging Face 下载一次，之后全部在本机运行。听写需要 ASR 模型；整理、翻译和回答需要 LLM 模型。"))
                         .font(.caption)
@@ -168,6 +172,7 @@ struct ModelsView: View {
         case "asr": .asr
         case "asr_fast": .asrFast
         case "llm": .llm
+        case "embed": .embed
         default: nil
         }
         return service.map { supervisor.states[$0] == .starting } ?? false
@@ -179,6 +184,7 @@ struct ModelsView: View {
         case "asr_fast": return tr("Speech recognition (fast)", "语音识别（快速）")
         case "llm": return tr("Language model (LLM)", "语言模型（LLM）")
         case "mt": return tr("Translation model (MT)", "翻译模型（MT）")
+        case "embed": return tr("Notes model (embeddings)", "笔记模型（向量）")
         default: return key
         }
     }

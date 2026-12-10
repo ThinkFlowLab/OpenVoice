@@ -5,6 +5,8 @@ import SwiftUI
 struct AgentChatView: View {
     @ObservedObject var chat: AgentChat
     @ObservedObject private var settings = AppSettings.shared
+    @State private var question = ""
+    @FocusState private var questionFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,8 +24,8 @@ struct AgentChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         if chat.turns.isEmpty && !chat.isListening {
-                            Text(tr("Tap the Agent hotkey (\(settings.respondHotkey.displayName)) and ask something — each exchange will appear here and stay, instead of fading away.",
-                                    "按一下 Agent 热键（\(settings.respondHotkey.displayName)）开始提问——每一轮对话都会留在这里，不会消失。"))
+                            Text(tr("Tap the Agent hotkey (\(settings.respondHotkey.displayName)) and ask something, or type below — each exchange will appear here and stay, instead of fading away.",
+                                    "按一下 Agent 热键（\(settings.respondHotkey.displayName)）开始提问，或在下方输入——每一轮对话都会留在这里，不会消失。"))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 8)
@@ -63,6 +65,20 @@ struct AgentChatView: View {
                 .onChange(of: chat.isThinking) { scrollToBottom(proxy) }
             }
             Divider()
+            HStack(spacing: 8) {
+                TextField(tr("Ask, or follow up…", "提问或追问…"), text: $question)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($questionFocused)
+                    .onSubmit(send)
+                Button(action: send) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title2)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!chat.canAsk || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help(tr("Ask (Return)", "提问（回车）"))
+            }
+            .padding([.horizontal, .top], 10)
             HStack {
                 Text(tr("\(chat.turns.count) exchanges this run", "本次运行 \(chat.turns.count) 轮对话"))
                     .font(.caption)
@@ -124,6 +140,15 @@ struct AgentChatView: View {
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Asks what was typed, unless a question is being heard or answered;
+    /// the text then stays, to send once that is done.
+    private func send() {
+        guard chat.canAsk, !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        chat.ask(question)
+        question = ""
+        questionFocused = true
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {

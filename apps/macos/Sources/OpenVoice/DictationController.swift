@@ -283,7 +283,7 @@ final class DictationController: ObservableObject {
         overlay.show(card)
     }
 
-    private static func describe(_ wait: HostSupervisor.Wait) -> String {
+    static func describe(_ wait: HostSupervisor.Wait) -> String {
         switch wait {
         case .loading(let service):
             tr("The \(service.label.lowercased()) is still loading; try again in a moment.",

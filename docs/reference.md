@@ -206,7 +206,7 @@ The user can point the host at folders of their own notes (Markdown and plain te
 
 - **Off by default.** With `OPENVOICE_NOTES` unset, nothing is read, stored or sent, and an index left from earlier is deleted at start-up.
 - **Settings:** `OPENVOICE_NOTES` names a JSON file the user edits (see `host/notes.example.json`). The host rereads it when it changes; an invalid edit keeps the last valid settings and logs a warning.
-  - `folders` (required, 1 to 20), `extensions` (default `[".md", ".markdown", ".txt"]`), `max_file_kb` (1024), `max_files` (5000).
+  - `folders` (required, 1 to 20), `extensions` (default `[".md", ".markdown", ".txt", ".pdf", ".docx"]`; a PDF or Word file may be 20 times `max_file_kb`), `max_file_kb` (1024), `max_files` (5000).
   - `min_score` (0.45): how close a passage must be to the request, from 0 to 1.
   - `rescan_minutes` (5): how often the folders are checked for changes.
   - `use_for`: `{"answers": true, "dictation": true}`: answers in respond mode, spellings in listening sessions (below).

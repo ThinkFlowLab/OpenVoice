@@ -7,6 +7,7 @@ struct MenuBarContentView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var history = History.shared
+    @ObservedObject private var supervisor = HostSupervisor.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -17,6 +18,13 @@ struct MenuBarContentView: View {
                     .foregroundStyle(.secondary)
 
                 statusView
+                if supervisor.loadingModels {
+                    Label(tr("Loading the models… Dictation works once they're ready.",
+                             "正在加载模型…加载完成后即可听写。"), systemImage: "hourglass")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding([.horizontal, .top])
             .padding(.bottom, 8)

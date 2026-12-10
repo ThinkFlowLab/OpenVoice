@@ -17,7 +17,8 @@ START = {"type": "start", "audio": {"encoding": "pcm_s16le", "sample_rate": 1600
 
 @pytest.fixture
 def backend(monkeypatch):
-    for k in ("HOST", "TOKEN", "ASR_URL", "ASR_MODEL", "ASR_FAST_URL", "ASR_FAST_MODEL", "LLM_URL", "LLM_MODEL", "MT_URL", "MT_MODEL", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
+    for k in ("HOST", "TOKEN", "ASR_URL", "ASR_MODEL", "ASR_KEY", "ASR_FAST_URL", "ASR_FAST_MODEL", "ASR_FAST_KEY", "LLM_URL",
+              "LLM_MODEL", "LLM_KEY", "MT_URL", "MT_MODEL", "MT_KEY", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
         monkeypatch.delenv("OPENVOICE_" + k, raising=False)
     monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "5")
     monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "none")
@@ -69,14 +70,49 @@ def post(client, opts=None, data=None):
 def test_health(backend):
     with connect(backend) as c:
         assert c.get("/v1/health").json() == dict(status="ok", version="0.1.0", backends=dict(
-            asr=dict(ok=True, model="Qwen/Qwen3-ASR-1.7B"), llm=dict(ok=True, model="mlx-community/Qwen3-4B-Instruct-2507-4bit")))
+            asr=dict(ok=True, model="Qwen/Qwen3-ASR-1.7B", local=True, host="127.0.0.1"),
+            llm=dict(ok=True, model="mlx-community/Qwen3-4B-Instruct-2507-4bit", local=True, host="127.0.0.1")))
+
+
+def test_a_stage_on_a_cloud_model_gets_its_key_and_no_other_stage_does(backend, monkeypatch):
+    """The user points the text model at a paid service: its API key goes there, never to the speech server."""
+    monkeypatch.setenv("OPENVOICE_LLM_URL", "https://api.example.com/")
+    monkeypatch.setenv("OPENVOICE_LLM_KEY", "sk-test-123")
+    with connect(backend) as c:
+        backends = c.get("/v1/health").json()["backends"]
+        post(c, {"mode": "polish"})
+    assert backends["llm"]["local"] is False and backends["llm"]["host"] == "api.example.com" and backends["asr"]["local"]
+    sent = {(r.url.host, r.url.path): r.headers.get("authorization") for r in backend[1]}
+    assert sent[("api.example.com", "/v1/chat/completions")] == "Bearer sk-test-123"
+    assert sent[("127.0.0.1", "/v1/audio/transcriptions")] is None
+    assert "sk-test" not in repr(app_module.router.load()["llm"])
+
+
+def test_translation_uses_the_text_models_key_only_on_the_same_server(backend, monkeypatch):
+    monkeypatch.setenv("OPENVOICE_LLM_URL", "https://api.example.com")
+    monkeypatch.setenv("OPENVOICE_LLM_KEY", "sk-llm")
+    assert app_module.router.load()["mt"].key == "sk-llm"
+    monkeypatch.setenv("OPENVOICE_MT_URL", "https://mt.example.org")
+    assert app_module.router.load()["mt"].key == ""
+    monkeypatch.setenv("OPENVOICE_MT_KEY", "sk-mt")
+    assert app_module.router.load()["mt"].key == "sk-mt"
+
+
+def test_a_key_is_never_sent_off_the_device_without_https(monkeypatch):
+    monkeypatch.setenv("OPENVOICE_ASR_URL", "http://192.168.1.20:8000")
+    monkeypatch.setenv("OPENVOICE_ASR_KEY", "sk-test")
+    with pytest.raises(ValueError, match="https"):
+        app_module.router.load()
+    monkeypatch.setenv("OPENVOICE_ASR_URL", "http://127.0.0.1:9000")  # a local server with a key is fine
+    assert app_module.router.load()["asr"].local
 
 
 def test_health_degraded_without_the_text_model(backend, monkeypatch):
     monkeypatch.setenv("OPENVOICE_LLM_MODEL", "not-loaded")
     with connect(backend) as c:
         health = c.get("/v1/health").json()
-    assert health["status"] == "degraded" and health["backends"]["llm"] == dict(ok=False, model="not-loaded")
+    assert health["status"] == "degraded" and health["backends"]["llm"] == dict(ok=False, model="not-loaded", local=True,
+                                                                                  host="127.0.0.1")
 
 
 def test_health_down(monkeypatch):
@@ -1613,7 +1649,7 @@ def test_notes_off_by_default(tmp_path, monkeypatch):
         assert c.post("/v1/notes/reindex").json()["error"]["code"] == "notes_off"
         assert c.get("/v1/notes/terms").status_code == 409
     assert "/v1/embeddings" not in calls and not (data / "notes.sqlite").exists()
-    assert "From the user's notes" not in user_turn(chats[-1])
+    assert "From the user's notes" not in user_turn(chats[-1]) and "notes matched" not in user_turn(chats[-1])
 
 
 def test_respond_answers_from_notes(tmp_path, monkeypatch):
@@ -1644,6 +1680,7 @@ def test_respond_without_a_match_sends_no_notes(tmp_path, monkeypatch):
         indexed(c)
         body = c.post("/v1/respond", json={"text": "what is the weather in paris"}).json()
     assert "From the user's notes" not in user_turn(chats[-1]) and "notes" not in body
+    assert "notes matched" not in user_turn(chats[-1])  # said only after an answer from notes
 
 
 def test_notes_hide_lookups_and_url_servers(tmp_path, monkeypatch):
@@ -1680,6 +1717,9 @@ def test_an_answer_from_notes_keeps_lookups_off_in_later_turns(tmp_path, monkeyp
         assert c.post("/v1/respond", json={"text": "when do we ship the launch"}).json()["text"] == "Monday."
         c.post("/v1/respond", json=follow_up)
         assert offered() == {"lookup"}
+        # said, or the earlier answer led the model to make one up from the notes (it invented a Wi-Fi name)
+        assert user_turn(chats[-1]).startswith("what is the weather in paris\n\n(Nothing in the user's notes matched")
+        assert "never guess" in chats[-1]["messages"][0]["content"]
         other = {**follow_up, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello."}]}
         c.post("/v1/respond", json=other)
         assert offered() == {"lookup", "now", "get_weather", "web_search"}
@@ -1720,6 +1760,24 @@ def test_notes_skipped_for_selected_text_or_when_answers_are_off(tmp_path, monke
         indexed(c)
         body = c.post("/v1/respond", json=request_json).json()
     assert "From the user's notes" not in user_turn(chats[-1]) and "notes" not in body
+    assert "notes matched" not in user_turn(chats[-1])  # they weren't searched
+
+
+def test_no_notes_matched_is_said_only_when_the_notes_were_searched(tmp_path, monkeypatch):
+    """After an answer from notes, a request with selected text, or with answers from notes turned off, searches no
+    notes: telling the model nothing matched would be false, and in a rewrite the hint could leak into the text."""
+    _, settings_file = notes_setup(tmp_path, monkeypatch)
+    chats = []
+    history = [{"role": "user", "content": "when do we ship"}, {"role": "assistant", "content": "Monday."}]
+    with TestClient(create_app(notes_transport(chats)), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        assert c.post("/v1/respond", json={"text": "when do we ship the launch"}).json()["text"] == "Monday."
+        c.post("/v1/respond", json={"text": "make it shorter", "history": history,
+                                    "context": {"selected_text": "Draft: ship it"}})
+        assert "notes matched" not in user_turn(chats[-1]) and "never guess" not in chats[-1]["messages"][0]["content"]
+        settings_file.write_text(json.dumps({**json.loads(settings_file.read_text()), "use_for": {"answers": False}}))
+        c.post("/v1/respond", json={"text": "what is the weather in paris", "history": history})
+        assert "notes matched" not in user_turn(chats[-1]) and "never guess" not in chats[-1]["messages"][0]["content"]
 
 
 def test_embedding_down_still_answers(tmp_path, monkeypatch):

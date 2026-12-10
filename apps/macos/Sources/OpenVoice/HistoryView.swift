@@ -6,8 +6,10 @@ import SwiftUI
 struct HistoryView: View {
     @ObservedObject private var history = History.shared
     @ObservedObject private var settings = AppSettings.shared
+    @State private var query = ""
 
     var body: some View {
+        let shown = History.matching(history.entries, query)
         VStack(alignment: .leading, spacing: 0) {
             // The switch first, as a card: whether anything is kept at all.
             HStack(spacing: 12) {
@@ -40,12 +42,20 @@ struct HistoryView: View {
 
             if !history.entries.isEmpty {
                 HStack {
-                    Text(tr("Click an entry to expand or collapse it; use the copy icon to copy it to the clipboard.",
-                            "点击一条记录可展开或折叠；点击复制图标可复制到剪贴板。"))
-                        .font(.callout)
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField(tr("Search", "搜索"), text: $query)
+                        .textFieldStyle(.roundedBorder)
+                    Button(tr("Clear", "清空"), role: .destructive) { history.clear() }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 4)
+                HStack {
+                    Text(tr("Click an entry to expand it; copy it to paste it again, or delete it.",
+                            "点击一条记录可展开；复制后可再次粘贴，也可以删除。"))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button(tr("Clear", "清空"), role: .destructive) { history.clear() }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
@@ -65,8 +75,11 @@ struct HistoryView: View {
                     description: Text(tr("Transcribe, translate or ask Agent something and it'll show up here.", "转写、翻译或向 Agent 提问后，结果会出现在这里。"))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if shown.isEmpty {
+                ContentUnavailableView.search(text: query)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(history.entries) { entry in
+                List(shown) { entry in
                     HistoryRow(entry: entry)
                 }
                 .listStyle(.inset)
@@ -106,6 +119,13 @@ private struct HistoryRow: View {
                 }
                 .buttonStyle(.plain)
                 .help(tr("Copy to clipboard", "复制到剪贴板"))
+                Button {
+                    History.shared.remove(entry.id)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.plain)
+                .help(tr("Delete", "删除"))
             }
             .font(.caption2)
             .foregroundStyle(.secondary)

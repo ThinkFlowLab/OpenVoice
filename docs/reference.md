@@ -125,7 +125,7 @@ The LLM never causes an error response; its failures become `warnings: ["polish_
 
 ### `GET /v1/health`
 
-`200 {"status": "ok" | "degraded" | "down", "version": "0.1.0", "backends": {"asr": {"ok": true, "model": "..."}, "llm": {"ok": false, "model": "..."}}}`. `degraded` means ASR works but LLM does not, so `polish` falls back to raw text.
+`200 {"status": "ok" | "degraded" | "down", "version": "0.1.0", "backends": {"asr": {"ok": true, "model": "...", "local": true, "host": "127.0.0.1"}, "llm": {"ok": false, "model": "...", "local": false, "host": "api.example.com"}}}`. `degraded` means ASR works but LLM does not, so `polish` falls back to raw text. `local` says whether a stage runs on this device; `host` names its server, which can be one the user set for that stage ([cloud-provider](subsystems/cloud-provider.md)).
 
 ### `GET /v1/capabilities`
 

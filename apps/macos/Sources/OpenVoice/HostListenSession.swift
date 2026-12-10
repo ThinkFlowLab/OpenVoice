@@ -60,7 +60,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     private static let maxPendingBytes = 5 * 16000 * 2
     private let flags = OSAllocatedUnfairLock(initialState: Flags())
     private let onEvent: @MainActor @Sendable (Event) -> Void
-    private let startMessage: String
+    let startMessage: String
     private let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
@@ -86,9 +86,10 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// translates into. `history`: Agent's earlier exchanges, as
     /// `{role, content}` (at most 20), so a question can follow up on them.
     /// `cleanUp`: Transcribe asks for the host's clean-up (see hostMode).
+    /// `context`: where the text goes (AppContext).
     init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, endSilenceMs: Int,
          dictionary: [String], speed: String, cleanUp: Bool, history: [[String: String]] = [],
-         onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
+         context: [String: String] = [:], onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
         var options: [String: Any] = ["mode": Self.hostMode(mode, cleanUp: cleanUp), "language": "auto", "speed": speed]
         if let outputLanguage {
@@ -99,6 +100,9 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         }
         if !history.isEmpty {
             options["history"] = history
+        }
+        if !context.isEmpty {
+            options["context"] = context
         }
         let start: [String: Any] = [
             "type": "start",

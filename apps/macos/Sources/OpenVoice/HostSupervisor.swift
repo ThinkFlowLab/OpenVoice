@@ -67,6 +67,42 @@ final class HostSupervisor: ObservableObject {
     /// OpenVoice host, never to another program on the port.
     var hostIsUsable: Bool { state == .running || state == .external }
 
+    /// Why a session can't start yet: one of the models it needs is still
+    /// loading, isn't downloaded, or couldn't start.
+    enum Wait: Equatable {
+        case loading(Service), notDownloaded(Service), failed(Service)
+    }
+
+    /// The model servers a session in `mode` needs. Transcribe needs only
+    /// speech: if clean-up can't run, the host pastes the words as recognized.
+    /// Translate and Agent need the text model too, or nothing is pasted.
+    nonisolated static func needed(for mode: DictationMode, fast: Bool) -> [Service] {
+        [fast ? .asrFast : .asr] + (mode == .transcribe ? [] : [.llm])
+    }
+
+    /// The first of `needed` that isn't ready in `states`, and why; nil when
+    /// all are. A model the app doesn't run (`off`: no runtime inside, or one
+    /// already running, `external`) is the host's to report.
+    nonisolated static func wait(for needed: [Service], in states: [Service: State]) -> Wait? {
+        for service in needed {
+            switch states[service] {
+            case .starting?: return .loading(service)
+            case .notDownloaded?, .downloading?, .installing?: return .notDownloaded(service)
+            case .failed?: return .failed(service)
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// Whether a session in `mode` must wait, and why.
+    func wait(for mode: DictationMode, fast: Bool) -> Wait? {
+        Self.wait(for: Self.needed(for: mode, fast: fast), in: states)
+    }
+
+    /// Whether any model server is loading its model, for the menu bar.
+    var loadingModels: Bool { states.contains { $0.key != .host && $0.value == .starting } }
+
     nonisolated static let logDirectory = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/OpenVoice")
     /// The models the app builds itself (the fast speech model).
     nonisolated static let modelDirectory = FileManager.default.homeDirectoryForCurrentUser

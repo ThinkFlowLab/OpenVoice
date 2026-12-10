@@ -1649,7 +1649,7 @@ def test_notes_off_by_default(tmp_path, monkeypatch):
         assert c.post("/v1/notes/reindex").json()["error"]["code"] == "notes_off"
         assert c.get("/v1/notes/terms").status_code == 409
     assert "/v1/embeddings" not in calls and not (data / "notes.sqlite").exists()
-    assert "From the user's notes" not in user_turn(chats[-1])
+    assert "From the user's notes" not in user_turn(chats[-1]) and "notes matched" not in user_turn(chats[-1])
 
 
 def test_respond_answers_from_notes(tmp_path, monkeypatch):
@@ -1680,6 +1680,7 @@ def test_respond_without_a_match_sends_no_notes(tmp_path, monkeypatch):
         indexed(c)
         body = c.post("/v1/respond", json={"text": "what is the weather in paris"}).json()
     assert "From the user's notes" not in user_turn(chats[-1]) and "notes" not in body
+    assert "notes matched" not in user_turn(chats[-1])  # said only after an answer from notes
 
 
 def test_notes_hide_lookups_and_url_servers(tmp_path, monkeypatch):
@@ -1716,6 +1717,9 @@ def test_an_answer_from_notes_keeps_lookups_off_in_later_turns(tmp_path, monkeyp
         assert c.post("/v1/respond", json={"text": "when do we ship the launch"}).json()["text"] == "Monday."
         c.post("/v1/respond", json=follow_up)
         assert offered() == {"lookup"}
+        # said, or the earlier answer led the model to make one up from the notes (it invented a Wi-Fi name)
+        assert user_turn(chats[-1]).startswith("what is the weather in paris\n\n(Nothing in the user's notes matched")
+        assert "never guess" in chats[-1]["messages"][0]["content"]
         other = {**follow_up, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello."}]}
         c.post("/v1/respond", json=other)
         assert offered() == {"lookup", "now", "get_weather", "web_search"}
@@ -1756,6 +1760,24 @@ def test_notes_skipped_for_selected_text_or_when_answers_are_off(tmp_path, monke
         indexed(c)
         body = c.post("/v1/respond", json=request_json).json()
     assert "From the user's notes" not in user_turn(chats[-1]) and "notes" not in body
+    assert "notes matched" not in user_turn(chats[-1])  # they weren't searched
+
+
+def test_no_notes_matched_is_said_only_when_the_notes_were_searched(tmp_path, monkeypatch):
+    """After an answer from notes, a request with selected text, or with answers from notes turned off, searches no
+    notes: telling the model nothing matched would be false, and in a rewrite the hint could leak into the text."""
+    _, settings_file = notes_setup(tmp_path, monkeypatch)
+    chats = []
+    history = [{"role": "user", "content": "when do we ship"}, {"role": "assistant", "content": "Monday."}]
+    with TestClient(create_app(notes_transport(chats)), base_url="http://127.0.0.1") as c:
+        indexed(c)
+        assert c.post("/v1/respond", json={"text": "when do we ship the launch"}).json()["text"] == "Monday."
+        c.post("/v1/respond", json={"text": "make it shorter", "history": history,
+                                    "context": {"selected_text": "Draft: ship it"}})
+        assert "notes matched" not in user_turn(chats[-1]) and "never guess" not in chats[-1]["messages"][0]["content"]
+        settings_file.write_text(json.dumps({**json.loads(settings_file.read_text()), "use_for": {"answers": False}}))
+        c.post("/v1/respond", json={"text": "what is the weather in paris", "history": history})
+        assert "notes matched" not in user_turn(chats[-1]) and "never guess" not in chats[-1]["messages"][0]["content"]
 
 
 def test_embedding_down_still_answers(tmp_path, monkeypatch):

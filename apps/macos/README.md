@@ -25,6 +25,12 @@ seconds without speech. A card near the bottom of the screen shows what
 it hears and what it pasted; the menu bar icon and its menu show the
 state and any error.
 
+While a model is still loading, up to a minute after launch, the menu bar
+icon is an hourglass and the menu says so. A hotkey then doesn't start
+listening: the card says which model is loading, or isn't downloaded, or
+couldn't start. Transcribe waits only for the speech model; Translate and
+Agent wait for the text model too, since without it nothing is pasted.
+
 Tap Left Command instead to translate: each sentence is translated into the
 target language (Settings → Translation, English by default) and the
 translation is pasted. If the host can't translate a sentence, nothing
@@ -48,7 +54,7 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   `options.dictionary`.
 - **History**: off until **Keep history** is turned on. Then what was
   pasted, and Agent's exchanges, newest first; click an entry to expand
-  it, or copy it. It stays on this Mac, in
+  it; search it, copy an entry to paste it again, or delete it. It stays on this Mac, in
   `~/Library/Application Support/OpenVoice/history.json` (the latest 200),
   left out of Time Machine backups; Clear, or turning it off, deletes it.
   The menu shows the latest five under Recent.

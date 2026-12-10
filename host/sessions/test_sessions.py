@@ -17,7 +17,8 @@ START = {"type": "start", "audio": {"encoding": "pcm_s16le", "sample_rate": 1600
 
 @pytest.fixture
 def backend(monkeypatch):
-    for k in ("HOST", "TOKEN", "ASR_URL", "ASR_MODEL", "ASR_FAST_URL", "ASR_FAST_MODEL", "LLM_URL", "LLM_MODEL", "MT_URL", "MT_MODEL", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
+    for k in ("HOST", "TOKEN", "ASR_URL", "ASR_MODEL", "ASR_KEY", "ASR_FAST_URL", "ASR_FAST_MODEL", "ASR_FAST_KEY", "LLM_URL",
+              "LLM_MODEL", "LLM_KEY", "MT_URL", "MT_MODEL", "MT_KEY", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
         monkeypatch.delenv("OPENVOICE_" + k, raising=False)
     monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "5")
     monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "none")
@@ -69,14 +70,49 @@ def post(client, opts=None, data=None):
 def test_health(backend):
     with connect(backend) as c:
         assert c.get("/v1/health").json() == dict(status="ok", version="0.1.0", backends=dict(
-            asr=dict(ok=True, model="Qwen/Qwen3-ASR-1.7B"), llm=dict(ok=True, model="mlx-community/Qwen3-4B-Instruct-2507-4bit")))
+            asr=dict(ok=True, model="Qwen/Qwen3-ASR-1.7B", local=True, host="127.0.0.1"),
+            llm=dict(ok=True, model="mlx-community/Qwen3-4B-Instruct-2507-4bit", local=True, host="127.0.0.1")))
+
+
+def test_a_stage_on_a_cloud_model_gets_its_key_and_no_other_stage_does(backend, monkeypatch):
+    """The user points the text model at a paid service: its API key goes there, never to the speech server."""
+    monkeypatch.setenv("OPENVOICE_LLM_URL", "https://api.example.com/")
+    monkeypatch.setenv("OPENVOICE_LLM_KEY", "sk-test-123")
+    with connect(backend) as c:
+        backends = c.get("/v1/health").json()["backends"]
+        post(c, {"mode": "polish"})
+    assert backends["llm"]["local"] is False and backends["llm"]["host"] == "api.example.com" and backends["asr"]["local"]
+    sent = {(r.url.host, r.url.path): r.headers.get("authorization") for r in backend[1]}
+    assert sent[("api.example.com", "/v1/chat/completions")] == "Bearer sk-test-123"
+    assert sent[("127.0.0.1", "/v1/audio/transcriptions")] is None
+    assert "sk-test" not in repr(app_module.router.load()["llm"])
+
+
+def test_translation_uses_the_text_models_key_only_on_the_same_server(backend, monkeypatch):
+    monkeypatch.setenv("OPENVOICE_LLM_URL", "https://api.example.com")
+    monkeypatch.setenv("OPENVOICE_LLM_KEY", "sk-llm")
+    assert app_module.router.load()["mt"].key == "sk-llm"
+    monkeypatch.setenv("OPENVOICE_MT_URL", "https://mt.example.org")
+    assert app_module.router.load()["mt"].key == ""
+    monkeypatch.setenv("OPENVOICE_MT_KEY", "sk-mt")
+    assert app_module.router.load()["mt"].key == "sk-mt"
+
+
+def test_a_key_is_never_sent_off_the_device_without_https(monkeypatch):
+    monkeypatch.setenv("OPENVOICE_ASR_URL", "http://192.168.1.20:8000")
+    monkeypatch.setenv("OPENVOICE_ASR_KEY", "sk-test")
+    with pytest.raises(ValueError, match="https"):
+        app_module.router.load()
+    monkeypatch.setenv("OPENVOICE_ASR_URL", "http://127.0.0.1:9000")  # a local server with a key is fine
+    assert app_module.router.load()["asr"].local
 
 
 def test_health_degraded_without_the_text_model(backend, monkeypatch):
     monkeypatch.setenv("OPENVOICE_LLM_MODEL", "not-loaded")
     with connect(backend) as c:
         health = c.get("/v1/health").json()
-    assert health["status"] == "degraded" and health["backends"]["llm"] == dict(ok=False, model="not-loaded")
+    assert health["status"] == "degraded" and health["backends"]["llm"] == dict(ok=False, model="not-loaded", local=True,
+                                                                                  host="127.0.0.1")
 
 
 def test_health_down(monkeypatch):

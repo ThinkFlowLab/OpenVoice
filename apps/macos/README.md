@@ -59,7 +59,10 @@ the selection only ever goes to the host on this Mac.
 You can also type a question or a follow-up in the box at the bottom of
 the Agent window and press Return: it is answered the same way, with the
 same conversation (`POST /v1/respond`). **Agent Window** in the menu bar
-dropdown opens the window without speaking first.
+dropdown opens the window without speaking first. With **Review before
+sending** on (a switch in the window, off by default), a spoken question
+goes into that box instead of being asked: check or edit it, then press
+Return to ask it, or Esc to clear it.
 
 While one mode is listening, the other keys do nothing.
 

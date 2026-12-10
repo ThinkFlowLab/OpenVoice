@@ -53,6 +53,13 @@ def test_the_date_is_given_only_for_time_questions():
     assert today in ask("And after that?", [Turn(role="user", content="What day is it?"), Turn(role="assistant", content="Monday.")])
 
 
+def test_without_action_tools_the_model_is_told_it_cant_act():
+    system = lambda actions: respond("Remind me to stretch.", Options(mode="respond"), actions=actions)[0]["content"]  # noqa: E731
+    # Without it the model answered "Reminder added" with no tool to add one
+    assert "never claim it is done" in system(False) and "never claim it is done" not in system(True)
+    assert "call the tool right away" in system(True)
+
+
 URL = {"open_url": {"type": "object", "properties": {"url": {"type": "string"}}}}
 
 

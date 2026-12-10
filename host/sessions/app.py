@@ -241,11 +241,16 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
         """The notes settings, or None when notes are off or no valid settings file was ever read."""
         return notes_file.get() if index else None
 
+    def searches_notes(opts):
+        """Whether notes_for looks in the notes for this request: not for selected text, nor with answers off."""
+        settings = notes_settings()
+        return bool(settings and settings.use_for.answers and not opts.context.selected_text)
+
     async def notes_for(raw, opts):
         """Passages from the user's notes that match a request, at most 4 and about 3,000 characters."""
-        settings = notes_settings()
-        if not settings or not settings.use_for.answers or opts.context.selected_text:
+        if not searches_notes(opts):
             return []
+        settings = notes_settings()
         found, room_left = [], 3000
         for hit in await index.query(raw, 4, settings.min_score):
             if len(hit.text) > room_left:
@@ -465,12 +470,14 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
         # The lookups send what the model writes to the internet, so not while it works on the user's selected text
         # or notes; MCP servers see notes only when the user's MCP config allows it ("notes": true). An earlier
         # answer written from notes carries them into the conversation, so it counts as notes too.
-        private = bool(notes) or bool(index and index.carries([t.content for t in opts.history if t.role == "assistant"]))
+        carried = bool(index and index.carries([t.content for t in opts.history if t.role == "assistant"]))
+        private = bool(notes) or carried
         actions = mcp_tools.specs_for(private)
         specs = (tools.SPECS if tools_on and not opts.context.selected_text and not private else []) + actions
         offered = {t["function"]["name"] for t in specs}
         shown = [(index.label(h.path), h.heading, h.text) for h in notes]
-        messages, calls = prompts.respond(raw, opts, actions=bool(actions), speakers=speakers, notes=shown), []
+        messages, calls = prompts.respond(raw, opts, actions=bool(actions), speakers=speakers, notes=shown,
+                                          unmatched=carried and not notes and searches_notes(opts)), []
         try:
             for turn in range(3):  # at most two tool rounds, then a final answer without tools
                 text, shown, pending, last, finish = "", 0, {}, turn == 2, None

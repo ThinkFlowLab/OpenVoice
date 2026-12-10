@@ -476,10 +476,11 @@ def untag(text):
     return "" if start.startswith("[") and "]" not in start and len(start) < 72 else text
 
 
-def respond(raw, options, actions=False, speakers=False, notes=()):
+def respond(raw, options, actions=False, speakers=False, notes=(), unmatched=False):
     """Messages for respond mode: answer the request, or rewrite the selected text.
     actions: tools that act on the user's computer (MCP) are offered.
     notes: (label, heading, text) passages from the user's own notes that matched the request.
+    unmatched: an earlier answer came from the notes, but nothing in them matched this request.
     speakers: user turns start with a voice tag ("[Speaker S1] ") because several people may be talking."""
     system = RESPOND
     # The model has no clock (asked the date, it said April 2025), but a date in the prompt also broke its arithmetic
@@ -515,6 +516,15 @@ def respond(raw, options, actions=False, speakers=False, notes=()):
                    "use them only if they answer the request, and then name the note you used.")
         user += "\n\nFrom the user's notes:" + "".join(
             f"\n\n[{label}{' - ' + heading if heading else ''}]\n{text}" for label, heading, text in notes)
+    elif unmatched:
+        # After an answer from notes, the 4B model made up a Wi-Fi name for "and the Wi-Fi name?" and presenters for
+        # "who's presenting it?": it took both lines to stop it, while "when was that again?" and general questions are
+        # still answered. Only here: on every request, they cost tool calls and Chinese answers in host/eval.
+        system += (" You know nothing about the user's own life (their home, devices, people, plans, codes or "
+                   "passwords) except what this conversation or their notes say. Asked for such a detail you were not "
+                   "given, say you don't know it, in the user's language; never guess.")
+        user += ("\n\n(Nothing in the user's notes matched this request. About the user, their notes or their plans, "
+                 "answer only from what this conversation already says, or say you don't know.)")
     if options.output_language:  # repeated here: tool schemas follow the system prompt and drown it out
         user += f"\n\n(Write the answer in {LANGUAGES[options.output_language]}.)"
     history = [{"role": t.role, "content": t.content} for t in options.history]

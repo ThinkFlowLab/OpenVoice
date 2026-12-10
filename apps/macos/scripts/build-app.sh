@@ -88,6 +88,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>OpenVoice listens to the microphone to transcribe what you say, on this Mac.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>With Mac actions on, Agent adds reminders in Reminders when you ask, after you confirm each one.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

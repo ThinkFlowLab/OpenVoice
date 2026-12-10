@@ -10,6 +10,14 @@ struct AgentChatTests {
                                                  ["role": "assistant", "content": "3 pm."]])
     }
 
+    /// The host spots an answer written from notes in `history` by its exact
+    /// text, so the notes it came from stay out of it.
+    @Test func anAnswersNotesAreNotSentAsHistory() {
+        let turns = [AgentTurn(question: "Guest Wi-Fi?", answer: "Maple-Guest.", notes: ["/notes/home/wifi.txt"])]
+        #expect(AgentChat.history(of: turns) == [["role": "user", "content": "Guest Wi-Fi?"],
+                                                 ["role": "assistant", "content": "Maple-Guest."]])
+    }
+
     @Test func historyKeepsTheLatestTenAnsweredTurns() {
         let turns = (1...12).map { AgentTurn(question: "q\($0)", answer: "a\($0)") }
             + [AgentTurn(question: "q13", answer: "Failed: x", failed: true)]

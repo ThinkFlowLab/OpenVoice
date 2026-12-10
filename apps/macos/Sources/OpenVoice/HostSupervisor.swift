@@ -13,6 +13,8 @@ final class HostSupervisor: ObservableObject {
 
     enum Service: String, CaseIterable, Identifiable {
         case host, asr, asrFast, llm
+        /// The embedding model for notes folders, run only while notes are on.
+        case embed
 
         var id: String { rawValue }
         var port: Int {
@@ -21,6 +23,7 @@ final class HostSupervisor: ObservableObject {
             case .asr: 8100
             case .asrFast: 8103
             case .llm: 8101
+            case .embed: 8106
             }
         }
         @MainActor var label: String {
@@ -29,6 +32,7 @@ final class HostSupervisor: ObservableObject {
             case .asr: tr("Speech model", "语音模型")
             case .asrFast: tr("Fast speech model", "快速语音模型")
             case .llm: tr("Text model", "文本模型")
+            case .embed: tr("Notes model", "笔记模型")
             }
         }
         var logURL: URL { HostSupervisor.logDirectory.appending(path: "\(rawValue).log") }
@@ -124,6 +128,21 @@ final class HostSupervisor: ObservableObject {
     private var installer: Process?
     private var downloaders: [Service: Process] = [:]
     private var exits: [Service: [Date]] = [:]
+    /// What the running host was started with from NotesAndTools: its
+    /// environment, and the MCP servers file it read.
+    private var hostSettings: NotesAndTools.HostFiles?
+    /// A dictation or Agent session is running: a restart would cut it off,
+    /// so a settings change waits for it to end (`sessionEnded()`).
+    private var sessionRunning = false
+    /// A Notes & tools change waits for the session to end.
+    @Published private(set) var restartPending = false
+
+    func sessionStarted() { sessionRunning = true }
+
+    func sessionEnded() {
+        sessionRunning = false
+        if restartPending { applyNotesAndTools() }
+    }
 
     private init() {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
@@ -162,7 +181,7 @@ final class HostSupervisor: ObservableObject {
     }
 
     private enum Launch: Equatable {
-        case notBundled, notDownloaded
+        case notBundled, notDownloaded, notNeeded
         case run(arguments: [String], environment: [String: String])
     }
 
@@ -174,6 +193,10 @@ final class HostSupervisor: ObservableObject {
         if service == .host {
             environment["PYTHONPATH"] = host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path
             environment["OPENVOICE_PORT"] = String(service.port)
+            let settings = notesAndToolsSettings(host)
+            NotesAndTools.shared.write(settings)
+            environment.merge(settings.environment) { _, new in new }
+            hostSettings = settings
             return .run(arguments: ["-s", "-m", "host.sessions"], environment: environment)
         }
         guard let runtime = Self.bundledRuntime else { return .notBundled }
@@ -185,6 +208,13 @@ final class HostSupervisor: ObservableObject {
         switch service {
         case .host:
             return .notBundled
+        case .embed:
+            guard NotesAndTools.shared.notesActive else { return .notNeeded }
+            model = Self.embedModel
+            guard Self.isDownloaded(model) else { return .notDownloaded }
+            // Passages are about 800 characters. Left to vLLM's defaults (32,768 tokens), it holds a 21 GB
+            // cache and the text model can't start beside it.
+            extra = ["--runner", "pooling", "--max-model-len", "2048", "--kv-cache-memory-bytes", "536870912"]
         case .asr, .asrFast:
             // Halves the speech servers' memory (start_local.sh).
             paths.append(host.appending(path: "src/host/workers/mlx_cache_profile").path)
@@ -253,6 +283,8 @@ final class HostSupervisor: ObservableObject {
             if await Self.probe(service) == .ours {
                 states[service] = .running
                 await HostStatus.shared.refresh()
+                // The host indexes at start-up, likely before this model loaded, then waits minutes to try again.
+                if service == .embed { await NotesAndTools.shared.reindex() }
                 return
             }
             try? await Task.sleep(for: .seconds(1))
@@ -276,6 +308,65 @@ final class HostSupervisor: ObservableObject {
             try? await Task.sleep(for: .seconds(1))
             await start(service)
         }
+    }
+
+    /// What the host gets from NotesAndTools. Writes nothing.
+    private func notesAndToolsSettings(_ host: URL) -> NotesAndTools.HostFiles {
+        NotesAndTools.shared.hostFiles(
+            python: host.appending(path: "python/bin/python3").path,
+            pythonPath: host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path)
+    }
+
+    /// Brings what runs in line with the Notes & tools settings: the host
+    /// restarts if it was started with other ones (a few seconds; the models
+    /// keep running), once no session is running; and the notes model starts
+    /// or stops. A host the app didn't start is left as it is.
+    func applyNotesAndTools() {
+        guard let host = Self.bundledHost else { return }
+        let settings = notesAndToolsSettings(host)
+        restartPending = false
+        guard processes[.host] != nil, let running = hostSettings else { return applyNotesModel() }
+        // The host rereads the notes file by itself; the rest it reads only when it starts.
+        if running.environment != settings.environment || running.servers != settings.servers {
+            if sessionRunning {
+                restartPending = true
+            } else {
+                Task { await restart(.host) }  // writes the files as it starts the host
+            }
+        } else {
+            NotesAndTools.shared.write(settings)
+            hostSettings = settings
+        }
+        applyNotesModel()
+    }
+
+    private func applyNotesModel() {
+        if NotesAndTools.shared.notesActive {
+            if processes[.embed] == nil, ![.starting, .downloading, .external].contains(states[.embed]) {
+                Task { await start(.embed) }
+            }
+        } else {
+            stopService(.embed)
+        }
+    }
+
+    /// Stops `service` and starts it again, with its settings read anew.
+    private func restart(_ service: Service) async {
+        guard let process = processes.removeValue(forKey: service) else { return }
+        states[service] = .starting
+        process.terminate()
+        // shortcut: waits at most 5 s for a clean stop, then kills; vLLM's engine processes could outlive a kill.
+        for _ in 0..<50 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        exits[service] = []
+        await start(service)
+    }
+
+    /// Stops one service the app started, or its download, until asked again.
+    private func stopService(_ service: Service) {
+        cancelDownload(service)
+        if let process = processes.removeValue(forKey: service) { process.terminate() }
+        if states[service] != .external { states[service] = .off }
     }
 
     /// Whether the fast speech model can be installed here: the bundled runtime
@@ -334,6 +425,7 @@ final class HostSupervisor: ObservableObject {
         switch service {
         case .asr: speechModel
         case .llm: textModel
+        case .embed: embedModel
         case .host, .asrFast: nil
         }
     }
@@ -434,6 +526,8 @@ final class HostSupervisor: ObservableObject {
 
     nonisolated private static let speechModel = "Qwen/Qwen3-ASR-1.7B"
     nonisolated private static let textModel = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+    /// The host's default embedding model (OPENVOICE_EMBED_MODEL).
+    nonisolated private static let embedModel = "Qwen/Qwen3-Embedding-0.6B"
     private static let fastModel = modelDirectory.appending(path: "qwen3-asr-1.7b-q4")
 
     /// Whether a Hugging Face model is in the local cache, where

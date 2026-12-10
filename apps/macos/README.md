@@ -56,6 +56,11 @@ the same field still has the same text selected. Otherwise the answer is
 copied and the selection is left alone. Settings → Agent turns this off;
 the selection only ever goes to the host on this Mac.
 
+You can also type a question or a follow-up in the box at the bottom of
+the Agent window and press Return: it is answered the same way, with the
+same conversation (`POST /v1/respond`). **Agent Window** in the menu bar
+dropdown opens the window without speaking first.
+
 While one mode is listening, the other keys do nothing.
 
 The OpenVoice window (menu bar → Settings…) has a tab for each area:

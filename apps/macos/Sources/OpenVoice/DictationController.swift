@@ -48,6 +48,7 @@ final class DictationController: ObservableObject {
     private var replaceTarget: SelectionTarget?
     private var timer: Task<Void, Never>?
     private var hotkeyChange: AnyCancellable?
+    private var hotkeysOnOff: AnyCancellable?
     private var inputMonitoringChange: AnyCancellable?
 
     init() {
@@ -70,6 +71,9 @@ final class DictationController: ObservableObject {
             // @Published fires before the property changes: read it after.
             DispatchQueue.main.async { self?.watchKeys() }
         }
+        hotkeysOnOff = settings.$useHotkeys.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.watchKeys() }
+        }
         // So does Input Monitoring: monitors made before it was granted
         // see nothing until they are made again.
         Task { await HostStatus.shared.refresh() }
@@ -81,8 +85,10 @@ final class DictationController: ObservableObject {
     private func watchKeys() {
         hotkeys.forEach { $0.invalidate() }
         let settings = AppSettings.shared
-        hotkeys = [(settings.transcribeHotkey, DictationMode.transcribe), (settings.translateHotkey, .translate),
-                   (settings.respondHotkey, .respond)].map { key, mode in
+        // Hotkeys off: modes start from the menu bar dropdown; Esc still stops.
+        hotkeys = !settings.useHotkeys ? [] : [(settings.transcribeHotkey, DictationMode.transcribe),
+                                               (settings.translateHotkey, .translate),
+                                               (settings.respondHotkey, .respond)].map { key, mode in
             HotkeyMonitor(option: key) { [weak self] in self?.toggle(mode) }
         }
         escape?.invalidate()

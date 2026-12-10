@@ -103,7 +103,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// `form`: Summary's paragraph or bullets.
     init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, endSilenceMs: Int,
          dictionary: [Vocabulary.Term], replacements: [Vocabulary.Replacement] = [], speed: String, cleanUp: Bool, history: [[String: String]] = [],
-         context: [String: String] = [:], form: String? = nil,
+         context: [String: String] = [:], form: String? = nil, pushToTalk: Bool = false,
          onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
         var options: [String: Any] = ["mode": Self.hostMode(mode, cleanUp: cleanUp), "language": "auto", "speed": speed]
@@ -134,7 +134,9 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
             "type": "start",
             "audio": ["encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1],
             "options": options,
-            "vad": ["model": mode == .summarize ? "off" : "silero", "end_silence_ms": endSilenceMs, "partials": true],
+            // Push-to-talk: no voice detection, so everything until stop is one utterance, pauses and all.
+            "vad": pushToTalk || mode == .summarize ? ["model": "off", "partials": true]
+                                                    : ["model": "silero", "end_silence_ms": endSilenceMs, "partials": true],
         ]
         let data = try! JSONSerialization.data(withJSONObject: start)
         startMessage = String(decoding: data, as: UTF8.self)

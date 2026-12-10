@@ -11,6 +11,8 @@ enum OverlayContent: Equatable {
     case error(String)
     /// A failed sentence, recognized when sent again: copied, not pasted.
     case recovered(String)
+    /// After I confirm: the session's text, waiting to be inserted, and how.
+    case draft(String, hint: String)
 }
 
 @MainActor
@@ -90,6 +92,15 @@ struct OverlayView: View {
             row("exclamationmark.triangle.fill", message, .red, lines: 4)
         case .recovered(let text):
             row("doc.on.clipboard", tr("Recovered and copied, not pasted: ", "已找回并复制（未粘贴）：") + text, .green, lines: 4)
+        case .draft(let text, let hint):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(text)
+                    .lineLimit(10)
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

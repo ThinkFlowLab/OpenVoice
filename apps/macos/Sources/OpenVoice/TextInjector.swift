@@ -29,7 +29,7 @@ final class TextInjector {
         }
         let pasteboard = NSPasteboard.general
         let front = NSWorkspace.shared.frontmostApplication
-        guard Self.pastes(into: front?.bundleIdentifier, focusedRole: front.flatMap { Self.focusedRole(of: $0.processIdentifier) }) else {
+        guard Self.pastes(into: front?.bundleIdentifier, focusedRole: front.flatMap { Self.focused(kAXRoleAttribute, of: $0.processIdentifier) }) else {
             restore?.cancel()  // shortcut: a restore still pending from a paste just before is dropped with it
             restore = nil
             pastedChangeCount = nil
@@ -103,14 +103,20 @@ final class TextInjector {
         bundleID != "com.apple.finder" || ["AXTextField", "AXTextArea", "AXComboBox"].contains(focusedRole)
     }
 
-    /// The Accessibility role of the focused element in the app, if it says.
-    private static func focusedRole(of pid: pid_t) -> String? {
+    /// An Accessibility attribute (its role, its subrole) of the focused
+    /// element in the app, if it says.
+    static func focused(_ attribute: String, of pid: pid_t) -> String? {
+        let app = AXUIElementCreateApplication(pid)
+        // On the main thread: a hung app would otherwise block us for the default timeout, several seconds.
+        AXUIElementSetMessagingTimeout(app, 0.25)
         var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString,
-                                            &focused) == .success, let focused else { return nil }
-        var role: CFTypeRef?
-        AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXRoleAttribute as CFString, &role)
-        return role as? String
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused else { return nil }
+        let element = focused as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        return value as? String
     }
 
     private func postCommandV() {

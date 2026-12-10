@@ -104,7 +104,8 @@ final class DictationController: ObservableObject {
                                         endSilenceMs: settings.endSilenceMs,
                                         dictionary: Vocabulary.shared.words, speed: speed.rawValue,
                                         cleanUp: settings.cleanUp,
-                                        history: mode == .respond ? chat.history : []) { [weak self] event in
+                                        history: mode == .respond ? chat.history : [],
+                                        context: AppContext.current()) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }

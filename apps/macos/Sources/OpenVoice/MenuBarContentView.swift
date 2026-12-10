@@ -118,16 +118,28 @@ struct MenuBarContentView: View {
         }
     }
 
-    /// Closes the dropdown and gives focus back to the app the user was in,
-    /// then runs `action`. The dropdown doesn't close by itself on a click
-    /// (`.menuBarExtraStyle(.window)`), and the paste goes to the frontmost
-    /// app: started from here, a session would otherwise paste into
-    /// OpenVoice. The short wait lets the other app become frontmost first.
+    /// Closes the dropdown and gives focus back to the app the user was in
+    /// (`PreviousApp`), then runs `action`. The dropdown doesn't close by
+    /// itself on a click (`.menuBarExtraStyle(.window)`), and the paste goes
+    /// to the frontmost app. Only deactivating OpenVoice let macOS pick the
+    /// next app, often Finder, which has no text field to paste into.
+    /// `action` waits until that app is frontmost, for at most half a second.
     private static func leaveMenu(then action: @escaping @MainActor () -> Void) {
         NSApp.keyWindow?.close()
-        NSApp.deactivate()
+        let previous = PreviousApp.shared.app
+        if let previous, !previous.isTerminated {
+            NSApp.yieldActivation(to: previous)
+            previous.activate()
+        } else {
+            NSApp.deactivate()
+        }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(50))
+                let front = NSWorkspace.shared.frontmostApplication
+                if let previous, front?.processIdentifier == previous.processIdentifier { break }
+                if previous == nil, front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { break }
+            }
             action()
         }
     }

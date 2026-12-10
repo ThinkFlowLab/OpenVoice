@@ -8,6 +8,7 @@ struct OpenVoiceApp: App {
 
     init() {
         HostSupervisor.shared.start()
+        PreviousApp.shared.start()
     }
 
     var body: some Scene {

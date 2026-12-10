@@ -15,6 +15,7 @@ Each stage goes to one OpenAI-compatible server. The defaults use loopback, and 
 | `embed` ([notes](knowledge-base.md#notes-folders), `/v1/embeddings`) | `OPENVOICE_EMBED_URL`, `OPENVOICE_EMBED_MODEL` | `http://127.0.0.1:8106`, Qwen/Qwen3-Embedding-0.6B |
 
 - **Health:** `asr` down makes the host `down`; `llm` down makes it `degraded`, because transcription still works. A separate `mt` route is probed too, and `embed` when notes are on; neither changes the status.
-- **Local by default.** Model requests ignore environment proxy settings (`trust_env=False`). A non-loopback `OPENVOICE_*_URL` can send the stage's audio or text off the device. Under Local First, configure an off-device server only with the user's opt-in for that stage.
+- **Local by default.** Model requests ignore environment proxy settings (`trust_env=False`). A non-loopback `OPENVOICE_*_URL` sends the stage's audio or text off the device. Under Local First, configure an off-device server only with the user's opt-in for that stage.
+- **Another server for a stage**, the user's own or a paid cloud model, with its API key (`OPENVOICE_<STAGE>_KEY`): see [cloud-provider](cloud-provider.md). Health reports each stage's `local` and `host`.
 
-The dedicated [cloud provider](cloud-provider.md) and its per-stage consent controls are planned. Routing by language, capability or privacy will build on this table.
+Routing by language, capability or privacy will build on this table.

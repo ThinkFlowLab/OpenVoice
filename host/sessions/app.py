@@ -306,8 +306,9 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
 
     @asynccontextmanager
     async def lifespan(app):
-        # Model servers are local, so no proxy; the built-in tools go to the internet, through the system proxy if set.
-        async with httpx.AsyncClient(transport=transport, timeout=60, trust_env=False) as client, \
+        # Model servers are local unless the user set one (no proxy either way); each route's API key goes only to
+        # its own server. The built-in tools go to the internet, through the system proxy if set.
+        async with httpx.AsyncClient(transport=transport, timeout=60, trust_env=False, auth=router.Keys(routes)) as client, \
                 httpx.AsyncClient(transport=transport, timeout=60) as web, AsyncExitStack() as stack:
             app.state.client, app.state.web = client, web
             if mcp is None and os.getenv("OPENVOICE_MCP"):
@@ -378,7 +379,9 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
         names = [k for k in ("asr", "llm", "asr_fast") if k in urls] + (["embed"] if index else [])
         if (urls["mt"], models["mt"]) != (urls["llm"], models["llm"]):
             names.append("mt")  # a separate translation model
-        backends = {k: dict(ok=ok, model=models[k]) for k, ok in zip(names, await asyncio.gather(*map(probe, names)))}
+        # Where each runs: on this device (`local`), or on the server `host` names, the user's own or a cloud model.
+        backends = {k: dict(ok=ok, model=models[k], local=routes[k].local, host=routes[k].host)
+                    for k, ok in zip(names, await asyncio.gather(*map(probe, names)))}
         # Speech is what the host cannot do without; without the text model only the modes that need it suffer.
         status = "down" if not backends["asr"]["ok"] else "ok" if backends["llm"]["ok"] else "degraded"
         return dict(status=status, version="0.1.0", backends=backends)

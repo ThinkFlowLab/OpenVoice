@@ -98,7 +98,7 @@ To run from the sources instead: the Personal Host runs the Listen milestone on 
    curl -s -F audio=@hello.wav -F 'options={"mode": "polish"}' http://127.0.0.1:8765/v1/dictate
    ```
 
-Optional, all off by default:
+Optional, all off by default. In the macOS app, the Notes & Tools tab sets the first three:
 - `OPENVOICE_TOOLS=1`: weather and web search in respond mode (these send the query off the computer).
 - `OPENVOICE_MCP=host/mcp.example.json`: MCP tools, such as the example macOS server; actions ask before they run.
 - `OPENVOICE_NOTES=host/notes.example.json` (copy it and list your own folders): respond mode answers from your notes, read and embedded on this computer. Set it for `start_local.sh` too, which then starts the embedding server.
@@ -113,7 +113,7 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
 
 - **Personal Host** (`host/`): streaming `/v1/listen`, clean-up, translation, voice answers with follow-ups, a local
   knowledge base and MCP tools that ask first.
-- **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and model downloads from the Model tab.
+- **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and the Model tab: download or remove models, and choose where each stage runs. A stage can go to your own server or a paid cloud model (any OpenAI-compatible server), only after you agree to what it sends there; its API key stays in the keychain ([cloud-provider](docs/subsystems/cloud-provider.md)).
 - **Release build**: GitHub Actions builds the disk image; tagged builds become draft pre-releases. The first,
   0.1.158, is published.
 

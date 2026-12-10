@@ -81,7 +81,7 @@ macOS app 内置了主机和模型运行时（[vllm-metal](https://github.com/vl
    curl -s -F audio=@hello.wav -F 'options={"mode": "polish"}' http://127.0.0.1:8765/v1/dictate
    ```
 
-可选项，默认全部关闭：
+可选项，默认全部关闭。在 macOS 应用中，「笔记与工具」标签页可设置前三项：
 - `OPENVOICE_TOOLS=1`：回答模式下的天气和网页搜索（查询会发送到本机之外）。
 - `OPENVOICE_MCP=host/mcp.example.json`：MCP 工具，例如示例 macOS 服务；执行操作前会先询问。
 - `OPENVOICE_NOTES=host/notes.example.json`（复制一份并填入你自己的文件夹）：回答模式根据你的笔记作答，读取和向量化都在本机完成。运行 `start_local.sh` 时也要设置，它会随之启动向量模型服务。
@@ -95,7 +95,7 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 “听”里程碑正在 macOS（Apple Silicon）上开发。目前 `main` 上已有：
 
 - **Personal Host**（`host/`）：流式 `/v1/listen`、口语清理、翻译、可追问的语音问答、本地知识库，以及执行前先确认的 MCP 工具。
-- **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及在模型标签页下载模型。
+- **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及模型标签页：下载或删除模型，并选择每个阶段在哪里运行。某个阶段可以发送到你自己的服务器或付费云端模型（任何兼容 OpenAI 的服务器），但需你先同意发送的内容；API 密钥保存在钥匙串中（[cloud-provider](docs/subsystems/cloud-provider.md)）。
 - **发布构建**：GitHub Actions 构建磁盘映像，打标签的构建会生成预发布草稿。首个版本 0.1.158 已发布。
 
 尚未完成：经过公证的构建和自动更新，以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 和 HarmonyOS 尚未开始。

@@ -5,5 +5,8 @@
     <!-- The hardened runtime (notarized builds) blocks the microphone without it. -->
     <key>com.apple.security.device.audio-input</key>
     <true/>
+    <!-- Mac actions (host/mcp_servers/mac.py) script Reminders; without it the hardened runtime blocks Apple Events. -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
 </dict>
 </plist>

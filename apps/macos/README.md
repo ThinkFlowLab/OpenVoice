@@ -46,19 +46,52 @@ time: wait for an answer before asking the next. An action that needs your
 OK (MCP tools, when the host has them) shows in the window: say yes or no,
 or click Allow or Decline.
 
+With text selected in another app, Agent works on it: tap Left Control and
+say what to do ("shorter", "more formal", "in English", "explain this").
+The selection goes to the host as `context.selected_text`, the answer shows
+in the Agent window, and the session ends, one request per tap. **Replace
+selection** under the answer puts it in place of the selection, through
+Accessibility, or by pasting once that app is in front again; only while
+the same field still has the same text selected. Otherwise the answer is
+copied and the selection is left alone. Settings → Agent turns this off;
+the selection only ever goes to the host on this Mac.
+
 While one mode is listening, the other keys do nothing.
 
 The OpenVoice window (menu bar → Settings…) has a tab for each area:
 
-- **Vocabulary**: names and jargon the speech model should expect, sent as
-  `options.dictionary`.
+- **Vocabulary**: names and jargon the speech model should expect, each
+  with how it tends to be misheard ("work swarm" for WorkSwarm), sent as
+  `options.dictionary` with `aliases`; and shortcuts, a phrase you say and
+  what to write instead ("btw" → "by the way"), sent as
+  `options.replacements` in every mode but Agent.
 - **History**: off until **Keep history** is turned on. Then what was
   pasted, and Agent's exchanges, newest first; click an entry to expand
   it; search it, copy an entry to paste it again, or delete it. It stays on this Mac, in
   `~/Library/Application Support/OpenVoice/history.json` (the latest 200),
   left out of Time Machine backups; Clear, or turning it off, deletes it.
-  The menu shows the latest five under Recent.
-- **Model**: downloads the ASR and LLM models and installs the fast
+  The menu shows the latest five under Recent. With Agent's editing on
+  (Settings → Agent), every Agent tap made while text is selected sends
+  that text to the host, and the answer, which often repeats it, is kept
+  here too.
+- **Notes & Tools**: all off until turned on. **Answer from my notes**
+  takes up to 20 folders of Markdown and text notes, PDF and Word files:
+  Agent answers from them, naming the notes it used under the answer, and
+  dictation keeps the names in them, English or Chinese, spelled right. They are read
+  and indexed on this Mac by the notes model (Qwen3 Embedding 0.6B, 1.2 GB,
+  downloaded in the Model tab, running only while notes are on), and never
+  changed; the tab shows how many are indexed. **Web lookups** lets Agent
+  look up the weather and Wikipedia, so the question leaves this Mac.
+  **Mac actions** runs the host's Mac tools server: the time, your
+  Shortcuts, opening a web page and adding reminders, asking first before
+  anything that changes something. The first reminder also makes macOS ask
+  whether OpenVoice may control Reminders. **Edit Servers File…** opens your own
+  MCP servers (`~/Library/Application Support/OpenVoice/mcp-servers.json`,
+  in the common `mcpServers` format); Reload applies an edit. A change
+  restarts the built-in host, which takes a few seconds; the models keep
+  running. A host the app didn't start keeps its own settings.
+- **Model**: downloads the ASR and LLM models (and the notes model while
+  notes are on) and installs the fast
   speech model; the speech model's speed, sent as `options.speed` (Fast,
   the host's smaller model, only while it answers); and whether each of
   the host's models answers.

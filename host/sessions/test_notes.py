@@ -6,7 +6,10 @@ import zlib
 
 import pytest
 
-from .notes import QUERY, Hit, Index, Settings, dictation_terms, load_settings, note_files, passages, spoken, terms
+import zipfile
+
+from .notes import (QUERY, Hit, Index, Settings, dictation_terms, load_settings, note_files, passages, read_note, spoken,
+                    terms)
 
 
 def test_settings_need_folders_and_take_defaults(tmp_path):
@@ -22,7 +25,7 @@ def test_settings_need_folders_and_take_defaults(tmp_path):
     assert load_settings(f) is None
     f.write_text('{"folders": ["~/n"]}')
     s = load_settings(f)
-    assert s.extensions == [".md", ".markdown", ".txt"] and s.use_for.answers and s.use_for.dictation
+    assert s.extensions == [".md", ".markdown", ".txt", ".pdf", ".docx"] and s.use_for.answers and s.use_for.dictation
     assert (s.min_score, s.rescan_minutes, s.max_files, s.max_file_kb) == (0.45, 5, 5000, 1024)
 
 
@@ -32,7 +35,7 @@ def test_note_files_stay_inside_the_folders(tmp_path):
     outside.mkdir()
     (notes / "a.md").write_text("alpha")
     (notes / "b.txt").write_text("beta")
-    (notes / "c.pdf").write_text("x")
+    (notes / "c.jpg").write_text("x")
     (notes / ".d.md").write_text("hidden file")
     (notes / ".hidden" / "e.md").write_text("hidden folder")
     (outside / "f.md").write_text("outside")
@@ -65,6 +68,66 @@ def test_terms_pick_names_and_jargon():
     assert t == ["openJiuwen", "GB10", "Sam", "Qwen3", "MCP"]
     assert terms("Sam met Sam.", exclude=["sam"]) == []
     assert len(terms(" ".join(f"Name{i}" for i in range(40)))) == 20
+
+
+def test_chinese_names_are_terms_too():
+    t = terms("我们和华为团队讨论了部署。张伟下周去深圳，和李娜一起测试 openJiuwen 平台。会议纪要发给王总。")
+    assert t[0] == "openJiuwen" and {"华为", "张伟", "深圳", "李娜"} <= set(t[1:]) and "王" not in t
+    assert "深圳" not in terms("张伟下周去深圳。", exclude=["深圳"])
+    assert terms("今天开会，大家同意周四发布。") == []  # no names: nothing
+
+
+WORD = """<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Launch plan</w:t></w:r></w:p>
+<w:p><w:r><w:t>Sam tests the installer</w:t></w:r><w:r><w:t xml:space="preserve"> on Tuesday.</w:t></w:r></w:p>
+<w:p/>
+<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>发布</w:t></w:r></w:p>
+<w:p><w:r><w:t>周四上午十点发布。</w:t></w:r></w:p>
+</w:body></w:document>"""
+
+def pdf(text):
+    """A one-page PDF showing `text`, with a correct cross-reference table."""
+    stream = b"BT /F1 12 Tf 20 100 Td (" + text + b") Tj ET"
+    objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+            b"<</Length %d>>stream\n" % len(stream) + stream + b"\nendstream", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj" % i + o + b"endobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, xref)
+
+
+PDF = pdf(b"Project Kestrel ships")
+
+
+def test_word_and_pdf_documents_are_read_like_notes(tmp_path):
+    with zipfile.ZipFile(tmp_path / "plan.docx", "w") as z:
+        z.writestr("word/document.xml", WORD)
+    text = read_note(tmp_path / "plan.docx")
+    assert text == "# Launch plan\n\nSam tests the installer on Tuesday.\n\n## 发布\n\n周四上午十点发布。"
+    assert [h for h, _ in passages(text)] == ["Launch plan", "发布"]
+    (tmp_path / "brief.pdf").write_bytes(PDF)
+    assert read_note(tmp_path / "brief.pdf").strip() == "Project Kestrel ships"
+
+
+def test_a_document_that_cant_be_read_gives_no_passages(tmp_path):
+    (tmp_path / "broken.pdf").write_bytes(b"%PDF-1.4 not really")
+    (tmp_path / "broken.docx").write_bytes(b"PK not a zip")
+    with zipfile.ZipFile(tmp_path / "empty.docx", "w") as z:
+        z.writestr("other.xml", "<x/>")
+    assert [read_note(tmp_path / n) for n in ("broken.pdf", "broken.docx", "empty.docx")] == ["", "", ""]
+
+
+def test_documents_may_be_larger_files_than_notes(tmp_path):
+    (tmp_path / "a.pdf").write_bytes(PDF + b" " * 3000)
+    (tmp_path / "b.pdf").write_bytes(PDF + b" " * 50000)
+    (tmp_path / "c.md").write_text("x" * 3000)
+    found, skipped = note_files(Settings(folders=[str(tmp_path)], max_file_kb=2))
+    assert [p.name for p in found] == ["a.pdf"] and skipped == 2
 
 
 @pytest.mark.parametrize("term, alias", [("openJiuwen", "open jiuwen"), ("Qwen3", "qwen 3"), ("GB10", "gb 10"),

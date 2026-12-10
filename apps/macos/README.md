@@ -59,8 +59,9 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   left out of Time Machine backups; Clear, or turning it off, deletes it.
   The menu shows the latest five under Recent.
 - **Notes & Tools**: all off until turned on. **Answer from my notes**
-  takes up to 20 folders of Markdown and text notes: Agent answers from
-  them, naming the notes it used under the answer, and dictation keeps the names in them spelled right. They are read
+  takes up to 20 folders of Markdown and text notes, PDF and Word files:
+  Agent answers from them, naming the notes it used under the answer, and
+  dictation keeps the names in them, English or Chinese, spelled right. They are read
   and indexed on this Mac by the notes model (Qwen3 Embedding 0.6B, 1.2 GB,
   downloaded in the Model tab, running only while notes are on), and never
   changed; the tab shows how many are indexed. **Web lookups** lets Agent

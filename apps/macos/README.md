@@ -95,7 +95,9 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   speech model; the speech model's speed, sent as `options.speed` (Fast,
   the host's smaller model, only while it answers); and whether each of
   the host's models answers.
-- **Settings**: the three hotkeys, whether Transcribe cleans up, the
+- **Settings**: the three hotkeys (or **Use hotkeys** off, to start modes
+  only from the menu bar dropdown and stop them with the card's Stop button
+  or Esc), whether Transcribe cleans up, the
   target language, how long a pause ends a sentence, whether the host is
   running (with its log), the permissions walkthrough and the app's
   language.

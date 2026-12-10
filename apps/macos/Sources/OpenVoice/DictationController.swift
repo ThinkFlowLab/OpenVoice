@@ -123,6 +123,7 @@ final class DictationController: ObservableObject {
             chat.sessionDidStart()
         } else {
             overlay.mode = mode
+            overlay.onStop = { [weak self] in self?.stop() }
             overlay.show(.listening)
         }
         expire(after: Self.silenceTimeout) { $0.stop() }

@@ -173,14 +173,14 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-      # Python and the host's packages (about 230 MB) and the runtime (about 1.8 GB).
+      # Python and the host's packages (about 170 MB) and the runtime (about 1.8 GB), trimmed.
       - name: Restore the host and runtime
         uses: actions/cache@v4
         with:
           path: |
             apps/macos/.build/host-cache
             apps/macos/.build/runtime-cache
-          key: macos-bundle-${{ hashFiles('host/requirements.txt', 'apps/macos/scripts/bundle-host.sh', 'apps/macos/scripts/bundle-runtime.sh') }}
+          key: macos-bundle-${{ hashFiles('host/requirements.txt', 'apps/macos/scripts/bundle-host.sh', 'apps/macos/scripts/bundle-runtime.sh', 'apps/macos/scripts/trim-bundle.sh') }}
 
       - name: Build and check the disk image
         run: ./scripts/release.sh

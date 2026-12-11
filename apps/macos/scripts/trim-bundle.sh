@@ -14,8 +14,16 @@ KIND="$1"
 DIR="$2"
 
 tests() { find "$@" -type d \( -name tests -o -name test \) -prune -exec rm -rf {} +; }
-# Local symbols only: the app re-signs every binary after this (build-app.sh).
-strip_binaries() { find "$@" -type f \( -name '*.so' -o -name '*.dylib' \) -exec strip -x {} + 2>/dev/null || true; }
+# Local symbols only, one file at a time: given several, strip stops at the first it can't handle. The
+# .dSYM debug bundles go first: their DWARF files are named like the library and strip fails on them.
+# strip can't update a plain ad hoc signature (torch's libtorch_cpu has one), and macOS kills a process
+# that loads a library whose signature is invalid, so each is re-signed ad hoc at once for the import
+# checks that follow; build-app.sh signs them properly later.
+strip_binaries() {
+    find "$@" -type d -name '*.dSYM' -prune -exec rm -rf {} +
+    find "$@" -type f \( -name '*.so' -o -name '*.dylib' \) -exec sh -c \
+        'for f; do strip -x "$f" && codesign -f -s - "$f" 2>/dev/null || { echo "error: could not strip and sign $f" >&2; exit 1; }; done' _ {} +
+}
 # compileall exits non-zero for any file it can't compile (some packages ship such files), so check it made some.
 compiled() { [ -n "$(find "$@" -name '*.pyc' -print -quit)" ] || { echo "error: nothing compiled in $*" >&2; exit 1; }; }
 
@@ -31,6 +39,9 @@ runtime)
         pyarrow pyarrow-*.dist-info pandas pandas-*.dist-info datasets datasets-*.dist-info \
         narwhals narwhals-*.dist-info sentry_sdk sentry_sdk-*.dist-info bin \
         pycountry/locales torch/bin/protoc torch/bin/protoc-* mlx/include tvm_ffi/include numpy/_core/include
+    # vLLM's Rust front end, used only when VLLM_RUST_FRONTEND_PATH is set, and Mistral's tokenizer
+    # files: the Qwen models load mistral_common's protocol code, never its data.
+    rm -rf vllm/vllm-rs mistral_common/data
     tests .
     strip_binaries .
     "$PYTHON" -m compileall -q -j 0 --invalidation-mode unchecked-hash . >/dev/null 2>&1 || true

@@ -113,7 +113,7 @@ final class DictationController: ObservableObject {
     private func start(_ mode: DictationMode) {
         // Audio goes only to an OpenVoice host, never to another program on its port.
         guard HostSupervisor.shared.hostIsUsable else {
-            fail(HostSupervisor.shared.state == .starting
+            refuse(HostSupervisor.shared.state == .starting
                  ? tr("The host is still starting; try again in a moment.", "主机还在启动，请稍后再试。")
                  : tr("The host isn't running: see Settings → Host.", "主机没有运行：见「设置 → 主机」。"))
             return
@@ -131,7 +131,7 @@ final class DictationController: ObservableObject {
         // would show what was heard and paste nothing. Say why instead.
         if let wait = HostSupervisor.shared.wait(for: mode, fast: speed == .fast) {
             self.mode = mode
-            fail(Self.describe(wait))
+            refuse(Self.describe(wait))
             return
         }
         var context = AppContext.current()
@@ -344,6 +344,14 @@ final class DictationController: ObservableObject {
         end()
         status = .error(message)
         overlay.flash(.error(message), for: 4) { nil }
+    }
+
+    /// Dictation can't start until the host or a model is ready: says why,
+    /// without leaving an error on the menu bar icon, which shows the
+    /// hourglass while models load and the microphone once they are ready.
+    private func refuse(_ message: String) {
+        fail(message)
+        status = .idle
     }
 
     /// Releases the microphone and the session.

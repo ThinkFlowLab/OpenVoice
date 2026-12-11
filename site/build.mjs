@@ -66,6 +66,33 @@ export function changesOf(body) {
 // The release the download button points at: the newest one that isn't a pre-release and has its DMG.
 export const latestOf = (releases) => releases.find((r) => !r.prerelease && r.dmg) || null;
 
+// "[嗯，]明天" → spans: bracketed text is what clean-up drops.
+const rawHtml = (raw) => raw.split(/(\[[^\]]*\])/).filter(Boolean)
+  .map((part) => (part.startsWith('[') ? `<span class="drop struck">${esc(part.slice(1, -1))}</span>` : esc(part)))
+  .join('');
+
+function liveDemo(t) {
+  const first = t.heroDemo.modes[0];
+  const tabs = t.heroDemo.modes
+    .map((m, i) => `<button type="button" role="tab" aria-selected="${i === 0}" data-mode="${i}">${esc(m.name)}</button>`)
+    .join('');
+  const bars = Array.from({length: 24}, (_, i) => `<i style="--i:${i}"></i>`).join('');
+  const data = JSON.stringify(t.heroDemo.modes).replace(/</g, '\\u003c');
+  return `
+      <div class="live" data-live>
+        <div class="live-tabs" role="tablist">${tabs}</div>
+        <div class="live-row">
+          <div class="live-head"><span class="live-label" data-heard>${esc(first.heard)}</span><span class="wave" aria-hidden="true">${bars}</span></div>
+          <p class="live-raw" data-raw>${rawHtml(first.raw)}</p>
+        </div>
+        <div class="live-row out">
+          <div class="live-head"><span class="live-label" data-out-label>${esc(first.out)}</span></div>
+          <p class="live-out"><span data-out>${esc(first.result)}</span><span class="caret" aria-hidden="true"></span></p>
+        </div>
+        <script type="application/json" data-live-modes>${data}</script>
+      </div>`;
+}
+
 const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 export function renderPage(lang, releases) {
@@ -185,6 +212,7 @@ export function renderPage(lang, releases) {
       ${badge}
       <h1>${t.heroTitle}</h1>
       <p class="lead">${t.heroLead}</p>
+      ${liveDemo(t)}
       <div class="cta">
         ${downloadButton('download')}
         <a class="btn ghost" href="#source">${t.sourceInstall}</a>

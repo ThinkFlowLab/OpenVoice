@@ -59,6 +59,14 @@ kbd { font-size: 0.85em; background: #1c2130; border: 1px solid #2f3647; border-
     radial-gradient(40% 50% at 28% 35%, rgb(79 70 229 / 0.38), transparent 70%),
     radial-gradient(35% 45% at 74% 60%, rgb(6 182 212 / 0.22), transparent 70%),
     radial-gradient(25% 30% at 60% 10%, rgb(236 72 153 / 0.12), transparent 70%); }
+.glow { animation: drift 18s ease-in-out infinite alternate; }
+@keyframes drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(3%, -2%, 0) scale(1.06); }
+  100% { transform: translate3d(-3%, 2%, 0) scale(1.02); }
+}
+.hero .grad { background-image: linear-gradient(100deg, var(--indigo-2), var(--cyan-2), #f0abfc, var(--indigo-2)); background-size: 300% 100%; animation: sheen 10s linear infinite; }
+@keyframes sheen { to { background-position: 300% 0; } }
 .hero-inner { position: relative; display: flex; flex-direction: column; align-items: center; }
 .mark { width: 88px; height: 88px; margin-bottom: 22px; filter: drop-shadow(0 8px 30px rgb(79 70 229 / 0.45)); }
 .badge { display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--text); background: rgb(255 255 255 / 0.05); border: 1px solid rgb(255 255 255 / 0.1); padding: 4px 12px; border-radius: 999px; margin-bottom: 22px; }
@@ -159,7 +167,54 @@ pre code { background: none; padding: 0; }
 .foot-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .foot .brand small { color: var(--muted); font-weight: 400; font-size: 0.88rem; margin-left: 6px; }
 
+/* Live demo in the hero */
+.live { position: relative; width: min(640px, 100%); margin-top: 34px; text-align: left; padding: 18px 20px 20px; border-radius: 18px;
+  background: rgb(21 25 36 / 0.72); border: 1px solid rgb(255 255 255 / 0.09); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 30px 80px -30px rgb(79 70 229 / 0.55); }
+.live::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(120deg, rgb(79 70 229 / 0.7), transparent 35%, transparent 65%, rgb(6 182 212 / 0.7));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+.live-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+.live-tabs button { font: inherit; font-size: 0.82rem; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; cursor: pointer; transition: color 0.2s, background 0.2s, border-color 0.2s; }
+.live-tabs button:hover { color: var(--text); }
+.live-tabs button[aria-selected="true"] { color: #fff; border-color: transparent; background: linear-gradient(100deg, var(--indigo), var(--cyan)); }
+.live-row { padding: 10px 0; }
+.live-row.out { border-top: 1px dashed var(--line); }
+.live-head { display: flex; align-items: center; gap: 12px; min-height: 22px; }
+.live-label { font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.live-raw, .live-out { margin-top: 6px; min-height: 1.65em; font-size: 1.05rem; }
+.live-out { min-height: 3.3em; }
+.live-raw { color: #c3c9d6; }
+.live-out { color: #fff; font-weight: 550; }
+.drop { transition: color 0.4s, opacity 0.4s; }
+.drop.struck { color: #f472b6; opacity: 0.55; text-decoration: line-through 2px; }
+.caret { display: inline-block; width: 2px; height: 1.1em; margin-left: 2px; vertical-align: -0.15em; background: var(--cyan-2); opacity: 0; }
+.live.typing .caret, .live.done .caret { opacity: 1; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.wave { display: inline-flex; align-items: center; gap: 3px; height: 20px; }
+.wave i { width: 3px; height: 4px; border-radius: 2px; background: linear-gradient(var(--indigo-2), var(--cyan-2)); opacity: 0.35; transition: height 0.3s, opacity 0.3s; }
+.live.listening .wave i { opacity: 1; animation: bar 0.9s ease-in-out infinite; animation-delay: calc(var(--i) * -73ms); }
+@keyframes bar { 0%, 100% { height: 4px; } 30% { height: 18px; } 60% { height: 8px; } }
+.live.listening .live-label[data-heard]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--pink); vertical-align: 1px; animation: blink 1s steps(1) infinite; }
+
+/* Scroll reveal (added by site.js, so the page shows everything without it) */
+.reveal { opacity: 0; transform: translateY(18px); transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1); transition-delay: var(--d, 0ms); }
+.reveal.in { opacity: 1; transform: none; }
+
+/* Light under the pointer */
+.lit { position: relative; isolation: isolate; }
+.lit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1; opacity: 0; transition: opacity 0.3s;
+  background: radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), rgb(99 102 241 / 0.16), transparent 70%); }
+.lit:hover::after { opacity: 1; }
+.lit:hover { border-color: #39425a; }
+.shot.lit::after { z-index: 1; background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), rgb(103 232 249 / 0.10), transparent 70%); }
+.btn.primary { position: relative; overflow: hidden; }
+.btn.primary::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.28) 50%, transparent 70%); transform: translateX(-120%); animation: shine 5s ease-in-out 1.5s infinite; }
+@keyframes shine { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+
 @media (max-width: 900px) {
+  .live-raw { min-height: 3.3em; }
+  .live-out { min-height: 5em; }
   .nav { display: none; }
   .tools { margin-left: auto; }
   .shots, .docs { grid-template-columns: 1fr; }
@@ -175,4 +230,5 @@ pre code { background: none; padding: 0; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .btn, .card.link { transition: none; }
+  .glow, .hero .grad, .btn.primary::after, .caret, .wave i { animation: none !important; }
 }

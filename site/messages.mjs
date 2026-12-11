@@ -12,6 +12,13 @@ export const messages = {
     heroTitle: '任何 app 里，<span class="grad">开口就是字</span>',
     heroLead: 'OpenVoice 是开源的语音输入法和语音精灵，基于 vLLM / vLLM-Omni。说话，得到干净、带标点或翻译好的文字，直接出现在光标处；也可以直接问它问题。',
     heroLocal: '本地优先：模型跑在你的 Mac 上，声音和知识不离开这台电脑。云端模型按环节自选，默认关闭。',
+    heroDemo: {
+      modes: [
+        {name: '听写', heard: '你说的', out: '贴到光标处', raw: '[嗯，][那个]明天下午[三点啊，不对，是下午]四点，我们在三楼开会。', result: '明天下午四点，我们在三楼开会。'},
+        {name: '翻译', heard: '你说的', out: '插入的译文', raw: '我明天下午四点到，帮我留个位子。', result: 'I’ll be there at 4 tomorrow afternoon. Please save me a seat.'},
+        {name: 'Agent', heard: '你问的', out: 'Agent 的回答', raw: '[呃，]Kubernetes 里的 Pod 是什么？', result: 'Pod 是 Kubernetes 部署的最小单元：一个或几个共享网络和存储的容器。'},
+      ],
+    },
     download: '下载 macOS 版',
     downloadSub: 'Apple 芯片 · DMG',
     downloadFallback: '在 GitHub 上下载',
@@ -118,6 +125,13 @@ export const messages = {
     heroTitle: 'Speak in any app. <span class="grad">Get clean text.</span>',
     heroLead: 'OpenVoice is an open-source voice input method and voice sprite, powered by vLLM / vLLM-Omni. Speak, and clean, punctuated or translated text appears at the cursor. Or just ask it a question.',
     heroLocal: 'Local first: the models run on your Mac, and your voice and knowledge stay on it. Cloud models are opt-in, per stage, and off by default.',
+    heroDemo: {
+      modes: [
+        {name: 'Dictate', heard: 'You say', out: 'Pasted at the cursor', raw: '[Um, so ]the meeting is [Tuesday, no, ]Wednesday at four.', result: 'The meeting is Wednesday at four.'},
+        {name: 'Translate', heard: 'You say', out: 'Inserted translation', raw: 'I’ll be there at four. Save me a seat?', result: '我四点到，能帮我留个位子吗？'},
+        {name: 'Agent', heard: 'You ask', out: 'Agent answers', raw: '[Uh, ]what’s a Pod in Kubernetes?', result: 'The smallest thing Kubernetes deploys: one or more containers that share a network and storage.'},
+      ],
+    },
     download: 'Download for macOS',
     downloadSub: 'Apple silicon · DMG',
     downloadFallback: 'Download on GitHub',

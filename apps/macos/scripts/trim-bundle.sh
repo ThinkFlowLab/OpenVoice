@@ -22,7 +22,7 @@ tests() { find "$@" -type d \( -name tests -o -name test \) -prune -exec rm -rf 
 strip_binaries() {
     find "$@" -type d -name '*.dSYM' -prune -exec rm -rf {} +
     find "$@" -type f \( -name '*.so' -o -name '*.dylib' \) -exec sh -c \
-        'for f; do strip -x "$f" && codesign -f -s - "$f" 2>/dev/null || { echo "error: could not strip and sign $f" >&2; exit 1; }; done' _ {} +
+        'for f; do strip -x "$f" 2>/dev/null && codesign -f -s - "$f" 2>/dev/null || { echo "error: could not strip and sign $f" >&2; exit 1; }; done' _ {} +
 }
 # compileall exits non-zero for any file it can't compile (some packages ship such files), so check it made some.
 compiled() { [ -n "$(find "$@" -name '*.pyc' -print -quit)" ] || { echo "error: nothing compiled in $*" >&2; exit 1; }; }
@@ -42,6 +42,13 @@ runtime)
     # vLLM's Rust front end, used only when VLLM_RUST_FRONTEND_PATH is set, and Mistral's tokenizer
     # files: the Qwen models load mistral_common's protocol code, never its data.
     rm -rf vllm/vllm-rs mistral_common/data
+    # transformers' 500-odd model folders, but for the ones the servers load: Qwen's, and those vLLM's
+    # own code imports at start-up. A model added to the app may need its folder here.
+    keep=" __init__.py __pycache__ auto audioflamingo3 deepseek_v2 deepseek_v3 deepseek_v4 encoder_decoder exaone4 \
+        qwen2 qwen2_5_omni qwen2_5_vl qwen2_audio qwen2_vl qwen3 qwen3_asr qwen3_omni_moe whisper "
+    for m in transformers/models/*; do
+        case "$keep" in *" ${m##*/} "*) ;; *) rm -rf "$m" ;; esac
+    done
     tests .
     strip_binaries .
     "$PYTHON" -m compileall -q -j 0 --invalidation-mode unchecked-hash . >/dev/null 2>&1 || true

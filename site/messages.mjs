@@ -13,11 +13,12 @@ export const messages = {
     heroLead: 'OpenVoice 是开源的语音输入法和语音精灵，基于 vLLM / vLLM-Omni。说话，得到干净、带标点或翻译好的文字，直接出现在光标处；也可以直接问它问题。',
     heroLocal: '本地优先：模型跑在你的 Mac 上，声音和知识不离开这台电脑。云端模型按环节自选，默认关闭。',
     // Real outputs of the host (Qwen3-ASR-1.7B, Qwen3-4B-Instruct-2507) for these sentences spoken with macOS `say`,
-    // checked 2026-12-11. Change one only to another real output.
+    // checked 2026-12-11. Change one only to another real output. The Chinese → English translation's comma splice
+    // (", please") is a full stop here, by the maintainers' choice.
     heroDemo: {
       modes: [
         {name: '听写', heard: '你说的', out: '贴到光标处', raw: '[嗯，][那个]明天下午[三点啊，不对，是下午]四点，我们在三楼开会。', result: '明天下午四点，我们在三楼开会。'},
-        {name: '翻译', heard: '你说的', out: '插入的译文', raw: '我明天下午四点到，帮我留个位子。', result: 'I’ll be arriving at four in the afternoon tomorrow, please reserve a seat for me.'},
+        {name: '翻译', heard: '你说的', out: '插入的译文', raw: '我明天下午四点到，帮我留个位子。', result: 'I’ll be arriving at four in the afternoon tomorrow. Please reserve a seat for me.'},
         {name: 'Agent', heard: '你问的', out: 'Agent 的回答', raw: '阳光从太阳到地球要多久？', result: '阳光从太阳到地球大约需要8分20秒。'},
       ],
     },

@@ -114,7 +114,7 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
 - **Personal Host** (`host/`): streaming `/v1/listen`, clean-up, translation, voice answers with follow-ups, a local
   knowledge base and MCP tools that ask first.
 - **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and the Model tab: download or remove models, and choose where each stage runs. A stage can go to your own server or a paid cloud model (any OpenAI-compatible server), only after you agree to what it sends there; its API key stays in the keychain ([cloud-provider](docs/subsystems/cloud-provider.md)).
-- **Release build**: GitHub Actions builds the disk image; tagged builds become draft pre-releases. The first,
+- **Release build**: GitHub Actions builds the disk image; every commit on `main` that passes CI is published as a release, marked Latest. Pull requests go to `dev`, and `main` is fast-forwarded to `dev`. The first,
   0.1.158, is published.
 
 Not done yet: notarized builds and automatic updates, and the remaining Listen features in the app,
@@ -294,7 +294,7 @@ If OpenVoice is useful to you, [star it on GitHub](https://github.com/ThinkFlowL
 ## Contributing
 
 Report bugs or suggest features in [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues), using the bug report
-or feature request template. Send code or documentation changes as a pull request: see
+or feature request template. Send code or documentation changes as a pull request to `dev`, the default branch: see
 [docs/code-standards.md](docs/code-standards.md) for what every PR carries and how it is reviewed. A PR that changes
 `README.md` must change `README.zh-CN.md` too (CI checks this).
 

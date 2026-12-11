@@ -458,9 +458,13 @@ final class HostSupervisor: ObservableObject {
             for _ in 0..<50 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
-        let freed = Self.size(of: folder)
-        let removed = (try? FileManager.default.removeItem(at: folder)) != nil
+        // Measuring and deleting gigabytes of files would stall the window.
+        let (freed, removed) = await Task.detached {
+            (Self.size(of: folder), (try? FileManager.default.removeItem(at: folder)) != nil)
+        }.value
         states[service] = removed ? .notDownloaded : .failed(tr("Couldn't delete \(folder.path).", "无法删除 \(folder.path)。"))
+        // Without the local text model, translation may follow the text model (StageEndpoints.environment).
+        if service == .llm { applyEndpoints() }
         await HostStatus.shared.refresh()
         return removed ? freed : 0
     }
@@ -629,6 +633,9 @@ final class HostSupervisor: ObservableObject {
     /// Whether a Hugging Face model is in the local cache, where
     /// start_local.sh's servers put it too.
     private static func isDownloaded(_ model: String) -> Bool { snapshot(model) != nil }
+
+    /// Whether the local text model is on this Mac (StageEndpoints.environment).
+    static var hasLocalTextModel: Bool { isDownloaded(textModel) }
 
     /// The model's files in the Hugging Face cache, if they are all there: the
     /// snapshot refs/main names, which is what its server, run offline, loads.

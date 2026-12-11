@@ -11,6 +11,8 @@ struct ModelsView: View {
     @ObservedObject private var endpoints = StageEndpoints.shared
     /// The model the user asked to remove, while they confirm.
     @State private var removing: HostSupervisor.Service?
+    /// The size of the folder Remove would delete, measured off the main thread.
+    @State private var removingSize: Int64?
     @State private var freed: String?
     @State private var editing: Stage?
 
@@ -36,16 +38,27 @@ struct ModelsView: View {
                 .confirmationDialog(removing.map { tr("Remove the \($0.label.lowercased())?", "删除\($0.label)？") } ?? "",
                                     isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                                     presenting: removing) { service in
-                    Button(tr("Remove", "删除"), role: .destructive) {
-                        Task {
-                            let bytes = await supervisor.remove(service)
-                            freed = bytes > 0 ? tr("Removed; \(gigabytes(bytes)) freed.", "已删除，释放了 \(gigabytes(bytes))。") : nil
+                    if let server = translationServer(removing: service) {
+                        Button(tr("Remove, and Translate on \(server)", "删除，并在 \(server) 上翻译"), role: .destructive) {
+                            endpoints.moveTranslationToTheTextModel()
+                            remove(service)
                         }
                     }
+                    Button(tr("Remove", "删除"), role: .destructive) { remove(service) }
                 } message: { service in
-                    let folder = HostSupervisor.modelFolder(service)
-                    Text(tr("Its server stops, and \(folder.map { gigabytes(HostSupervisor.size(of: $0)) } ?? "") in \(folder?.path ?? "") is deleted. You can download it again later. Other programs that use this model folder lose it too.",
-                            "它的服务器会停止，\(folder?.path ?? "") 中的 \(folder.map { gigabytes(HostSupervisor.size(of: $0)) } ?? "") 会被删除。之后可以重新下载。使用这个模型文件夹的其他程序也将无法使用它。"))
+                    let folder = HostSupervisor.modelFolder(service)?.path ?? ""
+                    let size = removingSize.map(gigabytes) ?? tr("calculating…", "计算中…")
+                    let translation = translationServer(removing: service).map { server in
+                        tr(" Translation still uses this model. To keep translating, send it to \(server) too: it gets \(Stage.mt.sends).",
+                           "翻译仍在使用这个模型。要继续翻译，也把翻译发送到 \(server)：它会收到\(Stage.mt.sends)。")
+                    } ?? ""
+                    Text(tr("Its server stops, and \(size) in \(folder) is deleted. You can download it again later. Other programs that use this model folder lose it too.",
+                            "它的服务器会停止，\(folder) 中的 \(size) 会被删除。之后可以重新下载。使用这个模型文件夹的其他程序也将无法使用它。") + translation)
+                }
+                .task(id: removing) {
+                    removingSize = nil
+                    guard let folder = removing.flatMap(HostSupervisor.modelFolder) else { return }
+                    removingSize = await Task.detached { HostSupervisor.size(of: folder) }.value
                 }
             }
 
@@ -120,6 +133,13 @@ struct ModelsView: View {
                         "除非你把某个阶段发送到其他服务器（你自己的，或付费云端模型：任何兼容 OpenAI 的服务器），所有阶段都在本机运行。只有该阶段的输入会离开本机。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if StageEndpoints.translationWaitsForTheLocalTextModel(endpoints.endpoints),
+                   supervisor.states[.llm] == .notDownloaded {
+                    Text(tr("Translation runs on this Mac's text model, which isn't downloaded. Download it above, or send translation to a server with Change….",
+                            "翻译使用本机的文本模型，但它尚未下载。请在上方下载，或用「更改…」把翻译发送到服务器。"))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 if supervisor.state == .external {
                     Text(tr("The host on port \(HostSupervisor.Service.host.port) wasn't started by this app, so it keeps the settings it was started with.",
                             "\(HostSupervisor.Service.host.port) 端口上的 Host 不是本应用启动的，所以它保留自己启动时的设置。"))
@@ -155,6 +175,21 @@ struct ModelsView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+        }
+    }
+
+    /// The text model's server off this Mac, when removing the local text
+    /// model would leave translation, kept on this Mac, without a model.
+    private func translationServer(removing service: HostSupervisor.Service) -> String? {
+        guard service == .llm, StageEndpoints.translationWaitsForTheLocalTextModel(endpoints.endpoints),
+              let url = endpoints.endpoints[.llm]?.url else { return nil }
+        return URLComponents(string: url)?.host
+    }
+
+    private func remove(_ service: HostSupervisor.Service) {
+        Task {
+            let bytes = await supervisor.remove(service)
+            freed = bytes > 0 ? tr("Removed; \(gigabytes(bytes)) freed.", "已删除，释放了 \(gigabytes(bytes))。") : nil
         }
     }
 

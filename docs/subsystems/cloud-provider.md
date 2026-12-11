@@ -42,6 +42,11 @@ The host trusts its settings: whoever starts it decides where each stage goes. C
 
 The macOS app does this in its Model tab: each stage runs on this Mac or on a server the user names, and a server off this Mac is used only after the user ticks what that stage sends and where. A different server asks again.
 
+Translation the user kept on this Mac stays on the local text model when only the text model moves. Without the local text model:
+
+- a text model server also on this Mac takes translation too;
+- one off this Mac never does unasked. Removing the local text model offers "Remove, and Translate on <server>", saying what translation sends. If the model was never downloaded, the Model tab says translation is waiting for it.
+
 ## Not covered
 
 - Servers that aren't OpenAI-compatible. Put an OpenAI-compatible proxy in front of them.

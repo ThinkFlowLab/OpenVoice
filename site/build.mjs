@@ -157,7 +157,10 @@ export function renderPage(lang, releases) {
 <meta property="og:image" content="${SITE_URL}assets/${media}/demo-poster.jpg">
 <meta property="og:url" content="${SITE_URL}${lang}/">
 <meta name="theme-color" content="#0b0d12">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
 <link rel="icon" href="../assets/openvoice-mark.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
 <link rel="stylesheet" href="../site.css">
 <script src="../site.js" defer></script>
 </head>
@@ -313,7 +316,10 @@ export function renderRoot() {
 <title>OpenVoice</title>
 <link rel="alternate" hreflang="zh-CN" href="${SITE_URL}zh-cn/">
 <link rel="alternate" hreflang="en" href="${SITE_URL}en/">
+<link rel="icon" href="assets/favicon.ico" sizes="32x32">
 <link rel="icon" href="assets/openvoice-mark.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <script>
 (function () {
   var saved = null;

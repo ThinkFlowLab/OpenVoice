@@ -1,0 +1,354 @@
+// Builds the OpenVoice website (#202) into a folder for GitHub Pages:
+//   node site/build.mjs <out>      (default: site/dist)
+// No dependencies. The latest DMG and the recent release notes come from the GitHub API at build time
+// (GITHUB_TOKEN raises the rate limit); offline, the page links to the Releases page instead.
+// site.js checks the latest release again in the browser, so the button stays current between builds.
+
+import {cp, mkdir, rm, writeFile} from 'node:fs/promises';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {messages} from './messages.mjs';
+
+export const REPO = 'ThinkFlowLab/OpenVoice';
+export const REPO_URL = `https://github.com/${REPO}`;
+export const SITE_URL = 'https://thinkflowlab.github.io/OpenVoice/';
+export const LANGS = ['zh-cn', 'en'];
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+const fill = (s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+const version = (tag) => tag.replace(/^macos-v/, '');
+const versionKey = (tag) => version(tag).split('.').map((n) => n.padStart(8, '0')).join('.');
+
+// The release list, newest first, as the page needs it. Returns [] when the API can't be reached.
+export async function fetchReleases({token = process.env.GITHUB_TOKEN, fetchImpl = fetch} = {}) {
+  const headers = {Accept: 'application/vnd.github+json', 'User-Agent': 'openvoice-site-build'};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  try {
+    const res = await fetchImpl(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {headers});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return parseReleases(await res.json());
+  } catch (err) {
+    console.warn(`site: no release data (${err.message}); linking to the Releases page`);
+    return [];
+  }
+}
+
+export function parseReleases(json) {
+  return json
+    .filter((r) => !r.draft && /^macos-v\d+\.\d+\.\d+$/.test(r.tag_name))
+    .map((r) => {
+      const dmg = (r.assets || []).find((a) => a.name.endsWith('.dmg'));
+      return {
+        tag: r.tag_name,
+        version: version(r.tag_name),
+        url: r.html_url,
+        date: (r.published_at || '').slice(0, 10),
+        prerelease: r.prerelease,
+        dmg: dmg ? {url: dmg.browser_download_url, size: dmg.size} : null,
+        changes: changesOf(r.body || ''),
+      };
+    })
+    .sort((a, b) => (versionKey(b.tag) > versionKey(a.tag) ? 1 : -1));
+}
+
+// The "What's Changed" lines GitHub writes: "* title by @who in https://…/pull/N".
+export function changesOf(body) {
+  const out = [];
+  for (const line of body.split(/\r?\n/)) {
+    const m = line.match(/^\* (.+?) by @[\w-]+ in (https:\/\/github\.com\/\S+\/pull\/(\d+))\s*$/);
+    if (m) out.push({title: m[1], url: m[2], number: m[3]});
+  }
+  return out;
+}
+
+// The release the download button points at: the newest one that isn't a pre-release and has its DMG.
+export const latestOf = (releases) => releases.find((r) => !r.prerelease && r.dmg) || null;
+
+const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+
+export function renderPage(lang, releases) {
+  const t = messages[lang];
+  const other = LANGS.find((l) => l !== lang);
+  const latest = latestOf(releases);
+  const doc = (p) => `${REPO_URL}/blob/main/${p}`;
+  const vars = {repo: REPO_URL};
+  const downloadHref = latest ? latest.dmg.url : `${REPO_URL}/releases/latest`;
+  const recent = releases.slice(0, 5);
+
+  const nav = Object.entries(t.nav)
+    .map(([id, label]) => `<a href="#${id}">${label}</a>`)
+    .join('');
+
+  const badge = latest
+    ? `<a class="badge" id="release-badge" href="${esc(latest.url)}"><span class="dot"></span><span data-latest-version>v${esc(latest.version)}</span> · ${t.badgeLatest}</a>`
+    : `<a class="badge" id="release-badge" href="${REPO_URL}/releases/latest"><span class="dot"></span><span data-latest-version>${t.badgeLatest}</span></a>`;
+
+  const downloadButton = (id) => `
+        <a class="btn primary" id="${id}" data-download href="${esc(downloadHref)}">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16" /></svg>
+          <span><strong>${t.download}</strong><small data-download-sub>${t.downloadSub}${latest ? ` · v${esc(latest.version)} · ${gb(latest.dmg.size)}` : ''}</small></span>
+        </a>`;
+
+  const shots = t.shots
+    .map(
+      (s) => `
+        <figure class="shot">
+          <img src="../assets/${lang === 'en' ? 'en' : 'zh'}/${s.img}.jpg" alt="${esc(s.title)}" loading="lazy" width="1440" height="810">
+          <figcaption><span class="key">${s.key}</span><h3>${s.title}</h3><p>${s.body}</p></figcaption>
+        </figure>`,
+    )
+    .join('');
+
+  const features = t.features.map((f) => `<li><h3>${f.title}</h3><p>${f.body}</p></li>`).join('');
+
+  const roadmap = t.roadmap
+    .map((m) => `<li class="${m.now ? 'now' : ''}"><strong>${m.name}</strong><span>${m.body}</span><em>${m.now ? t.now : t.soon}</em></li>`)
+    .join('');
+
+  const models = t.models
+    .map((m) => `<tr><td>${m.role}</td><td>${m.model}</td><td class="num">${m.size}</td></tr>`)
+    .join('');
+
+  const steps = t.steps.map((s) => `<li>${s}</li>`).join('');
+  const reqs = t.reqs.map((s) => `<li>${s}</li>`).join('');
+  const docs = t.docs
+    .map((d) => `<a class="card link" href="${doc(d.href)}"><h3>${d.title}</h3><p>${d.body}</p></a>`)
+    .join('');
+
+  const releaseList = recent.length
+    ? recent
+        .map((r) => {
+          const changes = r.changes
+            .slice(0, 6)
+            .map((c) => `<li><a href="${esc(c.url)}">#${c.number}</a> ${esc(c.title)}</li>`)
+            .join('');
+          return `
+          <li class="release">
+            <div class="release-head">
+              <a href="${esc(r.url)}"><strong>v${esc(r.version)}</strong></a>
+              ${r.prerelease ? `<span class="tag">${t.prerelease}</span>` : ''}
+              <time datetime="${esc(r.date)}">${esc(r.date)}</time>
+            </div>
+            ${changes ? `<ul>${changes}</ul>` : `<p><a href="${esc(r.url)}">${t.releaseNotes} →</a></p>`}
+          </li>`;
+        })
+        .join('')
+    : `<li class="release"><p><a href="${REPO_URL}/releases/latest">${t.releasesEmpty}</a></p></li>`;
+
+  const media = lang === 'en' ? 'en' : 'zh';
+  const videoSrc = `../assets/${media}/demo.mp4`;
+
+  return `<!DOCTYPE html>
+<html lang="${t.htmlLang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(t.title)}</title>
+<meta name="description" content="${esc(t.description)}">
+<link rel="canonical" href="${SITE_URL}${lang}/">
+<link rel="alternate" hreflang="zh-CN" href="${SITE_URL}zh-cn/">
+<link rel="alternate" hreflang="en" href="${SITE_URL}en/">
+<link rel="alternate" hreflang="x-default" href="${SITE_URL}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${esc(t.title)}">
+<meta property="og:description" content="${esc(t.description)}">
+<meta property="og:image" content="${SITE_URL}assets/${media}/demo-poster.jpg">
+<meta property="og:url" content="${SITE_URL}${lang}/">
+<meta name="theme-color" content="#0b0d12">
+<link rel="icon" href="../assets/openvoice-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<script src="../site.js" defer></script>
+</head>
+<body data-lang="${lang}" data-repo="${REPO}">
+<a class="skip" href="#main">${t.skip}</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./"><img src="../assets/openvoice-mark.svg" alt="" width="28" height="28"><span>OpenVoice</span></a>
+    <nav class="nav" aria-label="Sections">${nav}</nav>
+    <div class="tools">
+      <a class="lang" href="../${other}/" hreflang="${messages[other].htmlLang}" data-set-lang="${other}">${other === 'en' ? 'EN' : '中文'}</a>
+      <a class="gh" href="${REPO_URL}" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="glow" aria-hidden="true"></div>
+    <div class="wrap hero-inner">
+      <img class="mark" src="../assets/openvoice-mark.svg" alt="" width="88" height="88">
+      ${badge}
+      <h1>${t.heroTitle}</h1>
+      <p class="lead">${t.heroLead}</p>
+      <div class="cta">
+        ${downloadButton('download')}
+        <a class="btn ghost" href="#source">${t.sourceInstall}</a>
+      </div>
+      <p class="fine">${t.requirementsShort}</p>
+      <p class="local"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z"/></svg>${t.heroLocal}</p>
+    </div>
+  </section>
+
+  <section id="demo" class="section">
+    <div class="wrap">
+      <h2>${t.demoTitle}</h2>
+      <p class="sub">${t.demoLead}</p>
+      <div class="video">
+        <video controls preload="none" playsinline poster="../assets/${media}/demo-poster.jpg" width="1280" height="720">
+          <source src="${videoSrc}" type="video/mp4">
+          <p>${fill(t.videoFallback, {src: videoSrc})}</p>
+        </video>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <div class="wrap">
+      <h2>${t.shotsTitle}</h2>
+      <div class="shots">${shots}</div>
+    </div>
+    <div class="wrap">
+      <h2 class="spaced">${t.featuresTitle}</h2>
+      <p class="sub">${t.featuresLead}</p>
+      <ul class="features">${features}</ul>
+      <h3 class="roadmap-title">${t.roadmapTitle}</h3>
+      <ol class="roadmap">${roadmap}</ol>
+      <p class="sub small">${t.roadmapLead}</p>
+    </div>
+  </section>
+
+  <section id="models" class="section">
+    <div class="wrap">
+      <h2>${t.modelsTitle}</h2>
+      <p class="sub">${fill(t.modelsLead, vars)}</p>
+      <div class="table">
+        <table>
+          <thead><tr><th>${t.modelsHead.role}</th><th>${t.modelsHead.model}</th><th class="num">${t.modelsHead.size}</th></tr></thead>
+          <tbody>${models}</tbody>
+        </table>
+      </div>
+      <p class="sub small">${t.modelsNote}</p>
+    </div>
+  </section>
+
+  <section id="install" class="section">
+    <div class="wrap">
+      <h2>${t.installTitle}</h2>
+      <div class="install">
+        <div class="card">
+          <h3>${t.stepsTitle}</h3>
+          <ol class="steps">${steps}</ol>
+          <p class="small muted">${t.stepsNote}</p>
+          <div class="cta left">${downloadButton('download-install')}</div>
+        </div>
+        <div class="side">
+          <div class="card">
+            <h3>${t.reqTitle}</h3>
+            <ul class="ticks">${reqs}</ul>
+          </div>
+          <div class="card" id="source">
+            <h3>${t.sourceTitle}</h3>
+            <p>${fill(t.sourceBody, vars)}</p>
+            <pre><code>git clone ${REPO_URL}.git
+cd OpenVoice
+python3 -m venv .venv
+.venv/bin/pip install -r host/requirements.txt
+.venv/bin/python -m host.sessions</code></pre>
+          </div>
+        </div>
+      </div>
+      <h3 class="docs-title">${t.docsTitle}</h3>
+      <div class="docs">${docs}</div>
+    </div>
+  </section>
+
+  <section id="releases" class="section">
+    <div class="wrap">
+      <h2>${t.releasesTitle}</h2>
+      <p class="sub">${t.releasesLead}</p>
+      <ul class="releases">${releaseList}</ul>
+      <p><a class="btn ghost" href="${REPO_URL}/releases">${t.releasesAll} →</a></p>
+    </div>
+  </section>
+
+  <section id="help" class="section">
+    <div class="wrap">
+      <h2>${t.helpTitle}</h2>
+      <div class="help">
+        <div class="help-links">
+          <a class="card link" href="${REPO_URL}/issues/new/choose"><h3>${t.helpIssues}</h3><p>${t.helpIssuesBody}</p></a>
+          <a class="card link" href="${REPO_URL}"><h3>${t.helpStar} ★</h3><p>${t.helpStarBody}</p></a>
+          <a class="card link" href="${doc('docs/code-standards.md')}"><h3>${t.helpContribute}</h3><p>${t.helpContributeBody}</p></a>
+        </div>
+        <figure class="card wechat">
+          <img src="../assets/openvoice-dev-group-wechat-qr.png" alt="${esc(t.wechatAlt)}" width="220" height="220" loading="lazy">
+          <figcaption><h3>${t.helpWechat}</h3><p>${t.helpWechatBody}</p></figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <div class="brand"><img src="../assets/openvoice-mark.svg" alt="" width="24" height="24"><span>OpenVoice</span><small>${t.footerTag}</small></div>
+    <p class="small muted"><a href="${REPO_URL}/blob/main/LICENSE">${t.footerLicense}</a> · <a href="https://github.com/ThinkFlowLab">ThinkFlowLab</a></p>
+  </div>
+</footer>
+</body>
+</html>
+`;
+}
+
+// The root page: sends the visitor to the language they chose before, or their browser's, or Chinese.
+export function renderRoot() {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenVoice</title>
+<link rel="alternate" hreflang="zh-CN" href="${SITE_URL}zh-cn/">
+<link rel="alternate" hreflang="en" href="${SITE_URL}en/">
+<link rel="icon" href="assets/openvoice-mark.svg" type="image/svg+xml">
+<script>
+(function () {
+  var saved = null;
+  try { saved = localStorage.getItem('openvoice-lang'); } catch (e) {}
+  var nav = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+  var lang = saved === 'en' || saved === 'zh-cn' ? saved : /^zh/i.test(nav) ? 'zh-cn' : 'en';
+  location.replace(lang + '/' + location.hash);
+})();
+</script>
+<noscript><meta http-equiv="refresh" content="0; url=zh-cn/"></noscript>
+<style>body{background:#0b0d12;color:#e7e9ee;font:16px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}a{color:#7dd3fc}</style>
+</head>
+<body><p><a href="zh-cn/">中文</a> · <a href="en/">English</a></p></body>
+</html>
+`;
+}
+
+export async function build(out, releases) {
+  await rm(out, {recursive: true, force: true});
+  await mkdir(out, {recursive: true});
+  await cp(join(here, 'assets'), join(out, 'assets'), {recursive: true});
+  await cp(join(root, 'docs/assets/openvoice-dev-group-wechat-qr.png'), join(out, 'assets/openvoice-dev-group-wechat-qr.png'));
+  await cp(join(here, 'site.css'), join(out, 'site.css'));
+  await cp(join(here, 'site.js'), join(out, 'site.js'));
+  await writeFile(join(out, '.nojekyll'), '');
+  await writeFile(join(out, 'index.html'), renderRoot());
+  for (const lang of LANGS) {
+    await mkdir(join(out, lang), {recursive: true});
+    await writeFile(join(out, lang, 'index.html'), renderPage(lang, releases));
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const out = resolve(process.argv[2] || join(here, 'dist'));
+  const releases = await fetchReleases();
+  await build(out, releases);
+  const latest = latestOf(releases);
+  console.log(`site: built ${out} (${latest ? `latest ${latest.tag}` : 'no release data'})`);
+}

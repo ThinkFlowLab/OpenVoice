@@ -1,0 +1,71 @@
+# The website (#202), https://thinkflowlab.github.io/OpenVoice/, built by site/build.mjs and served by GitHub Pages.
+#
+# - A pull request that changes the site: tests and a build, nothing deployed.
+# - A push to main that changes the site: build and deploy.
+# - A macOS release finished: build main again, so the download button and release notes name it. A release made
+#   with a workflow's token starts no other workflow, so this follows the release workflow's run instead.
+# - A run by hand: build and deploy main.
+#
+# Pages must be set to "GitHub Actions" as its source (Settings → Pages) for the deploy job to work.
+name: Site
+
+on:
+  pull_request:
+    paths:
+      - "site/**"
+      - "docs/assets/openvoice-dev-group-wechat-qr.png"
+      - ".github/workflows/site.yml"
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/assets/openvoice-dev-group-wechat-qr.png"
+      - ".github/workflows/site.yml"
+  workflow_run:
+    workflows: ["macOS release"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A release run or a run by hand builds main, whatever branch started it.
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test site/
+      - name: Build the site with the published releases
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node site/build.mjs "$RUNNER_TEMP/site"
+      - if: github.event_name != 'pull_request' && github.repository == 'ThinkFlowLab/OpenVoice'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.repository == 'ThinkFlowLab/OpenVoice'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

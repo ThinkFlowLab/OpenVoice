@@ -9,8 +9,8 @@ its own small PR after the proposal is reviewed.
 
 - Every module under `host/` read end to end (app, VAD, segmenter, notes index, prompts and
   guards, MCP client and example server, router, eval, worker scripts), against its tests
-  (155 tests under `host/`) and `docs/reference.md`.
-- The macOS app read end to end (`apps/macos/Sources/OpenVoice/`, all 31 files), with attention
+  (206 test functions in 7 files under `host/`) and `docs/reference.md`.
+- The macOS app read end to end (`apps/macos/Sources/OpenVoice/`, all 34 files), with attention
   to the session state machines (`DictationController`, `HostListenSession`, `AgentChat`),
   process supervision (`HostSupervisor`), and the injection and permission paths.
 - CI workflows, release workflow, `docs/openapi.yaml` against the served routes, and the
@@ -64,8 +64,8 @@ its own small PR after the proposal is reviewed.
   user taps the hotkey or Esc.
 - **Root cause:** `.confirmRequest` cancels the timer while listening
   (`apps/macos/Sources/OpenVoice/DictationController.swift`, the `.confirmRequest` case). The
-  timer is re-armed only by `.speechStart` / `.speechEnd` / `.speechDropped` and by
-  `.confirmAnswered`. The respond-mode `.transcript` case (which is what arrives after a
+  timer is re-armed only by `.speechEnd` / `.speechDropped` and by `.confirmAnswered` (`.speechStart`
+  cancels it). The respond-mode `.transcript` case (which is what arrives after a
   click-answered or timed-out confirmation) does not re-arm it.
 - **Suggested fix:** in the respond `.transcript` case, re-arm the silence timer when
   `status == .listening` (one line, mirroring `.confirmAnswered`).

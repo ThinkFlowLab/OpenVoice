@@ -4,7 +4,7 @@ This is the only interface between OpenVoice clients (desktop input method, phon
 
 Machine-readable form of the HTTP part: [`openapi.yaml`](openapi.yaml). The one WebSocket, `/v1/listen`, is specified below only (OpenAPI has no WebSocket type).
 
-**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` are a Labs feature until the Meetings milestone. How the host is built behind it: [subsystems/](subsystems/README.md).
+**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` are a Labs feature until the Meetings milestone, and `POST /v1/speak` until the Speak milestone. How the host is built behind it: [subsystems/](subsystems/README.md).
 
 ## Principles
 
@@ -112,11 +112,13 @@ Every non-2xx response has this body:
 | 403 | `forbidden_origin` | no | No token, and the request came from another web page (see Auth). |
 | 408 | `upload_timeout` | yes | The request body took more than 60 s to arrive. |
 | 413 | `audio_too_long` | no | Over `max_audio_seconds`; a larger upload is refused while it arrives. |
+| 413 | `text_too_long` | no | `/v1/speak`: the speech is longer than the speech output model makes in one call. Send less text. |
 | 415 | `bad_audio` | no | Cannot decode. |
 | 429 | `rate_limited` | yes | Too many concurrent sessions. `Retry-After` header set. |
 | 502 | `asr_failed` | yes | The speech model returned an error. |
 | 503 | `backend_unavailable` | yes | The speech model is not reachable or still loading. |
 | 502 | `mt_failed` | yes | `/v1/translate`: the translation model gave no usable output. |
+| 502 | `tts_failed` | yes | `/v1/speak`: the speech output model gave no whole audio. |
 | 500 | `internal` | yes | Anything else. |
 
 The LLM never causes an error response; its failures become `warnings: ["polish_failed"]`.
@@ -143,13 +145,14 @@ The LLM never causes an error response; its failures become `warnings: ["polish_
   "notes": {"enabled": true, "files": 212, "passages": 1840, "skipped": 0, "indexing": "ready"},
   "jobs": {"enabled": false, "modes": ["transcribe", "polish", "translate"], "max_seconds": 14400},
   "languages": ["auto", "en", "zh"],
+  "speak": {"enabled": false, "model": null},
   "max_audio_seconds": 600,
   "max_dictionary_terms": 500,
   "audio_formats": ["wav", "pcm_s16le", "m4a", "webm", "mp3"]
 }
 ```
 
-This is a host with the fast model, Nemotron speaker labels and the example MCP servers (`host/mcp.example.json`). `speeds` is `["accurate"]` without a fast model; `listen.speakers` is `false` and `speaker_model` `null` without a speaker model; `tools.mcp` is empty without `OPENVOICE_MCP`; `notes` is `{"enabled": false}` without `OPENVOICE_NOTES` (see [Notes folders](#notes-folders)).
+This is a host with the fast model, Nemotron speaker labels and the example MCP servers (`host/mcp.example.json`). `speak` is `{"enabled": true, "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}` with speech output on (Labs, see [`POST /v1/speak`](#post-v1speak-labs)). `speeds` is `["accurate"]` without a fast model; `listen.speakers` is `false` and `speaker_model` `null` without a speaker model; `tools.mcp` is empty without `OPENVOICE_MCP`; `notes` is `{"enabled": false}` without `OPENVOICE_NOTES` (see [Notes folders](#notes-folders)).
 
 Apps read this at start and hide what is not available.
 
@@ -241,6 +244,19 @@ Summarize typed, pasted or selected text with the same model, prompt and checks 
 ### `POST /v1/translate`
 
 Translate typed, pasted or selected text. JSON body `{"text": "...", "output_language": "en", "dictionary": [DictTerm], "request_id": "..."}` (text ≤ 8000 characters). Returns `{"request_id", "source", "text", "output_language", "warnings", "timings_ms", "models"}`. Dictionary terms are kept as spelled. If the model gives no usable translation, the response is `502 mt_failed` (retryable): there is no recording to keep here.
+
+### `POST /v1/speak` (Labs)
+
+Read text aloud, for example a voice answer from respond mode. JSON body `{"text": "...", "language": "en", "voice": "ryan"}`:
+- `text`: 1 to 2000 characters. Send longer text a paragraph at a time, and play each clip as it arrives. With vLLM-Omni's stock config, one call makes up to about 230 s of speech: 2000 English characters fit (about 140 s), and about 1000 Chinese characters.
+- `language` (optional, BCP-47, default `auto`): the text's language. For an answer, send the `output_language` the request set, or else the result's `language`. The host passes it on in the speech server's own words (vLLM-Omni with Qwen3-TTS: `English`, `Chinese`, `Japanese`, `Korean`, `German`, `French`, `Russian`, `Portuguese`, `Spanish`, `Italian`). Other languages and `auto` go without it, and the model guesses.
+- `voice` (optional): a voice the speech server knows (Qwen3-TTS: `vivian`, `ryan`, ...). Without it, the server uses its default.
+
+Returns `200` with the speech as `audio/wav` (Qwen3-TTS: 24 kHz mono). The header `Server-Timing: tts;dur=<ms>` gives the host's time.
+
+- **Off by default.** It needs `OPENVOICE_LABS=1` and a speech server, `OPENVOICE_TTS_URL` (see [Settings](#settings)). Otherwise it answers `409 speak_off`. Without Labs, the `OPENVOICE_TTS_*` settings do nothing. `GET /v1/capabilities` shows `speak.enabled`, and `GET /v1/health` lists the `tts` backend (it does not change `status`).
+- **Off the device:** the text goes to `OPENVOICE_TTS_URL` and nowhere else, with `OPENVOICE_TTS_KEY` if set ([cloud-provider](subsystems/cloud-provider.md)). A server that is not on this device receives the text, which in respond mode can quote the user's notes. Set one only with the user's opt-in for this stage. The host logs neither the text nor the audio.
+- **Failures are errors:** a server that can't be reached, or doesn't finish within 120 s, gives `503 backend_unavailable`. An error status, a compressed reply, a reply that is not a whole WAV (a format chunk, then all the audio its data chunk declares), a clip with no samples, or a reply over 32 MB gives `502 tts_failed`. Audio the server marks as cut off at its length limit (`X-Audio-Truncated: true`, which vLLM-Omni sends) gives `413 text_too_long`: the same text would stop again, so send it in shorter parts. A server that doesn't send that header can return a cut-off clip as `200`.
 
 ## WebSocket: `GET /v1/listen` (the streaming route)
 
@@ -334,7 +350,7 @@ In respond mode the session keeps the conversation (20 turns) for the life of th
 
 ## Settings
 
-The host reads these environment variables at start-up. The others are described where they apply: `OPENVOICE_TOKEN` ([Auth](#auth)), `OPENVOICE_STYLES` (App-aware styles), `OPENVOICE_TOOLS` and `OPENVOICE_CONTACT` (respond mode), `OPENVOICE_MCP` ([MCP tools](#mcp-tools-and-confirmations)), `OPENVOICE_NOTES`, `OPENVOICE_DATA_DIR`, `OPENVOICE_EMBED_URL` and `OPENVOICE_EMBED_MODEL` ([Notes folders](#notes-folders)), `OPENVOICE_MAX_SESSIONS` (`/v1/listen`), and `OPENVOICE_LABS`, `OPENVOICE_DIAR_LIB` and `OPENVOICE_DIAR_MODEL` (speaker labels).
+The host reads these environment variables at start-up. The others are described where they apply: `OPENVOICE_TOKEN` ([Auth](#auth)), `OPENVOICE_STYLES` (App-aware styles), `OPENVOICE_TOOLS` and `OPENVOICE_CONTACT` (respond mode), `OPENVOICE_MCP` ([MCP tools](#mcp-tools-and-confirmations)), `OPENVOICE_NOTES`, `OPENVOICE_DATA_DIR`, `OPENVOICE_EMBED_URL` and `OPENVOICE_EMBED_MODEL` ([Notes folders](#notes-folders)), `OPENVOICE_MAX_SESSIONS` (`/v1/listen`), `OPENVOICE_LABS`, `OPENVOICE_DIAR_LIB` and `OPENVOICE_DIAR_MODEL` (speaker labels), and `OPENVOICE_LABS` with `OPENVOICE_TTS_URL` (speech output).
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -344,6 +360,7 @@ The host reads these environment variables at start-up. The others are described
 | `OPENVOICE_ASR_FAST_URL`, `OPENVOICE_ASR_FAST_MODEL` | `http://127.0.0.1:8103`, `Qwen3-ASR-1.7B-4bit` | The fast speech model, for `speed: "fast"` and live partials. `none` turns it off. |
 | `OPENVOICE_LLM_URL`, `OPENVOICE_LLM_MODEL` | `http://127.0.0.1:8101`, `mlx-community/Qwen3-4B-Instruct-2507-4bit` | The text model: clean-up, summaries and answers. |
 | `OPENVOICE_MT_URL`, `OPENVOICE_MT_MODEL` | the text model | The translation model. |
+| `OPENVOICE_TTS_URL`, `OPENVOICE_TTS_MODEL` | none, `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | The speech output model for `POST /v1/speak` (Labs, with `OPENVOICE_LABS=1`). Unset or `none`: no speech output. |
 | `OPENVOICE_MAX_AUDIO_SECONDS` | `600` | `max_audio_seconds`: the longest recording accepted (see [Audio](#audio)). |
 | `OPENVOICE_JOBS` | unset | `1` turns on [long recordings](#long-recordings-v1jobs), stored in `OPENVOICE_DATA_DIR/jobs`; unset, that folder is deleted at start-up. |
 | `OPENVOICE_MAX_JOB_SECONDS` | `14400` | `jobs.max_seconds`: the longest recording a job accepts. |
@@ -358,15 +375,16 @@ For the model servers that `host/workers/start_local.sh` starts:
 
 ## How the host uses the model servers (informative, may change)
 
-Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible. vLLM-Omni is the planned runtime for a later Listen release and for later milestones (speech output and full duplex); today's Listen does not need it.
+Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible. vLLM-Omni is the planned runtime for a later Listen release and for later milestones (speech output and full duplex); today's Listen does not need it. Speech output (Labs) runs on it now.
 - **Speech:** Qwen3-ASR (`vllm serve Qwen/Qwen3-ASR-1.7B`), called through `/v1/audio/transcriptions`. Dictionary terms go into its context prompt.
 - **Text (clean-up, translation, answers):** any OpenAI-compatible `/v1/chat/completions`.
+- **Speech output (Labs):** Qwen3-TTS on vLLM-Omni (`vllm-omni serve Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice --omni --trust-remote-code`), called through `/v1/audio/speech` ([tts-director](subsystems/tts-director.md)).
 - **Live partials:** repeated recognition of the growing utterance, on the fast speech model when there is one. This is an internal choice behind the same WebSocket.
 - **Local Mac:** `host/workers/start_local.sh` starts the servers on `127.0.0.1` (model-workers.md).
 
 ## Out of scope for the Listen milestone (reserved)
 
-- Speech output (TTS): the Speak milestone (`docs/subsystems/tts-director.md`).
+- Speech output (TTS) beyond the Labs `POST /v1/speak`: streamed audio, expressive reading and the director, in the Speak milestone (`docs/subsystems/tts-director.md`).
 - Full-duplex conversation: the Converse milestone (`full-duplex.md`).
 - `mode: "rewrite"` and `mode: "command"` (reserved).
 - User accounts, sync and history on the server.

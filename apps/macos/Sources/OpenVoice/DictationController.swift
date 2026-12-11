@@ -34,6 +34,9 @@ final class DictationController: ObservableObject {
     private let injector = TextInjector()
     private let overlay = OverlayWindowController.shared
     private let chat = AgentChat.shared
+    private let translations = TranslateLog.shared
+    /// The language this Translate session translates into.
+    private var targetLanguage = ""
     private var hotkeys: [HotkeyMonitor] = []
     private var escape: EscapeKeyMonitor?
     private var session: HostListenSession?
@@ -115,6 +118,12 @@ final class DictationController: ObservableObject {
                  : tr("The host isn't running: see Settings → Host.", "主机没有运行：见「设置 → 主机」。"))
             return
         }
+        // With the Translate window in front (a sentence being edited, say),
+        // the translation would be pasted into it, not into the user's app.
+        if mode == .translate, translations.windowIsKey {
+            fail(tr("Click where the translation should go, then start Translate.", "请先点一下要放译文的地方，再开始翻译。"))
+            return
+        }
         let settings = AppSettings.shared
         // A host without the fast model would refuse every sentence.
         let speed: SpeechSpeed = HostStatus.shared.fastAvailable ? settings.speechSpeed : .accurate
@@ -161,6 +170,10 @@ final class DictationController: ObservableObject {
         if mode == .respond {
             chat.sessionDidStart()
         } else {
+            if mode == .translate {
+                targetLanguage = settings.targetLanguage
+                translations.sessionDidStart()
+            }
             overlay.mode = mode
             overlay.onStop = { [weak self] in self?.stop() }
             overlay.show(.listening)
@@ -233,6 +246,7 @@ final class DictationController: ObservableObject {
         case .translationFailed(let raw):
             // Nothing is pasted or kept: the user sees what was lost.
             let heard = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !heard.isEmpty { translations.add(source: heard, translation: nil, language: targetLanguage) }
             overlay.flash(.error(tr("Couldn't translate, so nothing was pasted: ", "翻译失败，未粘贴：") + heard), for: 4) { [weak self] in self?.sessionCard }
         case .transcript(let text, let raw, _):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -242,6 +256,7 @@ final class DictationController: ObservableObject {
             let heard = mode == .translate ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
             let translation = mode == .translate ? text : nil
             History.shared.add(heard, mode: mode, translation: translation)
+            if let translation { translations.add(source: heard, translation: translation, language: targetLanguage) }
             guard pasted else {
                 overlay.flash(.error(tr("No text field to paste into, so it was copied: ", "没有可粘贴的输入框，已复制：") + text),
                               for: 4) { [weak self] in self?.sessionCard }
@@ -249,7 +264,7 @@ final class DictationController: ObservableObject {
             }
             // Then back to what the session is doing; `done` hides the card.
             overlay.flash(.result(heard, translation: translation), for: 2) { [weak self] in self?.sessionCard }
-        case .sentenceFailed(let message):
+        case .sentenceFailed(let message, let retry):
             log.error("A sentence failed: \(message, privacy: .public)")
             if mode == .respond {
                 if chat.liveQuestion.isEmpty {
@@ -257,6 +272,11 @@ final class DictationController: ObservableObject {
                 } else {
                     chat.add(question: chat.liveQuestion, answer: tr("Failed: ", "失败：") + message, failed: true)
                 }
+            } else if let retry {
+                overlay.flash(.error(tr("That sentence failed; trying it again…", "这句话失败了，正在重试…")), for: 2) { [weak self] in
+                    self?.sessionCard
+                }
+                Task { [mode] in self.retried(await FailedSentences.shared.retryOnce(retry, mode: mode)) }
             } else {
                 // Only this sentence is lost: say so, then keep listening.
                 overlay.flash(.error(tr("That sentence failed: ", "这句话失败了：") + message), for: 4) { [weak self] in
@@ -270,6 +290,21 @@ final class DictationController: ObservableObject {
             end()
             status = .idle
             if !overlay.isFlashing { overlay.hide() }
+        }
+    }
+
+    /// Shows how the immediate retry of a failed sentence went. It may end
+    /// after the session did; the card then goes once the flash is over.
+    private func retried(_ outcome: FailedSentences.Outcome) {
+        switch outcome {
+        case .recovered(let text):
+            overlay.flash(.recovered(text), for: 4) { [weak self] in self?.sessionCard }
+        case .empty:
+            clearLiveText()
+        case .failed(let message):
+            log.error("The retry failed: \(message, privacy: .public)")
+            overlay.flash(.error(tr("That sentence failed again. It's under History, to retry: ", "这句话再次失败，可在「历史记录」中重试：")
+                                 + message), for: 4) { [weak self] in self?.sessionCard }
         }
     }
 
@@ -314,6 +349,7 @@ final class DictationController: ObservableObject {
     /// Releases the microphone and the session.
     private func end() {
         HostSupervisor.shared.sessionEnded()
+        translations.sessionDidEnd()
         timer?.cancel()
         timer = nil
         streamer?.stop()

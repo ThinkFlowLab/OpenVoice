@@ -78,6 +78,9 @@ struct MenuBarContentView: View {
             // bordered buttons hugging their own text came out as two
             // differently-sized pills that didn't line up with each other.
             VStack(alignment: .leading, spacing: 0) {
+                MenuRow(title: tr("Translate Window", "翻译窗口")) {
+                    TranslateLog.shared.show()
+                }
                 MenuRow(title: tr("Settings…", "设置…")) {
                     openWindow(id: "settings")
                     NSApp.activate(ignoringOtherApps: true)

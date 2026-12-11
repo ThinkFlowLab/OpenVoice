@@ -38,12 +38,12 @@ export const messages = {
       {icon: 'globe', problem: '语言不该是障碍。', answer: '用你的语言说，用另一种语言写。'},
       {icon: 'shield', problem: '隐私很重要。', answer: '你的声音和个人数据默认只留在你的设备上。'},
     ],
-    featuresTitle: '功能',
-    featuresLead: '现在可用的是第一个里程碑 Listen（语音输入法），先在 macOS 上。',
+    featuresTitle: '核心功能',
+    featuresLead: '当前版本专注于语音输入，支持搭载 Apple 芯片的 Mac。',
     // The art examples are real host outputs too (polish, and /v1/translate), checked 2026-12-11.
     featureGroups: [
       {
-        title: '说得更顺', lead: '想到什么说什么，出来的是能直接用的文字。',
+        title: '语音转录', lead: '想到什么说什么，出来的是能直接用的文字。',
         art: {kind: 'cleanup', label: '你说的', raw: '[嗯，]我们[周二，不对，]周三见吧。', outLabel: '贴到光标处', result: '我们周三见吧。'},
         items: [
           {icon: 'eraser', title: '去口头禅、改口', body: '去掉“嗯”“呃”，改口只留最后的说法，自动加标点。'},
@@ -172,12 +172,12 @@ export const messages = {
       {icon: 'globe', problem: 'Language shouldn’t be a barrier.', answer: 'Speak in your language and write in another.'},
       {icon: 'shield', problem: 'Privacy matters.', answer: 'Keep your voice and personal data on your device by default.'},
     ],
-    featuresTitle: 'Features',
-    featuresLead: 'Available now: Listen, the first milestone (a voice input method), on macOS first.',
+    featuresTitle: 'Core features',
+    featuresLead: 'The current release focuses on voice input, on Macs with Apple silicon.',
     // The art examples are real host outputs too (polish, and /v1/translate), checked 2026-12-11.
     featureGroups: [
       {
-        title: 'Write by speaking', lead: 'Say it the way it comes out; get text you can send.',
+        title: 'Transcription', lead: 'Say it the way it comes out; get text you can send.',
         art: {kind: 'cleanup', label: 'You say', raw: '[Um, ]let’s meet on [Tuesday, no, ]Wednesday.', outLabel: 'Pasted at the cursor', result: 'Let’s meet on Wednesday.'},
         items: [
           {icon: 'eraser', title: 'Clean-up', body: 'Fillers go, self-corrections keep the last version, punctuation is added.'},

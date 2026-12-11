@@ -71,6 +71,40 @@ const rawHtml = (raw) => raw.split(/(\[[^\]]*\])/).filter(Boolean)
   .map((part) => (part.startsWith('[') ? `<span class="drop struck">${esc(part.slice(1, -1))}</span>` : esc(part)))
   .join('');
 
+const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+// A small picture for each feature group, drawn in HTML so it is sharp and in the page's language.
+function featureArt(art) {
+  if (art.kind === 'cleanup') {
+    return `
+            <div class="art art-cleanup" aria-hidden="true">
+              <span class="art-label">${esc(art.label)}</span>
+              <p class="art-raw">${rawHtml(art.raw)}</p>
+              <span class="art-arrow">↓</span>
+              <span class="art-label">${esc(art.outLabel)}</span>
+              <p class="art-out">${esc(art.result)}<span class="caret on"></span></p>
+            </div>`;
+  }
+  if (art.kind === 'translate') {
+    const rows = art.pairs.map(([a, b]) => `<li><span>${esc(a)}</span><span>${esc(b)}</span></li>`).join('');
+    return `
+            <div class="art art-window" aria-hidden="true">
+              <div class="art-bar"><i></i><i></i><i></i><span>${esc(art.label)}</span></div>
+              <ul class="art-pairs">${rows}</ul>
+            </div>`;
+  }
+  const rows = art.stages
+    .map(([name, where]) => `<li><span>${esc(name)}</span><span class="where">${icon('chip')}${esc(where)}</span></li>`)
+    .join('');
+  return `
+            <div class="art art-stages" aria-hidden="true">
+              <span class="art-pill">${icon('wifioff')}${esc(art.offline)}</span>
+              <span class="art-label">${esc(art.label)}</span>
+              <ul>${rows}</ul>
+              <p class="art-note">${icon('cloud')}${esc(art.optional)}</p>
+            </div>`;
+}
+
 function liveDemo(t) {
   const first = t.heroDemo.modes[0];
   const tabs = t.heroDemo.modes
@@ -98,6 +132,18 @@ const ICONS = {
   sparkle: '<path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.5l-1.8-5-5.2-1.8 5.2-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/>',
   shield: '<path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>',
+  eraser: '<path d="M20 20H9l-5-5a2 2 0 0 1 0-2.8l8.2-8.2a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L13 19"/><path d="m8 9 7 7"/>',
+  wave: '<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h7"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6M9 11h4"/>',
+  languages: '<path d="M4 5h8M8 3v2c0 4-2 7-5 8M6 9c1 2 3 3.5 6 4"/><path d="m12 21 4.5-10L21 21M13.5 18h6"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="2.2"/><path d="m13.6 14.6 1.9 1.9"/>',
+  hand: '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11V6.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.6-2.2L3.5 15.5a1.5 1.5 0 0 1 2.3-1.9L8 16"/>',
+  wifioff: '<path d="M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-2.2-1.6M2 8.8a15 15 0 0 1 4.2-2.7M22 8.8A15 15 0 0 0 10.7 5"/><path d="M12 20h.01"/>',
+  cloud: '<path d="M17.5 19H7a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 11 4 4 0 0 1 17.5 19z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
 };
 
 const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
@@ -135,7 +181,20 @@ export function renderPage(lang, releases) {
         </li>`)
     .join('');
 
-  const features = t.features.map((f) => `<li><h3>${f.title}</h3><p>${f.body}</p></li>`).join('');
+  const features = t.featureGroups
+    .map((g, i) => `
+        <div class="fgroup${i % 2 ? ' flip' : ''}">
+          <div class="fgroup-intro">
+            <span class="fgroup-num">0${i + 1}</span>
+            <h3>${g.title}</h3>
+            <p>${g.lead}</p>
+            ${featureArt(g.art)}
+          </div>
+          <ul class="fgroup-items">${g.items
+            .map((f) => `<li><span class="ficon">${icon(f.icon)}</span><h4>${f.title}</h4><p>${f.body}</p></li>`)
+            .join('')}</ul>
+        </div>`)
+    .join('');
 
   const roadmap = t.roadmap
     .map((m) => `<li class="${m.now ? 'now' : ''}"><strong>${m.name}</strong><span>${m.body}</span><em>${m.now ? t.now : t.soon}</em></li>`)
@@ -253,7 +312,7 @@ export function renderPage(lang, releases) {
     <div class="wrap">
       <h2>${t.featuresTitle}</h2>
       <p class="sub">${t.featuresLead}</p>
-      <ul class="features">${features}</ul>
+      <div class="fgroups">${features}</div>
       <h3 class="roadmap-title">${t.roadmapTitle}</h3>
       <ol class="roadmap">${roadmap}</ol>
       <p class="sub small">${t.roadmapLead}</p>

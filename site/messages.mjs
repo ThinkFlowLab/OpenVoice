@@ -40,19 +40,38 @@ export const messages = {
     ],
     featuresTitle: '功能',
     featuresLead: '现在可用的是第一个里程碑 Listen（语音输入法），先在 macOS 上。',
-    features: [
-      {title: '去口头禅、改口', body: '“嗯”“那个”“uh”去掉；“周二，不对，周三”只留“周三”；加标点和分段。'},
-      {title: '实时翻译', body: '多语言互译，中译英是主要评测方向。可选专门的翻译模型。'},
-      {title: 'Agent 问答', body: '语音提问，文字回答，会话保留上下文，追问也能接上。'},
-      {title: '摘要', body: '按摘要快捷键，OpenVoice 一直听到你再按一次，然后贴出整段话的摘要。'},
-      {title: '免按键收听', body: '语音活动检测找出每句话的起止，说话时就能看到文字。'},
-      {title: '个人词库', body: '人名、术语、热词提高识别和翻译的准确度；说一个短语就能替换成常用文本。'},
-      {title: '本地笔记', body: '指定笔记文件夹，在本机读取和建索引，Agent 回答时会参考。'},
-      {title: '先问再做的工具', body: 'OpenVoice 是 MCP 客户端。只读工具直接运行，其他工具要你点一下或说“是”，不回答就当不同意。'},
-      {title: '本地历史', body: '听写历史留在本机，可搜索，一键重新插入或删除。'},
-      {title: '模型管理', body: '在模型页下载、删除本地模型，并选择每个环节在哪里运行。'},
-      {title: '离线可用', body: '模型跑在 Mac 上，断网也能听写、翻译、问答。'},
-      {title: '云端按需', body: '任何一个环节都可以交给你自己的服务器或付费云模型（OpenAI 兼容），同意后才发送，API key 存在钥匙串里。'},
+    // The art examples are real host outputs too (polish, and /v1/translate), checked 2026-12-11.
+    featureGroups: [
+      {
+        title: '说得更顺', lead: '想到什么说什么，出来的是能直接用的文字。',
+        art: {kind: 'cleanup', label: '你说的', raw: '[嗯，]我们[周二，不对，]周三见吧。', outLabel: '贴到光标处', result: '我们周三见吧。'},
+        items: [
+          {icon: 'eraser', title: '去口头禅、改口', body: '去掉“嗯”“呃”，改口只留最后的说法，自动加标点。'},
+          {icon: 'wave', title: '免按键收听', body: '自动找出每句话的起止，边说边出字。'},
+          {icon: 'list', title: '摘要', body: '一直听到你停下，再贴出整段话的摘要。'},
+          {icon: 'book', title: '个人词库', body: '人名、术语认得更准；说个短语就展开成常用文本。'},
+        ],
+      },
+      {
+        title: '翻译与问答', lead: '说你习惯的语言，写另一种；有问题直接问。',
+        art: {kind: 'translate', label: '翻译窗口', pairs: [['我明天下午四点到。', 'I’ll be there at four in the afternoon tomorrow.'], ['帮我留个位子。', 'Please reserve a seat for me.'], ['会议改到三楼了。', 'The meeting has been moved to the third floor.']]},
+        items: [
+          {icon: 'languages', title: '实时翻译', body: '多语言互译，原文译文并排，改了原文会重新翻译。'},
+          {icon: 'chat', title: 'Agent 问答', body: '语音提问，文字回答，能接着追问。'},
+          {icon: 'folder', title: '本地笔记', body: '在本机给你的笔记建索引，回答时会参考。'},
+          {icon: 'hand', title: '先问再做的工具', body: '会改动东西的 MCP 工具，等你同意才运行。'},
+        ],
+      },
+      {
+        title: '由你掌控', lead: '默认全部在本机运行，去哪里由你决定。',
+        art: {kind: 'stages', label: '每个环节在哪里运行', offline: 'Wi-Fi 已关闭 · 照常可用', stages: [['语音识别', '本机'], ['整理与问答', '本机'], ['翻译', '本机']], optional: '任何一个环节都可以改到你选的服务器，你同意后才发送。'},
+        items: [
+          {icon: 'wifioff', title: '离线可用', body: '模型跑在 Mac 上，断网也能用。'},
+          {icon: 'cloud', title: '云端按需', body: '任何环节可交给你选的服务器，同意后才发送。'},
+          {icon: 'clock', title: '本地历史', body: '历史留在本机，可搜索、重新插入或删除。'},
+          {icon: 'chip', title: '模型管理', body: '下载、删除本地模型，选择每个环节的去处。'},
+        ],
+      },
     ],
     roadmapTitle: '接下来',
     roadmapLead: '功能按里程碑推进，不按平台。macOS 先行，Windows 和鸿蒙从 Listen 开始跟上，之后是 iOS 和 Android。',
@@ -155,19 +174,38 @@ export const messages = {
     ],
     featuresTitle: 'Features',
     featuresLead: 'Available now: Listen, the first milestone (a voice input method), on macOS first.',
-    features: [
-      {title: 'Filler & self-correction clean-up', body: '“uh”, “um”, “嗯” go; “Tuesday, no, Wednesday” becomes “Wednesday”; punctuation and paragraphs are added.'},
-      {title: 'Real-time translation', body: 'Multilingual, with Chinese → English as the primary evaluated direction. A dedicated translation model is optional.'},
-      {title: 'Voice answers', body: 'Ask by voice, get a text answer. The session keeps the conversation, so follow-ups work.'},
-      {title: 'Summary', body: 'Tap the Summary hotkey: OpenVoice listens until you tap it again, then pastes a summary of everything you said.'},
-      {title: 'Hands-free listening', body: 'Voice activity detection finds where each sentence starts and ends, with live text while you speak.'},
-      {title: 'Personal lexicon', body: 'Names, terms and hotwords improve recognition and translation; shortcuts turn a spoken phrase into your text.'},
-      {title: 'Local notes', body: 'Point it at folders of notes: they are read and indexed on this computer, and Agent answers from them.'},
-      {title: 'Tools that ask first', body: 'OpenVoice is an MCP client. Read-only tools run directly; any other tool waits for a click or a spoken “yes”, and no answer counts as no.'},
-      {title: 'Local history', body: 'A searchable history of dictations stays on the device, with one-click re-insert and delete.'},
-      {title: 'Model manager', body: 'Download and remove local models in the Model tab, and choose where each stage runs.'},
-      {title: 'Works offline', body: 'The models run on your Mac, so dictation, translation and answers work without a network.'},
-      {title: 'Cloud when you choose', body: 'Any stage can go to your own server or a paid cloud model (OpenAI-compatible), only after you agree to what it sends. The API key stays in the keychain.'},
+    // The art examples are real host outputs too (polish, and /v1/translate), checked 2026-12-11.
+    featureGroups: [
+      {
+        title: 'Write by speaking', lead: 'Say it the way it comes out; get text you can send.',
+        art: {kind: 'cleanup', label: 'You say', raw: '[Um, ]let’s meet on [Tuesday, no, ]Wednesday.', outLabel: 'Pasted at the cursor', result: 'Let’s meet on Wednesday.'},
+        items: [
+          {icon: 'eraser', title: 'Clean-up', body: 'Fillers go, self-corrections keep the last version, punctuation is added.'},
+          {icon: 'wave', title: 'Hands-free listening', body: 'Finds where each sentence starts and ends, with live text.'},
+          {icon: 'list', title: 'Summary', body: 'Listens until you stop, then pastes a summary of it all.'},
+          {icon: 'book', title: 'Personal lexicon', body: 'Names and terms spelled right; a phrase expands into your text.'},
+        ],
+      },
+      {
+        title: 'Translate and ask', lead: 'Speak your language, write another. Ask anything.',
+        art: {kind: 'translate', label: 'Translate window', pairs: [['I’ll be there at four.', '四点我就会到。'], ['Save me a seat.', '留我一个座位。'], ['The meeting moved to the third floor.', '会议移至三楼。']]},
+        items: [
+          {icon: 'languages', title: 'Real-time translation', body: 'Source and translation side by side; edit one and it translates again.'},
+          {icon: 'chat', title: 'Voice answers', body: 'Ask by voice, get a text answer, and follow up.'},
+          {icon: 'folder', title: 'Local notes', body: 'Your notes, indexed on this computer, inform the answers.'},
+          {icon: 'hand', title: 'Tools that ask first', body: 'An MCP tool that changes anything waits for your yes.'},
+        ],
+      },
+      {
+        title: 'You stay in control', lead: 'Everything runs on your Mac by default. Where it goes is your call.',
+        art: {kind: 'stages', label: 'Where each stage runs', offline: 'Wi-Fi off · still working', stages: [['Speech recognition', 'This Mac'], ['Clean-up & answers', 'This Mac'], ['Translation', 'This Mac']], optional: 'Any stage can move to a server you pick, and sends only after you agree.'},
+        items: [
+          {icon: 'wifioff', title: 'Works offline', body: 'The models run on your Mac, network or not.'},
+          {icon: 'cloud', title: 'Cloud when you choose', body: 'Any stage can go to a server you pick, only after you agree.'},
+          {icon: 'clock', title: 'Local history', body: 'Stays on the device: search, re-insert or delete.'},
+          {icon: 'chip', title: 'Model manager', body: 'Download and remove models, and choose where each stage runs.'},
+        ],
+      },
     ],
     roadmapTitle: 'What’s next',
     roadmapLead: 'Milestones are features, not platforms. macOS comes first; Windows and HarmonyOS follow, starting with Listen; iOS and Android come later.',

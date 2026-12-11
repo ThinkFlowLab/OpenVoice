@@ -108,7 +108,7 @@
 
   if (!still && 'IntersectionObserver' in window) {
     // Fade sections in as they scroll into view; cards in a row follow one another.
-    var items = document.querySelectorAll('.section h2, .section .sub, .why-list li, .features li, .roadmap li, .table, .install .card, .docs .card, .release, .help .card, .video');
+    var items = document.querySelectorAll('.section h2, .section .sub, .why-list li, .fgroup-intro, .fgroup-items li, .roadmap li, .table, .install .card, .docs .card, .release, .help .card, .video');
     var seen = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) {
         if (e.isIntersecting) { e.target.classList.add('in'); seen.unobserve(e.target); }
@@ -122,7 +122,7 @@
     });
 
     // Light under the pointer.
-    document.querySelectorAll('.why-list li, .features li, .card, .release, .roadmap li').forEach(function (el) {
+    document.querySelectorAll('.why-list li, .fgroup-intro, .fgroup-items li, .card, .release, .roadmap li').forEach(function (el) {
       el.classList.add('lit');
       el.addEventListener('pointermove', function (e) {
         var r = el.getBoundingClientRect();

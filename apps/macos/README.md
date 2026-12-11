@@ -56,7 +56,8 @@ default:
   held cancels it, so holding ⌘ before a shortcut doesn't start
   dictation. If the key-up is missed (secure input, say), the session
   still stops within half a second of letting go. A tap still works as
-  above.
+  above. Holding works with a modifier-key hotkey; a shortcut hotkey
+  (below) starts and stops with a press.
 - **Insert: After I confirm.** Transcribe and Translate collect what you
   say as a draft in the card instead of pasting each sentence. When
   listening stops, tap the same hotkey once more to insert the draft, or
@@ -173,7 +174,14 @@ terminals, code editors and search fields (docs/reference.md, "App-aware
 styles"). It stays on this Mac, like everything sent to the host.
 
 A tap is the key pressed and released on its own within half a second:
-Option shortcuts such as ⌥2 or ⌥-click don't start dictation. What the
+Option shortcuts such as ⌥2 or ⌥-click don't start dictation. A hotkey can
+also be a shortcut, such as ⌥Space, ⌃⇧D or F5: click it in Settings, then
+press it. It needs ⌘, ⌥ or ⌃ unless it is an F key, and it is registered
+with the system (`RegisterEventHotKey`, no permission needed), so the app
+in front no longer receives it. A shortcut macOS uses (System Settings →
+Keyboard → Keyboard Shortcuts) or another mode has is refused, and ⌘C, ⌘V
+and other commands every app uses need a second press. Shortcuts other
+apps register can't be detected: the first app to get the key wins. What the
 clipboard held, text, images or files, is put back after each paste.
 The hotkeys also work while an OpenVoice window is in front. With Finder or
 the desktop in front and no text field focused, nothing is pasted (Finder

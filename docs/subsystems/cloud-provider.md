@@ -40,7 +40,7 @@ The host trusts its settings: whoever starts it decides where each stage goes. C
 - asks again when the server changes;
 - keeps the key in the system keychain, never in a settings file.
 
-The macOS app does this in its Model tab: each stage runs on this Mac or on a server the user names, and a server off this Mac is used only after the user ticks what that stage sends and where. A different server asks again.
+The macOS app does this in its Model tab: each stage's dropdown offers the built-in model, the models Ollama or LM Studio serve on this Mac (found at `127.0.0.1:11434` and `:1234`; on this Mac, so no consent), and "Another server…". A server off this Mac is used only after the user ticks what that stage sends and where. A different server asks again.
 
 Translation the user kept on this Mac stays on the local text model when only the text model moves. Without the local text model:
 

@@ -62,11 +62,12 @@ there is nothing else to install. The first build,
 1. **Download** `OpenVoice-0.1.N-arm64.dmg` from Releases, open it and drag **OpenVoice** to **Applications**.
 2. **Open OpenVoice.** Until releases are notarized, macOS blocks it the first time: open System Settings → Privacy &
    Security and click **Open Anyway**. Then allow the microphone, Input Monitoring and Accessibility in the walkthrough.
-3. **Download the models**: open the OpenVoice window's **Model** tab and click **Download** next to the ASR model
-   (4.7 GB) and the LLM model (2.3 GB). Each starts as soon as it is downloaded. For a smaller, faster speech model,
-   pick Cohere Transcribe 2 (2.6 GB) or its Nano (0.57 GB) under **Speech model** first
-   ([Choosing a speech model](#choosing-a-speech-model)).
-4. Optional: for faster transcription, click **Install Fast Model** in the same tab
+3. **Download the models**: open the OpenVoice window's **Model** tab and click **Download** next to Speech
+   (Qwen3-ASR, 4.7 GB) and Text (Qwen3 4B, 2.3 GB). Each starts as soon as it is downloaded. For a smaller, faster
+   speech model, choose Cohere Transcribe 2 (2.6 GB) or its Nano (0.57 GB) in the Speech dropdown first
+   ([Choosing a speech model](#choosing-a-speech-model)). A model Ollama or LM Studio already serves on your Mac can be
+   chosen for Text or Translation instead.
+4. Optional: for faster transcription, choose **Qwen3-ASR 1.7B · Fast** in the Speech dropdown and click **Install**
    (about a minute; built on the Mac from the speech model, 2.1 GB).
 5. **Tap Left Option** in any app and speak: each sentence is pasted at the cursor. Tap it again, or press Esc, to stop.
 
@@ -131,7 +132,7 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
 
 - **Personal Host** (`host/`): streaming `/v1/listen`, clean-up, translation, voice answers with follow-ups, a local
   knowledge base and MCP tools that ask first.
-- **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and the Model tab: download or remove models, and choose where each stage runs. A stage can go to your own server or a paid cloud model (any OpenAI-compatible server), only after you agree to what it sends there; its API key stays in the keychain ([cloud-provider](docs/subsystems/cloud-provider.md)).
+- **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and the Model tab: one dropdown per stage (a built-in model, one Ollama or LM Studio serves on this Mac, or another server), with its download, and the downloaded models to remove. A stage can go to your own server or a paid cloud model (any OpenAI-compatible server), only after you agree to what it sends there; its API key stays in the keychain ([cloud-provider](docs/subsystems/cloud-provider.md)).
 - **Release build**: GitHub Actions builds the disk image; every commit on `main` that passes CI is published as a release, marked Latest. Pull requests go to `dev`, and `main` is fast-forwarded to `dev`. The first,
   0.1.158, is published.
 

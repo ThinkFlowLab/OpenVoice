@@ -419,52 +419,97 @@ final class HostSupervisor: ObservableObject {
         if states[service] != .external { states[service] = .off }
     }
 
-    /// The folder of `service`'s model on this Mac, if it is there.
-    nonisolated static func modelFolder(_ service: Service) -> URL? {
-        let folder = service == .asrFast ? fastModel : downloadable(service).map {
-            FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/huggingface/hub")
-                .appending(path: "models--" + $0.replacingOccurrences(of: "/", with: "--"))
-        }
-        return folder.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+    /// A model's folder on this Mac, chosen or not; `service` runs it when it is the chosen one.
+    struct DownloadedModel: Identifiable, Hashable {
+        let name: String
+        let folder: URL
+        let service: Service?
+        var id: URL { folder }
     }
 
-    /// The disk space the files under `folder` take; links count as links, so
-    /// a Hugging Face snapshot's files count once, in its blobs.
+    /// The Hugging Face cache, where downloads go.
+    nonisolated static let hubDirectory = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/huggingface/hub")
+
+    /// Every model the Model tab offers whose folder is on this Mac, whichever is chosen.
+    nonisolated static func downloadedModels(hub: URL = hubDirectory, fast: URL = fastModel,
+                                             chosen: SpeechModel = .chosen) -> [DownloadedModel] {
+        func cached(_ repo: String) -> URL { hub.appending(path: "models--" + repo.replacingOccurrences(of: "/", with: "--")) }
+        let all = SpeechModel.allCases.map { DownloadedModel(name: $0.name, folder: cached($0.repo), service: $0 == chosen ? .asr : nil) }
+            + [DownloadedModel(name: SpeechModel.qwen.name + " · Fast", folder: fast, service: .asrFast),
+               DownloadedModel(name: "Qwen3 4B Instruct", folder: cached(textModel), service: .llm),
+               DownloadedModel(name: "Qwen3 Embedding 0.6B", folder: cached(embedModel), service: .embed)]
+        return all.filter { FileManager.default.fileExists(atPath: $0.folder.path) }
+    }
+
+    /// The files a model takes on disk: its own, and the ones its links point
+    /// to, which newer Hugging Face caches keep in a store every model shares
+    /// (hub/blobs). Each file counts once.
+    nonisolated static func files(of folder: URL) -> Set<URL> {
+        var found: Set<URL> = []
+        let items = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+        while let item = items?.nextObject() as? URL {
+            let file = item.resolvingSymlinksInPath()
+            if (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true { found.insert(file) }
+        }
+        return found
+    }
+
+    /// The disk space a model takes, the files it links to included.
     nonisolated static func size(of folder: URL) -> Int64 {
-        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
-        var total: Int64 = 0
-        while let file = files?.nextObject() as? URL {
-            total += Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-        }
-        return total
+        size(of: files(of: folder))
     }
 
-    /// Whether `service`'s model can be removed: it is here, the app runs its
-    /// server or none, and nothing is being downloaded or installed.
-    func canRemove(_ service: Service) -> Bool {
-        guard Self.bundledRuntime != nil, Self.modelFolder(service) != nil else { return false }
+    nonisolated private static func size(of files: Set<URL>) -> Int64 {
+        files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0) }
+    }
+
+    /// Deletes a model's folder and the files in the shared store that no
+    /// other model beside it links to. Returns the bytes freed and whether
+    /// the folder is gone.
+    nonisolated static func delete(_ folder: URL) -> (freed: Int64, removed: Bool) {
+        let files = FileManager.default
+        let parent = folder.deletingLastPathComponent().resolvingSymlinksInPath().path + "/"
+        let own = folder.resolvingSymlinksInPath().path + "/"
+        let others = ((try? files.contentsOfDirectory(at: folder.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent != folder.lastPathComponent && $0.lastPathComponent != "blobs" }
+            .reduce(into: Set<URL>()) { $0.formUnion(Self.files(of: $1)) }
+        let only = Self.files(of: folder).subtracting(others)
+        let freed = size(of: only)
+        guard (try? files.removeItem(at: folder)) != nil else { return (0, false) }
+        // Only store files beside the model folder: a link pointing anywhere else is left alone.
+        for file in only where !file.path.hasPrefix(own) && file.path.hasPrefix(parent) {
+            try? files.removeItem(at: file)
+        }
+        return (freed, true)
+    }
+
+    /// Whether `model` can be removed: the app runs its server or none, and
+    /// nothing is being downloaded or installed for it.
+    func canRemove(_ model: DownloadedModel) -> Bool {
+        guard let service = model.service else { return true }
         switch states[service] {
         case .external, .downloading, .installing: return false
         default: return installer == nil || service != .asr
         }
     }
 
-    /// Stops `service`'s server and deletes its model; it can be downloaded
-    /// (or, the fast model, installed) again. Returns the bytes freed.
-    func remove(_ service: Service) async -> Int64 {
-        guard canRemove(service), let folder = Self.modelFolder(service) else { return 0 }
-        if let process = processes.removeValue(forKey: service) {
+    /// Deletes `model`, stopping its server first if it runs one; it can be
+    /// downloaded (or, the fast model, installed) again. Returns the bytes freed.
+    func remove(_ model: DownloadedModel) async -> Int64 {
+        guard canRemove(model) else { return 0 }
+        let folder = model.folder
+        if let service = model.service, let process = processes.removeValue(forKey: service) {
             process.terminate()
             for _ in 0..<50 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
         // Measuring and deleting gigabytes of files would stall the window.
-        let (freed, removed) = await Task.detached {
-            (Self.size(of: folder), (try? FileManager.default.removeItem(at: folder)) != nil)
-        }.value
-        states[service] = removed ? .notDownloaded : .failed(tr("Couldn't delete \(folder.path).", "无法删除 \(folder.path)。"))
+        let (freed, removed) = await Task.detached { Self.delete(folder) }.value
+        if let service = model.service {
+            states[service] = removed ? .notDownloaded : .failed(tr("Couldn't delete \(folder.path).", "无法删除 \(folder.path)。"))
+        }
         // Without the local text model, translation may follow the text model (StageEndpoints.environment).
-        if service == .llm { applyEndpoints() }
+        if model.service == .llm { applyEndpoints() }
         await HostStatus.shared.refresh()
         return removed ? freed : 0
     }
@@ -627,7 +672,7 @@ final class HostSupervisor: ObservableObject {
 
     nonisolated static let textModel = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     /// The host's default embedding model (OPENVOICE_EMBED_MODEL).
-    nonisolated private static let embedModel = "Qwen/Qwen3-Embedding-0.6B"
+    nonisolated static let embedModel = "Qwen/Qwen3-Embedding-0.6B"
     nonisolated private static let fastModel = modelDirectory.appending(path: "qwen3-asr-1.7b-q4")
 
     /// Whether a Hugging Face model is in the local cache, where

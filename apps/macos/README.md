@@ -110,14 +110,17 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   in the common `mcpServers` format); Reload applies an edit. A change
   restarts the built-in host, which takes a few seconds; the models keep
   running. A host the app didn't start keeps its own settings.
-- **Model**: the speech model to use, Qwen3-ASR 1.7B (the default),
+- **Model**: a dropdown for each stage, with Download and its state
+  beside it. Speech: Qwen3-ASR 1.7B Accurate (the default) or Fast (the
+  host's smaller model, sent as `options.speed`, installed here),
   Cohere Transcribe 2 or its Nano (compared in the root README,
-  "Choosing a speech model"); switching restarts speech recognition, and
-  with a Cohere model there is no fast model. Downloads the ASR and LLM models
-  (and the notes model while notes are on) and installs the fast
-  speech model; the speech model's speed, sent as `options.speed` (Fast,
-  the host's smaller model, only while it answers); and whether each of
-  the host's models answers.
+  "Choosing a speech model"; switching restarts speech recognition, and
+  with a Cohere model there is no fast model). Text and Translation: the
+  built-in Qwen3 4B or a model Ollama or LM Studio serves on this Mac
+  (`LocalServers.swift`). Every stage can also go to another server,
+  after the user agrees to what it sends. Below: every downloaded model,
+  chosen or not, with its size and Remove, and whether each of the
+  host's models answers.
 - **Settings**: the three hotkeys (or **Use hotkeys** off, to start modes
   only from the menu bar dropdown and stop them with the card's Stop button
   or Esc), whether Transcribe cleans up, the

@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The Model tab: the models on this Mac (download, remove), where each
-/// stage runs (this Mac, or a server the user sets: StageEndpoints), and the
-/// one model choice that is a per-request toggle, `options.speed`.
+/// The Model tab: one choice per stage (a built-in model, one another app
+/// serves on this Mac, or another server: StageEndpoints), with Download and
+/// its state beside it; the models on this Mac, to remove; and whether each
+/// of the host's models answers.
 struct ModelsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var host = HostStatus.shared
@@ -10,83 +11,109 @@ struct ModelsView: View {
     @ObservedObject private var notesAndTools = NotesAndTools.shared
     @ObservedObject private var endpoints = StageEndpoints.shared
     /// The model the user asked to remove, while they confirm.
-    @State private var removing: HostSupervisor.Service?
-    /// The size of the folder Remove would delete, measured off the main thread.
-    @State private var removingSize: Int64?
+    @State private var removing: HostSupervisor.DownloadedModel?
+    /// Each downloaded model's size, measured off the main thread.
+    @State private var sizes: [URL: Int64] = [:]
     @State private var freed: String?
     @State private var editing: Stage?
+    /// Models Ollama or LM Studio serve on this Mac, checked while the tab is open.
+    @State private var localModels: [LocalServers.Model] = []
+
+    /// One entry of a stage's dropdown.
+    private enum Choice: Hashable {
+        case speech(SpeechModel, fast: Bool)
+        case builtIn
+        case server(url: String, model: String)
+        /// Opens the sheet to name a server.
+        case another
+    }
 
     var body: some View {
+        // A model still downloading is listed once it is done, so its size is measured whole.
+        let downloaded = HostSupervisor.downloadedModels().filter { $0.service.map { supervisor.states[$0] != .downloading } ?? true }
         Form {
-            if HostSupervisor.bundledRuntime != nil {
-                speechModels
-                Section(tr("Models on this Mac", "本机模型")) {
-                    modelRow(.asr, name: tr("ASR model", "ASR 模型"),
-                             detail: settings.speechModel.name + " · " + settings.speechModel.download)
-                    modelRow(.llm, name: tr("LLM model", "LLM 模型"), detail: "Qwen3 4B Instruct, 4-bit · 2.3 GB")
-                    if notesAndTools.notesActive {
-                        modelRow(.embed, name: tr("Notes model", "笔记模型"), detail: "Qwen3 Embedding 0.6B · 1.2 GB")
+            Section(tr("Models", "模型")) {
+                stageRow(.asr, service: settings.speechModel == .qwen && settings.speechSpeed == .fast ? .asrFast : .asr) {
+                    ForEach(SpeechModel.allCases) { model in
+                        Text(model == .qwen ? model.name + tr(" · Accurate (\(model.download))", " · 精确（\(model.download)）")
+                                            : model.name + " (\(model.download))")
+                            .tag(Choice.speech(model, fast: false))
+                        if model == .qwen {
+                            Text(model.name + tr(" · Fast (+2.1 GB, built on this Mac)", " · 快速（另需 2.1 GB，在本机构建）"))
+                                .tag(Choice.speech(.qwen, fast: true))
+                        }
                     }
-                    Text(tr("Downloaded once from Hugging Face, then everything runs on this Mac. The ASR model is needed to dictate; the LLM model cleans up, translates and answers.",
-                            "从 Hugging Face 下载一次，之后全部在本机运行。听写需要 ASR 模型；整理、翻译和回答需要 LLM 模型。"))
+                }
+                if endpoints.endpoints[.asr] == nil && settings.speechModel == .qwen && settings.speechSpeed == .fast {
+                    fastModel
+                }
+                stageRow(.llm, service: .llm) {
+                    Text(tr("Qwen3 4B Instruct (built in, 2.3 GB)", "Qwen3 4B Instruct（内置，2.3 GB）")).tag(Choice.builtIn)
+                    localOptions(.llm)
+                }
+                stageRow(.mt, service: nil) {
+                    Text(tr("Qwen3 4B Instruct (built in)", "Qwen3 4B Instruct（内置）")).tag(Choice.builtIn)
+                    localOptions(.mt)
+                }
+                if notesAndTools.notesActive {
+                    HStack {
+                        LabeledContent(tr("Notes", "笔记"), value: "Qwen3 Embedding 0.6B (1.2 GB)")
+                        state(of: .embed)
+                    }
+                    progress(of: .embed)
+                }
+                notes
+            }
+
+            if HostSupervisor.bundledRuntime != nil {
+                Section(tr("Downloaded on this Mac", "本机已下载")) {
+                    ForEach(downloaded) { model in
+                        HStack {
+                            Text(model.name)
+                            Spacer()
+                            Text(sizes[model.folder].map(gigabytes) ?? "…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            Button(tr("Remove…", "删除…")) { removing = model }
+                                .disabled(!supervisor.canRemove(model))
+                        }
+                    }
+                    Text(downloaded.isEmpty
+                         ? tr("Nothing downloaded yet. Choose a model above and click Download.", "尚未下载任何模型。请在上方选择模型并点击「下载」。")
+                         : tr("Downloaded once from Hugging Face, then everything runs on this Mac.", "从 Hugging Face 下载一次，之后全部在本机运行。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if let freed {
                         Text(freed).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .confirmationDialog(removing.map { tr("Remove the \($0.label.lowercased())?", "删除\($0.label)？") } ?? "",
+                .task(id: downloaded.map(\.folder)) {
+                    for model in downloaded where sizes[model.folder] == nil {
+                        let folder = model.folder
+                        sizes[folder] = await Task.detached { HostSupervisor.size(of: folder) }.value
+                    }
+                }
+                .confirmationDialog(removing.map { tr("Remove \($0.name)?", "删除 \($0.name)？") } ?? "",
                                     isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                                    presenting: removing) { service in
-                    if let server = translationServer(removing: service) {
+                                    presenting: removing) { model in
+                    if let server = translationServer(removing: model) {
                         Button(tr("Remove, and Translate on \(server)", "删除，并在 \(server) 上翻译"), role: .destructive) {
                             endpoints.moveTranslationToTheTextModel()
-                            remove(service)
+                            remove(model)
                         }
                     }
-                    Button(tr("Remove", "删除"), role: .destructive) { remove(service) }
-                } message: { service in
-                    let folder = HostSupervisor.modelFolder(service)?.path ?? ""
-                    let size = removingSize.map(gigabytes) ?? tr("calculating…", "计算中…")
-                    let translation = translationServer(removing: service).map { server in
+                    Button(tr("Remove", "删除"), role: .destructive) { remove(model) }
+                } message: { model in
+                    let size = sizes[model.folder].map(gigabytes) ?? tr("calculating…", "计算中…")
+                    let stops = model.service != nil ? tr("Its server stops, and ", "它的服务器会停止，") : ""
+                    let translation = translationServer(removing: model).map { server in
                         tr(" Translation still uses this model. To keep translating, send it to \(server) too: it gets \(Stage.mt.sends).",
                            "翻译仍在使用这个模型。要继续翻译，也把翻译发送到 \(server)：它会收到\(Stage.mt.sends)。")
                     } ?? ""
-                    Text(tr("Its server stops, and \(size) in \(folder) is deleted. You can download it again later. Other programs that use this model folder lose it too.",
-                            "它的服务器会停止，\(folder) 中的 \(size) 会被删除。之后可以重新下载。使用这个模型文件夹的其他程序也将无法使用它。") + translation)
+                    Text(stops + tr("\(size) in \(model.folder.path) is deleted. You can download it again later. Other programs that use this model folder lose it too.",
+                                    "\(model.folder.path) 中的 \(size) 会被删除。之后可以重新下载。使用这个模型文件夹的其他程序也将无法使用它。") + translation)
                 }
-                .task(id: removing) {
-                    removingSize = nil
-                    guard let folder = removing.flatMap(HostSupervisor.modelFolder) else { return }
-                    removingSize = await Task.detached { HostSupervisor.size(of: folder) }.value
-                }
-            }
-
-            Section(tr("Speed", "速度")) {
-                Picker(tr("Speech recognition speed", "语音识别速度"), selection: $settings.speechSpeed) {
-                    Text(tr("Accurate", "精确")).tag(SpeechSpeed.accurate)
-                    Text(tr("Fast", "快速")).tag(SpeechSpeed.fast)
-                }
-                .pickerStyle(.radioGroup)
-                .disabled(!host.fastAvailable)
-
-                Text(host.fastAvailable
-                     ? tr("Fast uses the host's smaller speech model for lower latency; Accurate uses the full model.",
-                          "快速使用 host 的较小语音模型以降低延迟；精确使用完整模型。")
-                     : isLoading("asr_fast")
-                     ? tr("The fast speech model is loading into memory, as at every launch; Fast can be chosen in a moment.",
-                          "快速语音模型正在加载到内存（每次启动都会加载），稍后即可选择「快速」。")
-                     : settings.speechModel.isCohere && !StageEndpoints.shared.endpoints.keys.contains(.asr)
-                     ? tr("\(settings.speechModel.name) is already fast, so there is no separate fast model.",
-                          "\(settings.speechModel.name) 本身就很快，所以没有单独的快速模型。")
-                     : host.fastConfigured
-                     ? tr("The host's fast speech model isn't answering, so Accurate is used.",
-                          "host 的快速语音模型没有响应，所以使用精确模式。")
-                     : tr("This host wasn't started with a fast speech model (OPENVOICE_ASR_FAST_URL), so only Accurate is available.",
-                          "这个 Host 启动时没有配置快速语音模型（OPENVOICE_ASR_FAST_URL），所以目前只能用精确模式。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                fastModel
             }
 
             Section(tr("Backend status", "后端状态")) {
@@ -117,126 +144,158 @@ struct ModelsView: View {
                 }
                 Button(tr("Refresh", "刷新")) { Task { await host.refresh() } }
             }
-
-            Section(tr("Where each stage runs", "各阶段在哪里运行")) {
-                ForEach(Stage.allCases) { stage in
-                    HStack {
-                        Text(stage.label)
-                        Spacer()
-                        Text(endpoints.endpoints[stage].map { URLComponents(string: $0.url)?.host ?? $0.url } ?? tr("This Mac", "本机"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Button(tr("Change…", "更改…")) { editing = stage }
-                    }
-                }
-                Text(tr("Every stage runs on this Mac unless you send it to another server: your own, or a paid cloud model (any OpenAI-compatible server). Only that stage's input leaves this Mac.",
-                        "除非你把某个阶段发送到其他服务器（你自己的，或付费云端模型：任何兼容 OpenAI 的服务器），所有阶段都在本机运行。只有该阶段的输入会离开本机。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if StageEndpoints.translationWaitsForTheLocalTextModel(endpoints.endpoints),
-                   supervisor.states[.llm] == .notDownloaded {
-                    Text(tr("Translation runs on this Mac's text model, which isn't downloaded. Download it above, or send translation to a server with Change….",
-                            "翻译使用本机的文本模型，但它尚未下载。请在上方下载，或用「更改…」把翻译发送到服务器。"))
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-                if supervisor.state == .external {
-                    Text(tr("The host on port \(HostSupervisor.Service.host.port) wasn't started by this app, so it keeps the settings it was started with.",
-                            "\(HostSupervisor.Service.host.port) 端口上的 Host 不是本应用启动的，所以它保留自己启动时的设置。"))
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
         }
         .formStyle(.grouped)
         .frame(minWidth: 480, minHeight: 360)
         .task { await host.refresh() }
+        .task {
+            // Ollama or LM Studio may start while the tab is open.
+            while !Task.isCancelled {
+                let found = await LocalServers.models()
+                if found != localModels { localModels = found }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         .sheet(item: $editing) { EndpointSheet(stage: $0) }
     }
 
-    /// The speech models to choose from; how each did is in the README
-    /// ("Choosing a speech model").
-    private var speechModels: some View {
-        Section(tr("Speech model", "语音模型")) {
-            Picker(tr("Speech model", "语音模型"), selection: $settings.speechModel) {
-                ForEach(SpeechModel.allCases) { model in
-                    Text(model.name + " · " + model.download + (model == .qwen ? tr(" (default)", "（默认）") : "")).tag(model)
+    /// A stage's dropdown: `options` first, then the server it is sent to (if
+    /// any) and "Another server…"; with Download and the model's state beside
+    /// it while it runs on this Mac.
+    @ViewBuilder private func stageRow<Options: View>(_ stage: Stage, service: HostSupervisor.Service?,
+                                                      @ViewBuilder options: () -> Options) -> some View {
+        let saved = endpoints.endpoints[stage]
+        HStack {
+            Picker(stage.label, selection: choice(stage)) {
+                options()
+                if let saved, !localModels.contains(.init(url: saved.url, id: saved.model)) {
+                    Text(serverLabel(saved.url, saved.model)).tag(Choice.server(url: saved.url, model: saved.model))
                 }
+                Divider()
+                Text(tr("Another server…", "其他服务器…")).tag(Choice.another)
             }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-            .disabled(supervisor.sessionRunning || supervisor.states[.asr] == .downloading)
-            Text(tr("The Cohere models are smaller and faster, but make more mistakes in Chinese; the README compares them. Switching restarts speech recognition; a model you haven't downloaded waits for Download below.",
-                    "Cohere 模型更小、更快，但中文错误更多；README 中有对比。切换模型会重启语音识别；尚未下载的模型需要在下方点击「下载」。"))
+            .pickerStyle(.menu)
+            .disabled(stage == .asr && (supervisor.sessionRunning || supervisor.states[.asr] == .downloading))
+            if let service, saved == nil { state(of: service) }
+        }
+        if let service, saved == nil { progress(of: service) }
+    }
+
+    /// The models Ollama or LM Studio serve on this Mac, as choices.
+    @ViewBuilder private func localOptions(_ stage: Stage) -> some View {
+        ForEach(localModels, id: \.self) { model in
+            Text(serverLabel(model.url, model.id)).tag(Choice.server(url: model.url, model: model.id))
+        }
+    }
+
+    private func serverLabel(_ url: String, _ model: String) -> String {
+        (LocalServers.name(of: url) ?? URLComponents(string: url)?.host ?? url) + " · " + model
+    }
+
+    private func choice(_ stage: Stage) -> Binding<Choice> {
+        Binding(get: { current(stage) }, set: { choose($0, for: stage) })
+    }
+
+    private func current(_ stage: Stage) -> Choice {
+        if let saved = endpoints.endpoints[stage] { return .server(url: saved.url, model: saved.model) }
+        if stage == .asr { return .speech(settings.speechModel, fast: settings.speechModel == .qwen && settings.speechSpeed == .fast) }
+        return .builtIn
+    }
+
+    private func choose(_ choice: Choice, for stage: Stage) {
+        guard choice != current(stage) else { return }
+        switch choice {
+        case .another:
+            editing = stage
+        case .builtIn:
+            endpoints.clear(stage)
+        case .speech(let model, let fast):
+            if endpoints.endpoints[.asr] != nil { endpoints.clear(.asr) }
+            settings.speechSpeed = fast ? .fast : .accurate
+            settings.speechModel = model
+        case .server(let url, let model):
+            // Only servers on this Mac are offered here; one elsewhere goes through the sheet's consent.
+            _ = endpoints.set(stage, url: url, model: model, key: "", consent: false)
+        }
+    }
+
+    /// What the choices above mean, and what is waiting.
+    @ViewBuilder private var notes: some View {
+        Text(tr("Each stage runs on this Mac unless you choose another server: your own, or a paid cloud model (any OpenAI-compatible server). Only that stage's input leaves this Mac. The Cohere speech models are smaller and faster but make more mistakes in Chinese; the README compares them.",
+                "除非你选择其他服务器（你自己的，或付费云端模型：任何兼容 OpenAI 的服务器），每个阶段都在本机运行。只有该阶段的输入会离开本机。Cohere 语音模型更小、更快，但中文错误更多；README 中有对比。"))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        if supervisor.sessionRunning {
+            Text(tr("Stop dictating to switch the speech model.", "停止听写后才能切换语音模型。"))
                 .font(.caption)
-                .foregroundStyle(.secondary)
-            if supervisor.sessionRunning {
-                Text(tr("Stop dictating to switch models.", "停止听写后才能切换模型。"))
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
+                .foregroundStyle(.orange)
+        }
+        if StageEndpoints.translationWaitsForTheLocalTextModel(endpoints.endpoints),
+           supervisor.states[.llm] == .notDownloaded {
+            Text(tr("Translation runs on this Mac's text model, which isn't downloaded. Choose the built-in text model and download it, or choose another server for translation.",
+                    "翻译使用本机的文本模型，但它尚未下载。请选择内置文本模型并下载，或为翻译选择其他服务器。"))
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+        if supervisor.state == .external {
+            Text(tr("The host on port \(HostSupervisor.Service.host.port) wasn't started by this app, so it keeps the settings it was started with.",
+                    "\(HostSupervisor.Service.host.port) 端口上的 Host 不是本应用启动的，所以它保留自己启动时的设置。"))
+                .font(.caption)
+                .foregroundStyle(.orange)
         }
     }
 
     /// The text model's server off this Mac, when removing the local text
     /// model would leave translation, kept on this Mac, without a model.
-    private func translationServer(removing service: HostSupervisor.Service) -> String? {
-        guard service == .llm, StageEndpoints.translationWaitsForTheLocalTextModel(endpoints.endpoints),
+    private func translationServer(removing model: HostSupervisor.DownloadedModel) -> String? {
+        guard model.service == .llm, StageEndpoints.translationWaitsForTheLocalTextModel(endpoints.endpoints),
               let url = endpoints.endpoints[.llm]?.url else { return nil }
         return URLComponents(string: url)?.host
     }
 
-    private func remove(_ service: HostSupervisor.Service) {
+    private func remove(_ model: HostSupervisor.DownloadedModel) {
         Task {
-            let bytes = await supervisor.remove(service)
+            let bytes = await supervisor.remove(model)
+            sizes[model.folder] = nil
             freed = bytes > 0 ? tr("Removed; \(gigabytes(bytes)) freed.", "已删除，释放了 \(gigabytes(bytes))。") : nil
         }
     }
 
-    /// A model the user downloads: its state, and Download, its progress or Try Again.
-    @ViewBuilder private func modelRow(_ service: HostSupervisor.Service, name: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                switch supervisor.states[service] {
-                case .downloading:
-                    Button(tr("Cancel", "取消")) { supervisor.cancelDownload(service) }
-                case .failed where supervisor.canDownload(service):
-                    Button(tr("Try Again", "重试")) { supervisor.download(service) }
-                case _ where supervisor.canDownload(service):
-                    Button(tr("Download", "下载")) { supervisor.download(service) }
-                case .starting:
-                    Text(tr("Loading…", "加载中…")).font(.caption).foregroundStyle(.secondary)
-                case .running, .external:
-                    Label(tr("Ready", "已就绪"), systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                default:
-                    EmptyView()
-                }
-                if supervisor.canRemove(service) {
-                    Button(tr("Remove…", "删除…")) { removing = service }
-                }
+    /// Download, its progress or Try Again, Loading or Ready, for the model `service` runs.
+    @ViewBuilder private func state(of service: HostSupervisor.Service) -> some View {
+        switch supervisor.states[service] {
+        case .downloading:
+            Button(tr("Cancel", "取消")) { supervisor.cancelDownload(service) }
+        case .failed where supervisor.canDownload(service):
+            Button(tr("Try Again", "重试")) { supervisor.download(service) }
+        case _ where supervisor.canDownload(service):
+            Button(tr("Download", "下载")) { supervisor.download(service) }
+        case .starting:
+            Text(tr("Loading…", "加载中…")).font(.caption).foregroundStyle(.secondary)
+        case .running, .external:
+            Label(tr("Ready", "已就绪"), systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private func progress(of service: HostSupervisor.Service) -> some View {
+        if supervisor.states[service] == .downloading {
+            let transfer = supervisor.downloads[service] ?? .init()
+            if transfer.total > 0 {
+                ProgressView(value: Double(transfer.done), total: Double(transfer.total))
+                Text(gigabytes(transfer.done) + " / " + gigabytes(transfer.total))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } else {
+                ProgressView().progressViewStyle(.linear)
+                Text(tr("Starting the download…", "正在开始下载…")).font(.caption).foregroundStyle(.secondary)
             }
-            if supervisor.states[service] == .downloading {
-                let transfer = supervisor.downloads[service] ?? .init()
-                if transfer.total > 0 {
-                    ProgressView(value: Double(transfer.done), total: Double(transfer.total))
-                    Text(gigabytes(transfer.done) + " / " + gigabytes(transfer.total))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                } else {
-                    ProgressView().progressViewStyle(.linear)
-                    Text(tr("Starting the download…", "正在开始下载…")).font(.caption).foregroundStyle(.secondary)
-                }
-            } else if case .failed(let why) = supervisor.states[service] {
-                Text(why).font(.caption).foregroundStyle(.red)
-            }
+        } else if case .failed(let why) = supervisor.states[service] {
+            Text(why).font(.caption).foregroundStyle(.red)
         }
     }
 
@@ -244,37 +303,37 @@ struct ModelsView: View {
         String(format: "%.1f GB", Double(bytes) / 1e9)
     }
 
-    /// Installing the fast speech model, when this Mac doesn't have it yet.
+    /// The fast speech model, when chosen: Download for the speech model it is
+    /// built from, Install, or why it isn't answering yet.
     @ViewBuilder private var fastModel: some View {
-        if supervisor.states[.asrFast] == .installing {
+        if supervisor.states[.asr] == .notDownloaded || supervisor.states[.asr] == .downloading {
+            HStack {
+                Text(tr("The fast model is built from Qwen3-ASR 1.7B: download that first.", "快速模型由 Qwen3-ASR 1.7B 构建：请先下载它。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                state(of: .asr)
+            }
+            progress(of: .asr)
+        } else if supervisor.states[.asrFast] == .installing {
             HStack {
                 ProgressView().controlSize(.small)
-                Text(tr("Installing the fast speech model, about a minute…",
-                        "正在安装快速语音模型，约需一分钟…"))
+                Text(tr("Installing the fast speech model, about a minute…", "正在安装快速语音模型，约需一分钟…"))
                     .font(.caption)
             }
         } else if supervisor.canInstallFastModel {
             HStack {
-                Text(tr("The fast speech model isn't installed. It is built on this Mac from the speech model, without downloading anything, and takes 2.1 GB.",
-                        "快速语音模型尚未安装。它由语音模型在本机构建，不用下载，占用 2.1 GB。"))
+                Text(tr("The fast model is built on this Mac from the speech model, without downloading anything, and takes 2.1 GB.",
+                        "快速模型由语音模型在本机构建，不用下载，占用 2.1 GB。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(tr("Install Fast Model", "安装快速模型")) { supervisor.installFastModel() }
+                Button(tr("Install", "安装")) { supervisor.installFastModel() }
             }
-        } else if case .failed(let why) = supervisor.states[.asrFast] {
-            Text(tr("Fast speech model: ", "快速语音模型：") + why)
+        } else if !host.fastAvailable && supervisor.states[.asrFast] != .starting {
+            Text(tr("The fast speech model isn't answering, so Accurate is used for now.", "快速语音模型没有响应，所以暂时使用精确模式。"))
                 .font(.caption)
-                .foregroundStyle(.red)
-        }
-        if supervisor.canRemove(.asrFast) {
-            HStack {
-                Text(tr("The fast speech model is installed on this Mac.", "快速语音模型已安装在本机。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(tr("Remove…", "删除…")) { removing = .asrFast }
-            }
+                .foregroundStyle(.secondary)
         }
     }
 

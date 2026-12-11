@@ -46,10 +46,11 @@ macOS app 内置了主机和模型运行时（[vllm-metal](https://github.com/vl
 1. **下载**：从 Releases 下载 `OpenVoice-0.1.N-arm64.dmg`，打开后把 **OpenVoice** 拖到 **应用程序**。
 2. **打开 OpenVoice**：在完成公证之前，macOS 会在首次打开时拦截它。打开 系统设置 → 隐私与安全性，点击 **仍要打开**。
    然后在引导里允许麦克风、输入监控和辅助功能。
-3. **下载模型**：打开 OpenVoice 窗口的 **模型** 标签页，在 ASR 模型（4.7 GB）和 LLM 模型（2.3 GB）旁点击 **下载**。
-   每个模型下载完就会自动启动。想要更小、更快的语音模型，可先在 **语音模型** 中选择 Cohere Transcribe 2（2.6 GB）
-   或它的 Nano 版（0.57 GB）（见下方「选择语音模型」）。
-4. 可选：要更快的转写，在同一个标签页点击 **安装快速模型**
+3. **下载模型**：打开 OpenVoice 窗口的 **模型** 标签页，在语音识别（Qwen3-ASR，4.7 GB）和文本模型（Qwen3 4B，2.3 GB）
+   旁点击 **下载**。每个模型下载完就会自动启动。想要更小、更快的语音模型，可先在语音识别下拉菜单中选择
+   Cohere Transcribe 2（2.6 GB）或它的 Nano 版（0.57 GB）（见下方「选择语音模型」）。本机 Ollama 或 LM Studio
+   已提供的模型，也可以选作文本模型或翻译。
+4. 可选：要更快的转写，在语音识别下拉菜单中选择 **Qwen3-ASR 1.7B · 快速**，再点击 **安装**
    （约一分钟；在本机由语音模型生成，2.1 GB）。
 5. **轻按左 Option 键**，在任意 app 里说话：每句话会粘贴到光标处。再按一次或按 Esc 停止。
 
@@ -110,7 +111,7 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 “听”里程碑正在 macOS（Apple Silicon）上开发。目前 `main` 上已有：
 
 - **Personal Host**（`host/`）：流式 `/v1/listen`、口语清理、翻译、可追问的语音问答、本地知识库，以及执行前先确认的 MCP 工具。
-- **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及模型标签页：下载或删除模型，并选择每个阶段在哪里运行。某个阶段可以发送到你自己的服务器或付费云端模型（任何兼容 OpenAI 的服务器），但需你先同意发送的内容；API 密钥保存在钥匙串中（[cloud-provider](docs/subsystems/cloud-provider.md)）。
+- **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及模型标签页：每个阶段一个下拉菜单（内置模型、本机 Ollama 或 LM Studio 提供的模型，或其他服务器），旁边可下载，并可删除已下载的模型。某个阶段可以发送到你自己的服务器或付费云端模型（任何兼容 OpenAI 的服务器），但需你先同意发送的内容；API 密钥保存在钥匙串中（[cloud-provider](docs/subsystems/cloud-provider.md)）。
 - **发布构建**：GitHub Actions 构建磁盘映像；`main` 上每个通过 CI 的提交都会自动发布为正式版本并标记为 Latest。Pull Request 提交到 `dev`，再将 `main` 快进到 `dev`。首个版本 0.1.158 已发布。
 
 尚未完成：经过公证的构建和自动更新，以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 和 HarmonyOS 尚未开始。

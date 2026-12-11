@@ -93,6 +93,13 @@ function liveDemo(t) {
       </div>`;
 }
 
+const ICONS = {
+  keyboard: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/>',
+  sparkle: '<path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.5l-1.8-5-5.2-1.8 5.2-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/>',
+  shield: '<path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>',
+};
+
 const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 export function renderPage(lang, releases) {
@@ -126,6 +133,16 @@ export function renderPage(lang, releases) {
           <figcaption><h3>${s.title}</h3><p>${s.body}</p></figcaption>
         </figure>`,
     )
+    .join('');
+
+  const why = t.why
+    .map((w, i) => `
+        <li>
+          <span class="why-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS[w.icon]}</svg></span>
+          <span class="why-num" aria-hidden="true">0${i + 1}</span>
+          <h3>${w.problem}</h3>
+          <p>${w.answer}</p>
+        </li>`)
     .join('');
 
   const features = t.features.map((f) => `<li><h3>${f.title}</h3><p>${f.body}</p></li>`).join('');
@@ -232,6 +249,13 @@ export function renderPage(lang, releases) {
           <p>${fill(t.videoFallback, {src: videoSrc})}</p>
         </video>
       </div>
+    </div>
+  </section>
+
+  <section id="why" class="section why">
+    <div class="wrap">
+      <h2>${t.whyTitle}</h2>
+      <ul class="why-list">${why}</ul>
     </div>
   </section>
 

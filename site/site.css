@@ -167,6 +167,18 @@ pre code { background: none; padding: 0; }
 .foot-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .foot .brand small { color: var(--muted); font-weight: 400; font-size: 0.88rem; margin-left: 6px; }
 
+/* Why OpenVoice */
+.why-list { list-style: none; padding: 0; margin: 36px 0 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+.why-list li { position: relative; overflow: hidden; padding: 30px 30px 32px; border-radius: 20px; border: 1px solid var(--line);
+  background: radial-gradient(120% 140% at 0% 0%, rgb(79 70 229 / 0.12), transparent 55%), var(--card); }
+.why-icon { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; margin-bottom: 22px;
+  background: linear-gradient(135deg, rgb(79 70 229 / 0.25), rgb(6 182 212 / 0.2)); border: 1px solid rgb(255 255 255 / 0.08); }
+.why-icon svg { width: 22px; height: 22px; fill: none; stroke: var(--cyan-2); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.why-num { position: absolute; top: 18px; right: 24px; font-size: 3.2rem; font-weight: 800; line-height: 1; letter-spacing: -0.04em;
+  color: transparent; -webkit-text-stroke: 1px rgb(255 255 255 / 0.09); }
+.why-list h3 { font-size: clamp(1.3rem, 2.2vw, 1.6rem); font-weight: 720; }
+.why-list p { margin-top: 10px; font-size: 1.05rem; background: linear-gradient(100deg, var(--indigo-2), var(--cyan-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
 /* Live demo in the hero */
 .live { position: relative; width: min(640px, 100%); margin-top: 34px; text-align: left; padding: 18px 20px 20px; border-radius: 18px;
   background: rgb(21 25 36 / 0.72); border: 1px solid rgb(255 255 255 / 0.09); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
@@ -217,7 +229,7 @@ pre code { background: none; padding: 0; }
   .live-out { min-height: 5em; }
   .nav { display: none; }
   .tools { margin-left: auto; }
-  .shots, .docs { grid-template-columns: 1fr; }
+  .shots, .docs, .why-list { grid-template-columns: 1fr; }
   .roadmap { grid-template-columns: 1fr 1fr; }
   .install, .help { grid-template-columns: 1fr; }
   .hero { padding: 64px 0; }

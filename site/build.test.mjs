@@ -43,7 +43,7 @@ for (const lang of LANGS) {
     const html = renderPage(lang, parseReleases([release(183)]));
     assert.match(html, /href="https:\/\/example\.test\/OpenVoice-0\.1\.183-arm64\.dmg"/);
     assert.doesNotMatch(html, /\{\w+\}|undefined|\[object Object\]/);
-    for (const id of ['features', 'demo', 'models', 'install', 'releases', 'help']) assert.match(html, new RegExp(`id="${id}"`));
+    for (const id of ['why', 'features', 'demo', 'models', 'install', 'releases', 'help']) assert.match(html, new RegExp(`id="${id}"`));
   });
 
   test(`${lang}: without release data the button goes to the Releases page`, () => {

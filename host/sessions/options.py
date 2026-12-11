@@ -73,3 +73,10 @@ class RespondRequest(Fields):
     output_language: str = Field(default="", pattern=r"^([a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*)?$")
     history: list[Turn] = Field(default_factory=list, max_length=20)
     context: Context = Field(default_factory=Context)
+
+
+class SpeakRequest(Fields):
+    """Text to read aloud (Labs: speech output). A long answer is sent a paragraph at a time."""
+    text: str = Field(min_length=1, max_length=2000)
+    language: str = Field(default="auto", pattern=r"^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*$")  # the text's language
+    voice: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,64}$")  # the server's voice name, or empty for its default

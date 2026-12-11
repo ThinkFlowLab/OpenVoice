@@ -17,8 +17,9 @@ Three settings per stage, read when the host starts:
 | `llm` | `OPENVOICE_LLM_URL` | `OPENVOICE_LLM_MODEL` | `OPENVOICE_LLM_KEY` |
 | `mt` | `OPENVOICE_MT_URL` | `OPENVOICE_MT_MODEL` | `OPENVOICE_MT_KEY` (the `llm` key when `mt` uses the `llm` server) |
 | `embed` | `OPENVOICE_EMBED_URL` | `OPENVOICE_EMBED_MODEL` | `OPENVOICE_EMBED_KEY` |
+| `tts` (Labs) | `OPENVOICE_TTS_URL` | `OPENVOICE_TTS_MODEL` | `OPENVOICE_TTS_KEY` |
 
-- **The server** is the base URL, without `/v1`. The host adds the OpenAI-compatible routes `/v1/audio/transcriptions` (speech), `/v1/chat/completions` (text, translation) or `/v1/embeddings` (notes).
+- **The server** is the base URL, without `/v1`. The host adds the OpenAI-compatible routes `/v1/audio/transcriptions` (speech), `/v1/chat/completions` (text, translation), `/v1/embeddings` (notes) or `/v1/audio/speech` (speech output).
 - **The key** goes as `Authorization: Bearer <key>` to that stage's server and to no other. It is never logged and never returned by any route.
 - **No key without https.** A key for a server off this device needs an `https` URL; otherwise the host refuses to start. A server on this device (`127.0.0.1`, `localhost`, `::1`) may use `http`.
 - **Health.** `GET /v1/health` reports each stage's `local` (on this device or not) and `host` (the server's host name; never its path or key), so a client can show where each stage runs.
@@ -31,6 +32,7 @@ Three settings per stage, read when the host starts:
 | `llm` | The recognized text for clean-up and summaries. In respond mode: the request, the conversation history, any selected text, and the passages from the user's notes that match it. |
 | `mt` | The text to translate, and dictionary terms. |
 | `embed` | Note passages while indexing, and each request it looks up. |
+| `tts` | The text to read aloud: in respond mode, the answer, which can quote the user's notes. |
 
 ## Consent
 

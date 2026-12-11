@@ -10,7 +10,7 @@ Plain HTML and CSS from one Node script, with no dependencies:
 | `build.mjs` | Writes the site into a folder: both language pages, the root page, the assets |
 | `messages.mjs` | Every string, in both languages (the test checks they have the same keys) |
 | `site.css`, `site.js` | Styles; the script remembers the language and refreshes the download link |
-| `assets/` | The mark, the demo videos and their posters, and screenshots, per language |
+| `assets/` | The mark and icons, and the demo video and its poster per language |
 | `build.test.mjs` | `node --test site/` |
 
 The download button and the release notes come from the GitHub API when the site is built: the newest release
@@ -34,6 +34,6 @@ release, and when run by hand. Pull requests run the tests and a build only. Git
 
 ## Media
 
-The demo videos and screenshots come from the promo video (Chinese and English cuts): 1280 px H.264 with
+The demo videos come from the promo video (Chinese and English cuts): 1280 px H.264 with
 `+faststart`, about 3 MB each. Keep new media under a few MB; the repo carries every version of it.
 The docs themselves stay in `docs/` and the site links to them on GitHub.

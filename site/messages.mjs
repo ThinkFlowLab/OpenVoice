@@ -38,13 +38,6 @@ export const messages = {
       {icon: 'globe', problem: '语言不该是障碍。', answer: '用你的语言说，用另一种语言写。'},
       {icon: 'shield', problem: '隐私很重要。', answer: '你的声音和个人数据默认只留在你的设备上。'},
     ],
-    shotsTitle: '三种用法，一键开始',
-    shotsLead: '听写、翻译、Agent 各有一个快捷键，在设置里可以换成你顺手的键。',
-    shots: [
-      {img: 'dictation', title: '听写', body: '在任何 app 里按一下听写快捷键开始说话，每句话说完就贴到光标处。口头禅去掉，说错改口只留最后的版本，自动加标点。'},
-      {img: 'translation', title: '翻译', body: '按翻译快捷键，说你习惯的语言，插入另一种语言。翻译窗口里原文和译文并排，改了原文会重新翻译。'},
-      {img: 'agent', title: 'Agent', body: '按 Agent 快捷键提问，得到文字回答，能接着追问。先选中文字再按，它就处理这段文字：改短、改正式、翻成英文。'},
-    ],
     featuresTitle: '功能',
     featuresLead: '现在可用的是第一个里程碑 Listen（语音输入法），先在 macOS 上。',
     features: [
@@ -159,13 +152,6 @@ export const messages = {
       {icon: 'sparkle', problem: 'Speech can be messy.', answer: 'Turn unstructured thoughts into polished text.'},
       {icon: 'globe', problem: 'Language shouldn’t be a barrier.', answer: 'Speak in your language and write in another.'},
       {icon: 'shield', problem: 'Privacy matters.', answer: 'Keep your voice and personal data on your device by default.'},
-    ],
-    shotsTitle: 'Three ways to use it, one key each',
-    shotsLead: 'Dictate, Translate and Agent each have a hotkey, and you can change any of them in Settings.',
-    shots: [
-      {img: 'dictation', title: 'Dictate', body: 'Tap the Dictate hotkey in any app and speak: each sentence is pasted at the cursor. Filler words go, only the last version of a self-correction stays, and punctuation is added.'},
-      {img: 'translation', title: 'Translate', body: 'Tap the Translate hotkey, speak your own language, and insert another. The Translate window shows each sentence next to its translation; edit the source and it translates again.'},
-      {img: 'agent', title: 'Agent', body: 'Tap the Agent hotkey and ask a question by voice and get a text answer, with follow-ups. Select text first, and Agent works on it: shorter, more formal, in English.'},
     ],
     featuresTitle: 'Features',
     featuresLead: 'Available now: Listen, the first milestone (a voice input method), on macOS first.',

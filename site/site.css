@@ -95,19 +95,12 @@ kbd { font-size: 0.85em; background: #1c2130; border: 1px solid #2f3647; border-
 .section { padding: 88px 0; border-top: 1px solid rgb(255 255 255 / 0.05); }
 .section:nth-of-type(odd) { background: var(--bg-2); }
 .section h2 { font-size: clamp(1.7rem, 3.2vw, 2.4rem); font-weight: 720; }
-.section h2.spaced { margin-top: 96px; }
 .sub { color: var(--muted); margin-top: 10px; max-width: 46em; }
 .sub.small { margin-top: 18px; }
 
 .video { margin-top: 32px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); background: #000; box-shadow: 0 30px 80px -30px rgb(79 70 229 / 0.45); }
 .video video { width: 100%; aspect-ratio: 16 / 9; }
 
-.shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 32px; }
-.shot { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.shot img { aspect-ratio: 16 / 9; object-fit: cover; width: 100%; }
-.shot figcaption { padding: 18px 20px 22px; }
-.shot h3 { font-size: 1.15rem; margin-bottom: 6px; }
-.shot p { color: var(--muted); font-size: 0.95rem; }
 
 .features { list-style: none; padding: 0; margin: 32px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
 .features li { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
@@ -219,7 +212,6 @@ pre code { background: none; padding: 0; }
   background: radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), rgb(99 102 241 / 0.16), transparent 70%); }
 .lit:hover::after { opacity: 1; }
 .lit:hover { border-color: #39425a; }
-.shot.lit::after { z-index: 1; background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), rgb(103 232 249 / 0.10), transparent 70%); }
 .btn.primary { position: relative; overflow: hidden; }
 .btn.primary::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.28) 50%, transparent 70%); transform: translateX(-120%); animation: shine 5s ease-in-out 1.5s infinite; }
 @keyframes shine { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
@@ -229,7 +221,7 @@ pre code { background: none; padding: 0; }
   .live-out { min-height: 5em; }
   .nav { display: none; }
   .tools { margin-left: auto; }
-  .shots, .docs, .why-list { grid-template-columns: 1fr; }
+  .docs, .why-list { grid-template-columns: 1fr; }
   .roadmap { grid-template-columns: 1fr 1fr; }
   .install, .help { grid-template-columns: 1fr; }
   .hero { padding: 64px 0; }

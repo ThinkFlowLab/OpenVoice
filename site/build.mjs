@@ -125,16 +125,6 @@ export function renderPage(lang, releases) {
           <span><strong>${t.download}</strong><small data-download-sub>${t.downloadSub}${latest ? ` · v${esc(latest.version)} · ${gb(latest.dmg.size)}` : ''}</small></span>
         </a>`;
 
-  const shots = t.shots
-    .map(
-      (s) => `
-        <figure class="shot">
-          <img src="../assets/${lang === 'en' ? 'en' : 'zh'}/${s.img}.jpg" alt="${esc(s.title)}" loading="lazy" width="1440" height="810">
-          <figcaption><h3>${s.title}</h3><p>${s.body}</p></figcaption>
-        </figure>`,
-    )
-    .join('');
-
   const why = t.why
     .map((w, i) => `
         <li>
@@ -261,12 +251,7 @@ export function renderPage(lang, releases) {
 
   <section id="features" class="section">
     <div class="wrap">
-      <h2>${t.shotsTitle}</h2>
-      <p class="sub">${t.shotsLead}</p>
-      <div class="shots">${shots}</div>
-    </div>
-    <div class="wrap">
-      <h2 class="spaced">${t.featuresTitle}</h2>
+      <h2>${t.featuresTitle}</h2>
       <p class="sub">${t.featuresLead}</p>
       <ul class="features">${features}</ul>
       <h3 class="roadmap-title">${t.roadmapTitle}</h3>

@@ -1,11 +1,12 @@
 # .github/workflows/ci.yml
-# Every job runs on every PR (about a minute in all), so all three can be required checks on main.
+# Every job runs on every PR (about a minute in all), so all of them can be required checks on main. The macOS
+# app job runs only when the app changed; a job skipped by its `if` counts as passed for a required check.
 name: CI
 on:
   pull_request:
   merge_group:
   push:
-    branches: [main]
+    branches: [main, dev]
 permissions:
   contents: read
 concurrency:
@@ -105,3 +106,64 @@ jobs:
         with:
           args: --offline --no-progress --include-fragments './**/*.md'
           fail: true
+
+  # Whether the macOS app changed: its build and tests need a Mac, so they run only then.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Changed files
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            merge_group) base="$GROUP_BASE" ;;
+            *) base="$BEFORE" ;;
+          esac
+          # No base to compare with (a new branch, or history rewritten): build the app.
+          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "No base commit to compare with; the app job runs"
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The app's sources, tests and package, and this workflow; not its README.
+          changed="$(git diff --name-only "$base" HEAD -- apps/macos .github/workflows/ci.yml ':(exclude,glob)apps/macos/**/*.md')"
+          if [[ -n "$changed" ]]; then
+            echo "$changed"
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The macOS app didn't change; the app job is skipped"
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Builds the macOS app and runs its tests (about 2 minutes). The disk image is built only for a release
+  # (macos-release.yml): it takes about 30 minutes.
+  app:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    # macOS 27 with Xcode 27, as the release build: from the macOS 27 SDK on, SwiftUI's @State is a macro whose
+    # plugin ships with Xcode.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test

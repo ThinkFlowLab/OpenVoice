@@ -163,6 +163,13 @@ without a relaunch, except Input Monitoring: macOS applies it only once
 OpenVoice reopens, so the walkthrough offers **Reopen OpenVoice**. While one is missing, the menu says which and opens the
 walkthrough.
 
+**Continue** then shows **Get started**: Download beside the speech and
+text models, with their progress and Ready once loaded; what the three
+hotkeys do (or, with hotkeys off, where to start a mode instead); and,
+once the microphone and Accessibility are allowed, a box to click into and
+dictate once, to see the text arrive. A build without the bundled runtime
+says it can't download models instead of showing them.
+
 | Permission | What for |
 | --- | --- |
 | Microphone | Streaming your voice to the host |

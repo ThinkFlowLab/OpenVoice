@@ -36,6 +36,12 @@ final class AgentChat: ObservableObject {
     @Published private(set) var isThinking = false
     /// From the hotkey tap that starts a session until it ends.
     @Published private(set) var isListening = false
+    /// A typed question is being answered.
+    @Published private(set) var isAsking = false
+    /// The question box's text: typed, or spoken to review before asking.
+    @Published var draftText = ""
+    /// Counts the spoken words put into the box, so the view focuses it.
+    @Published private(set) var draftFilled = 0
     /// An action waiting for the user's OK: its id and what it does.
     @Published private(set) var pendingAction: (id: String, label: String)?
     /// Sends the user's answer to `pendingAction`; set by DictationController.
@@ -45,8 +51,12 @@ final class AgentChat: ObservableObject {
     /// Puts the answer in place of the selection; set by DictationController.
     /// Returns what happened, to show under the answer.
     var onReplace: ((String) async -> String)?
+    /// Starts or stops a spoken Agent session, as the Agent hotkey does;
+    /// set by DictationController.
+    var onMicrophone: (() -> Void)?
 
     private var window: NSWindow?
+    private var asking: Task<Void, Never>?
 
     private init() {}
 
@@ -63,11 +73,79 @@ final class AgentChat: ObservableObject {
         }
     }
 
+    /// Whether a question can be typed: not while one is heard or answered.
+    var canAsk: Bool { !isListening && !isAsking }
+
     func sessionDidStart() {
+        stopAsking()
         // Only the latest selection can still be there to replace.
         for index in turns.indices { turns[index].replaceable = false }
         show()
         isListening = true
+        resetDraft()
+    }
+
+    /// Asks a typed question, after the conversation so far, the same way a
+    /// spoken one is: the answer streams in, and an action waits for Allow.
+    func ask(_ text: String) {
+        let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, canAsk else { return }
+        let supervisor = HostSupervisor.shared
+        guard supervisor.hostIsUsable else {
+            add(question: question, answer: tr("Failed: ", "失败：") + (supervisor.state == .starting
+                ? tr("the host is still starting; try again in a moment.", "主机还在启动，请稍后再试。")
+                : tr("the host isn't running: see Settings → Host.", "主机没有运行：见「设置 → 主机」。")), failed: true)
+            return
+        }
+        // Only the text model answers a typed question.
+        if let wait = HostSupervisor.wait(for: [.llm], in: supervisor.states) {
+            add(question: question, answer: tr("Failed: ", "失败：") + DictationController.describe(wait), failed: true)
+            return
+        }
+        let history = self.history
+        resetDraft()
+        liveQuestion = question
+        isThinking = true
+        isAsking = true
+        asking = Task { [weak self] in
+            for await event in HostRespond.ask(question, history: history, hostBaseURL: AppSettings.hostURL) {
+                guard let self, !Task.isCancelled else { return }
+                switch event {
+                case .delta(let text):
+                    answerDelta(text)
+                case .confirm(let id, let label):
+                    askForOK(id: id, label: label)
+                case .final(let text, let notes):
+                    let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let shown = answer.isEmpty ? tr("(No answer.)", "（没有回答。）") : answer
+                    add(question: question, answer: shown, failed: answer.isEmpty, notes: notes)
+                    History.shared.add(question, mode: .respond, answer: shown)
+                case .failed(let message):
+                    add(question: question, answer: tr("Failed: ", "失败：") + message, failed: true)
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            isAsking = false
+            asking = nil
+        }
+    }
+
+    /// Adds a spoken question to the box, after anything already there, and
+    /// brings the window forward to check it: Return asks it, Esc clears it.
+    func addToDraft(_ text: String) {
+        liveQuestion = ""
+        guard !text.isEmpty else { return }
+        draftText = draftText.isEmpty ? text : draftText + " " + text
+        draftFilled += 1
+        open()
+    }
+
+    /// Stops a typed question being answered, and drops it.
+    private func stopAsking() {
+        guard let asking else { return }
+        asking.cancel()
+        self.asking = nil
+        isAsking = false
         resetDraft()
     }
 
@@ -88,7 +166,11 @@ final class AgentChat: ObservableObject {
     func answer(approve: Bool) {
         guard let id = pendingAction?.id else { return }
         pendingAction = nil
-        onConfirm?(id, approve)
+        if isAsking {
+            Task { await HostRespond.confirm(id: id, approve: approve, hostBaseURL: AppSettings.hostURL) }
+        } else {
+            onConfirm?(id, approve)
+        }
     }
     func thinking() { isThinking = true }
     func answerDelta(_ text: String) { liveAnswer += text }
@@ -111,6 +193,7 @@ final class AgentChat: ObservableObject {
 
     /// During a session the host also forgets: `onClear` sends it `reset`.
     func clear() {
+        stopAsking()
         turns = []
         onClear?()
     }
@@ -140,5 +223,12 @@ final class AgentChat: ObservableObject {
             self.window = window
         }
         window?.orderFrontRegardless()
+    }
+
+    /// Shows the window from the menu, ready to type a question into.
+    func open() {
+        show()
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
     }
 }

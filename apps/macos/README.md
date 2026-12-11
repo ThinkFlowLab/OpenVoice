@@ -162,7 +162,8 @@ macOS would attribute its permission checks to the terminal.
 
 `swift build` and `swift run` work too, for a quick compile, but give a bare
 executable: it shows a Dock icon and its permission prompts go to the
-terminal.
+terminal. CI runs `swift build` and `swift test` on every pull request that
+changes the app (`.github/workflows/ci.yml`, job `app`, about 2 minutes).
 
 ## Release
 

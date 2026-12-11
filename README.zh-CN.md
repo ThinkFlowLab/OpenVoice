@@ -96,7 +96,7 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 
 - **Personal Host**（`host/`）：流式 `/v1/listen`、口语清理、翻译、可追问的语音问答、本地知识库，以及执行前先确认的 MCP 工具。
 - **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及模型标签页：下载或删除模型，并选择每个阶段在哪里运行。某个阶段可以发送到你自己的服务器或付费云端模型（任何兼容 OpenAI 的服务器），但需你先同意发送的内容；API 密钥保存在钥匙串中（[cloud-provider](docs/subsystems/cloud-provider.md)）。
-- **发布构建**：GitHub Actions 构建磁盘映像，打标签的构建会生成预发布草稿。首个版本 0.1.158 已发布。
+- **发布构建**：GitHub Actions 构建磁盘映像；`main` 上每个通过 CI 的提交都会自动发布为正式版本并标记为 Latest。Pull Request 提交到 `dev`，再将 `main` 快进到 `dev`。首个版本 0.1.158 已发布。
 
 尚未完成：经过公证的构建和自动更新，以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 和 HarmonyOS 尚未开始。
 
@@ -217,7 +217,7 @@ OpenVoice 持续发布：`main` 上每个通过 CI 的提交都会成为一个�
 
 ## 参与贡献
 
-在 [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues) 中报告问题或提出建议，请使用问题报告或功能建议模板。代码或文档修改请通过 Pull Request 提交：每个 PR 需要包含什么、如何评审，见 [docs/code-standards.md](docs/code-standards.md)。修改 `README.md` 的 PR 必须同时修改 `README.zh-CN.md`（CI 会检查）。
+在 [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues) 中报告问题或提出建议，请使用问题报告或功能建议模板。代码或文档修改请向默认分支 `dev` 提交 Pull Request：每个 PR 需要包含什么、如何评审，见 [docs/code-standards.md](docs/code-standards.md)。修改 `README.md` 的 PR 必须同时修改 `README.zh-CN.md`（CI 会检查）。
 
 ## 许可证
 

@@ -3,10 +3,22 @@
 # release-verify.sh. Version 0.1.N, N the number of commits up to the commit
 # built, as on a Mac.
 #
+# - Every commit on main that passes CI: once CI's push run on main succeeds,
+#   a published release macos-v0.1.N of that commit (the release job creates
+#   the tag). Pull requests go to dev, and a fast-forward of main to dev is
+#   one release, of its head.
+# - A run by hand on main with "publish": the same, for main's head, to redo
+#   a release that failed.
 # - A tag macos-v0.1.N: a draft pre-release with the disk image and its
 #   SHA-256. The tag must name the version of the commit it points at.
-# - A pull request that changes the release path, or a run by hand: the disk
-#   image is an artifact of the run, kept 14 days.
+# - A run by hand without "publish", on any branch (one that changes the
+#   release scripts, say): the disk image is an artifact of the run, kept 14
+#   days. Pull requests don't run this workflow: it takes about 30 minutes.
+#
+# A release counts only with both its files on it, and the Latest mark is
+# always on the highest version. A published release that fails is said on
+# one open issue ("macOS release failed"), closed by the next one that goes
+# out.
 #
 # Not notarized yet: macOS blocks the downloaded app on first open (System
 # Settings → Privacy & Security → Open Anyway).
@@ -15,22 +27,110 @@ name: macOS release
 on:
   push:
     tags: ["macos-v*"]
-  pull_request:
-    paths:
-      - ".github/workflows/macos-release.yml"
-      - "apps/macos/scripts/**"
-      - "apps/macos/Package.swift"
+  # CI finished on main. A workflow_run run uses the workflow file of the default branch (dev); the plan job
+  # checks out the commit CI ran on.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish main's head as a release (when it has no release yet and CI passed); run on main"
+        type: boolean
+        default: false
 
 concurrency:
-  group: macos-release-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Publishing runs (after CI on main, or by hand) one at a time and are never cancelled: two would race for
+  # the same tag. Other runs, one per branch or tag.
+  group: macos-release-${{ (github.event_name == 'workflow_run' || inputs.publish) && 'publish' || github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
+env:
+  ISSUE_TITLE: macOS release failed
+
 jobs:
+  plan:
+    # What to build, and whether to publish it. mode: publish, tag
+    # (draft pre-release), artifact (no release), or none.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # After CI, the commit CI ran on; otherwise the event's own.
+          ref: ${{ github.event.workflow_run.head_sha || '' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PUBLISH: ${{ inputs.publish }}
+          CI_EVENT: ${{ github.event.workflow_run.event }}
+          CI_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          version="0.1.$(git rev-list --count HEAD)"
+          [[ "$version" =~ ^0\.1\.[0-9]+$ ]] || { echo "::error::bad version: $version"; exit 1; }
+          {
+            echo "sha=$sha"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+          done_with() { echo "mode=$1" >> "$GITHUB_OUTPUT"; exit 0; }
+          skip() { echo "::notice::No release: $1"; done_with none; }
+
+          case "$EVENT" in
+            workflow_run)
+              # CI's push run on main only: a pull request from a fork's branch named main is not main.
+              [[ "$CI_EVENT" == push && "$CI_BRANCH" == main ]] || skip "CI ran for $CI_EVENT on $CI_BRANCH, not a push to main"
+              [[ "$CI_CONCLUSION" == success ]] || skip "CI on main ended '$CI_CONCLUSION' for ${sha:0:8}" ;;
+            workflow_dispatch)
+              [[ "$PUBLISH" == true ]] || done_with artifact
+              [[ "$GITHUB_REF" == refs/heads/main ]] || skip "a release is made from main only, not $GITHUB_REF" ;;
+            push) done_with tag ;;
+            *) done_with artifact ;;
+          esac
+          # The commit is on main: main's head, or (after CI) a commit main has since moved past.
+          if ! git merge-base --is-ancestor "$sha" refs/remotes/origin/main; then
+            skip "${sha:0:8} is not on main"
+          fi
+          # Releases can also be made by tag, from another place: never a version or a commit twice.
+          if git rev-parse -q --verify "refs/tags/macos-v$version" > /dev/null; then
+            skip "macos-v$version already exists: main has nothing new"
+          fi
+          if tagged="$(git tag -l 'macos-v*' --points-at "$sha")" && [[ -n "$tagged" ]]; then
+            skip "${sha:0:8} is already released as $tagged"
+          fi
+          # A green CI push run on this very commit; a cancelled one is not a pass.
+          ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push" \
+            -q '.workflow_runs[0] | "\(.status)/\(.conclusion)"')"
+          if [[ "$ci" != completed/success ]]; then
+            skip "CI on ${sha:0:8} is '$ci', not completed/success"
+          fi
+          previous="$(git tag -l 'macos-v*' --sort=-v:refname | head -n 1)"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version from $sha (previous: ${previous:-none})"
+          done_with publish
+
   build:
+    needs: plan
+    if: needs.plan.outputs.mode != 'none'
     # macOS 27 with Xcode 27: from the macOS 27 SDK on, SwiftUI's @State is a macro whose plugin ships with Xcode.
     runs-on: xcode-27
     timeout-minutes: 90
@@ -38,7 +138,7 @@ jobs:
     permissions:
       contents: read
     env:
-      IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/macos-v') }}
+      MODE: ${{ needs.plan.outputs.mode }}
     outputs:
       version: ${{ steps.version.outputs.version }}
     defaults:
@@ -47,6 +147,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # A publish builds the commit the plan checked; anything else, the event's own.
+          ref: ${{ needs.plan.outputs.mode == 'publish' && needs.plan.outputs.sha || '' }}
           # The version counts the commits up to HEAD.
           fetch-depth: 0
           persist-credentials: false
@@ -64,7 +166,7 @@ jobs:
         run: |
           set -euo pipefail
           version="0.1.$(git rev-list --count HEAD)"
-          if [[ "$IS_RELEASE" == "true" && "$GITHUB_REF_NAME" != "macos-v$version" ]]; then
+          if [[ "$MODE" == tag && "$GITHUB_REF_NAME" != "macos-v$version" ]]; then
             echo "::error::$GITHUB_REF_NAME points at a commit of version $version: tag it macos-v$version"
             exit 1
           fi
@@ -105,26 +207,34 @@ jobs:
           compression-level: 0
 
   release:
-    # Only a tag publishes, and only this job, which runs no build code, can write.
-    if: startsWith(github.ref, 'refs/tags/macos-v')
-    needs: build
+    # Only a tag or a publish run releases, and only this job, which runs no build code, can write.
+    needs: [plan, build]
+    if: needs.plan.outputs.mode == 'publish' || needs.plan.outputs.mode == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     env:
+      GH_TOKEN: ${{ github.token }}
+      MODE: ${{ needs.plan.outputs.mode }}
       VERSION: ${{ needs.build.outputs.version }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+      # The disk image and its SHA-256: a release with fewer is not out.
+      ASSETS: 2
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: OpenVoice-macos
           path: artifacts
 
-      - name: Create the draft pre-release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Create the release
         run: |
           set -euo pipefail
+          newest() {
+            gh release list -R "$GITHUB_REPOSITORY" -L 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' |
+              { grep -E '^macos-v[0-9]+(\.[0-9]+)*$' || true; } | sort -V | tail -n 1
+          }
           (cd artifacts && sha256sum -c ./*.sha256)
           notes="$RUNNER_TEMP/release-notes.md"
           cat > "$notes" <<NOTES
@@ -145,7 +255,86 @@ jobs:
 
           ### Build
 
-          - Built from $GITHUB_SHA by the macOS release workflow. The SHA-256 checksum is attached.
+          - Built from $SHA by the macOS release workflow. The SHA-256 checksum is attached.
           NOTES
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag \
+          if [[ "$MODE" == tag ]]; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag \
+              --title "OpenVoice for macOS $VERSION" --notes-file "$notes" artifacts/*
+            exit 0
+          fi
+          tag="macos-v$VERSION"
+          # GitHub gives the Latest mark to the release published last unless told otherwise; it belongs
+          # to the highest version, which a rerun of an older release isn't.
+          top="$(newest)"
+          if [[ -z "$top" || "$(printf '%s\n%s\n' "$top" "$tag" | sort -V | tail -n 1)" == "$tag" ]]; then
+            latest=true
+          else
+            latest=false
+            echo "$top is newer: $tag goes out without the Latest mark"
+          fi
+          # The pull requests merged since the last release follow the install notes.
+          changes=(--generate-notes)
+          if [[ -n "$PREVIOUS" ]]; then changes+=(--notes-start-tag "$PREVIOUS"); fi
+          # The tag is created here, on the commit CI passed; a tag made with this job's token starts no other run.
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SHA" --latest="$latest" "${changes[@]}" \
             --title "OpenVoice for macOS $VERSION" --notes-file "$notes" artifacts/*
+
+      - name: Check the release
+        if: needs.plan.outputs.mode == 'publish'
+        run: |
+          set -euo pipefail
+          tag="macos-v$VERSION"
+          n="$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets -q '.assets | length')"
+          echo "$tag has $n of $ASSETS files"
+          [[ "$n" -ge "$ASSETS" ]] || { echo "::error::$tag has $n of $ASSETS files"; exit 1; }
+          # Two releases going out at once can each decide before the other is out: the mark goes to the highest.
+          top="$(gh release list -R "$GITHUB_REPOSITORY" -L 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' |
+            { grep -E '^macos-v[0-9]+(\.[0-9]+)*$' || true; } | sort -V | tail -n 1)"
+          now="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name 2>/dev/null || true)"
+          if [[ -n "$top" && "$now" != "$top" ]]; then
+            echo "Latest was ${now:-none}: giving the mark to $top"
+            gh release edit "$top" -R "$GITHUB_REPOSITORY" --latest > /dev/null
+          fi
+
+  report:
+    # A publish that fails is said on one open issue, and the next one that goes out closes it.
+    needs: [plan, build, release]
+    if: always() && (inputs.publish || github.event_name == 'workflow_run')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MODE: ${{ needs.plan.outputs.mode }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      PLAN: ${{ needs.plan.result }}
+      BUILD: ${{ needs.build.result }}
+      RELEASE: ${{ needs.release.result }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Say how the release went
+        run: |
+          set -uo pipefail
+          n="$(gh issue list --state open --search "\"$ISSUE_TITLE\" in:title" --json number,title \
+            -q ".[] | select(.title == \"$ISSUE_TITLE\") | .number" | head -n 1)" || n=""
+          if [[ "$PLAN" == success && "$MODE" == none ]]; then
+            echo "No release planned; nothing to say"
+            exit 0
+          fi
+          if [[ "$PLAN" == success && "$BUILD" == success && "$RELEASE" == success ]]; then
+            echo "macos-v$VERSION is out"
+            if [[ -n "$n" ]]; then
+              gh issue close "$n" --comment "macos-v$VERSION is out ($RUN)." || echo "::warning::could not close #$n"
+            fi
+            exit 0
+          fi
+          msg="The macOS release of ${VERSION:-main} (${SHA:0:8}) failed: plan $PLAN, build $BUILD, release $RELEASE. See $RUN. Once it's fixed, run the macOS release workflow by hand on main with \"publish\", or fast-forward main to a fixed dev; the next release that goes out closes this issue."
+          if [[ -n "$n" ]]; then
+            gh issue comment "$n" --body "$msg" || echo "::warning::could not comment on #$n: $msg"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$msg" || echo "::warning::could not file an issue: $msg"
+          fi
+          exit 1

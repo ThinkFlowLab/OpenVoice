@@ -34,6 +34,9 @@ final class DictationController: ObservableObject {
     private let injector = TextInjector()
     private let overlay = OverlayWindowController.shared
     private let chat = AgentChat.shared
+    private let translations = TranslateLog.shared
+    /// The language this Translate session translates into.
+    private var targetLanguage = ""
     private var hotkeys: [HotkeyMonitor] = []
     private var escape: EscapeKeyMonitor?
     private var session: HostListenSession?
@@ -48,6 +51,7 @@ final class DictationController: ObservableObject {
     private var replaceTarget: SelectionTarget?
     private var timer: Task<Void, Never>?
     private var hotkeyChange: AnyCancellable?
+    private var hotkeysOnOff: AnyCancellable?
     private var inputMonitoringChange: AnyCancellable?
 
     init() {
@@ -70,6 +74,9 @@ final class DictationController: ObservableObject {
             // @Published fires before the property changes: read it after.
             DispatchQueue.main.async { self?.watchKeys() }
         }
+        hotkeysOnOff = settings.$useHotkeys.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.watchKeys() }
+        }
         // So does Input Monitoring: monitors made before it was granted
         // see nothing until they are made again.
         Task { await HostStatus.shared.refresh() }
@@ -81,8 +88,10 @@ final class DictationController: ObservableObject {
     private func watchKeys() {
         hotkeys.forEach { $0.invalidate() }
         let settings = AppSettings.shared
-        hotkeys = [(settings.transcribeHotkey, DictationMode.transcribe), (settings.translateHotkey, .translate),
-                   (settings.respondHotkey, .respond)].map { key, mode in
+        // Hotkeys off: modes start from the menu bar dropdown; Esc still stops.
+        hotkeys = !settings.useHotkeys ? [] : [(settings.transcribeHotkey, DictationMode.transcribe),
+                                               (settings.translateHotkey, .translate),
+                                               (settings.respondHotkey, .respond)].map { key, mode in
             HotkeyMonitor(option: key) { [weak self] in self?.toggle(mode) }
         }
         escape?.invalidate()
@@ -107,6 +116,12 @@ final class DictationController: ObservableObject {
             fail(HostSupervisor.shared.state == .starting
                  ? tr("The host is still starting; try again in a moment.", "主机还在启动，请稍后再试。")
                  : tr("The host isn't running: see Settings → Host.", "主机没有运行：见「设置 → 主机」。"))
+            return
+        }
+        // With the Translate window in front (a sentence being edited, say),
+        // the translation would be pasted into it, not into the user's app.
+        if mode == .translate, translations.windowIsKey {
+            fail(tr("Click where the translation should go, then start Translate.", "请先点一下要放译文的地方，再开始翻译。"))
             return
         }
         let settings = AppSettings.shared
@@ -155,6 +170,10 @@ final class DictationController: ObservableObject {
         if mode == .respond {
             chat.sessionDidStart()
         } else {
+            if mode == .translate {
+                targetLanguage = settings.targetLanguage
+                translations.sessionDidStart()
+            }
             overlay.mode = mode
             overlay.onStop = { [weak self] in self?.stop() }
             overlay.show(.listening)
@@ -227,6 +246,7 @@ final class DictationController: ObservableObject {
         case .translationFailed(let raw):
             // Nothing is pasted or kept: the user sees what was lost.
             let heard = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !heard.isEmpty { translations.add(source: heard, translation: nil, language: targetLanguage) }
             overlay.flash(.error(tr("Couldn't translate, so nothing was pasted: ", "翻译失败，未粘贴：") + heard), for: 4) { [weak self] in self?.sessionCard }
         case .transcript(let text, let raw, _):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -236,6 +256,7 @@ final class DictationController: ObservableObject {
             let heard = mode == .translate ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
             let translation = mode == .translate ? text : nil
             History.shared.add(heard, mode: mode, translation: translation)
+            if let translation { translations.add(source: heard, translation: translation, language: targetLanguage) }
             guard pasted else {
                 overlay.flash(.error(tr("No text field to paste into, so it was copied: ", "没有可粘贴的输入框，已复制：") + text),
                               for: 4) { [weak self] in self?.sessionCard }
@@ -328,6 +349,7 @@ final class DictationController: ObservableObject {
     /// Releases the microphone and the session.
     private func end() {
         HostSupervisor.shared.sessionEnded()
+        translations.sessionDidEnd()
         timer?.cancel()
         timer = nil
         streamer?.stop()

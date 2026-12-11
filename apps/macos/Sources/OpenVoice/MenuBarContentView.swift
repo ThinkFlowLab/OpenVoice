@@ -78,6 +78,9 @@ struct MenuBarContentView: View {
             // bordered buttons hugging their own text came out as two
             // differently-sized pills that didn't line up with each other.
             VStack(alignment: .leading, spacing: 0) {
+                MenuRow(title: tr("Translate Window", "翻译窗口")) {
+                    TranslateLog.shared.show()
+                }
                 MenuRow(title: tr("Settings…", "设置…")) {
                     openWindow(id: "settings")
                     NSApp.activate(ignoringOtherApps: true)
@@ -106,7 +109,8 @@ struct MenuBarContentView: View {
                 modeRow(.respond, key: settings.respondHotkey.displayName)
             }
         case .listening:
-            Text(tr("Listening… (tap the hotkey again to stop)", "正在聆听…（再按一次热键可停止）"))
+            Text(settings.useHotkeys ? tr("Listening… (tap the hotkey again to stop)", "正在聆听…（再按一次热键可停止）")
+                                     : tr("Listening… (Stop on the card, or Esc)", "正在聆听…（点卡片上的“停止”或按 Esc）"))
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
         case .finishing:
@@ -121,7 +125,7 @@ struct MenuBarContentView: View {
     }
 
     private func modeRow(_ mode: DictationMode, key: String) -> some View {
-        ModeRow(icon: mode.iconName, title: mode.label, key: key) {
+        ModeRow(icon: mode.iconName, title: mode.label, key: settings.useHotkeys ? key : nil) {
             Self.leaveMenu { controller.toggle(mode) }
         }
     }

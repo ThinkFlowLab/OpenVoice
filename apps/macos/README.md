@@ -36,6 +36,17 @@ target language (Settings → Translation, English by default) and the
 translation is pasted. If the host can't translate a sentence, nothing
 is pasted: the card shows what was heard.
 
+The Translate window opens beside it the first time, without taking focus,
+and shows each sentence of this run next to its translation, the untranslated
+ones too. Once closed, it stays closed until you choose Translate Window in
+the menu bar.
+Once listening stops, the pencil next to a sentence lets you correct it;
+Return sends it to `POST /v1/translate` again. The new translation is
+copied, not pasted (the old one is already in place), and added to
+History. An edit still open when Translate starts is closed, and Translate
+won't start while its window has focus, since the translation would be pasted
+there. The window keeps the latest 200 sentences until Clear or quit.
+
 Tap Left Control to ask Agent (the host's respond mode): it answers each
 question in the Agent window, streaming the answer as it is written, and
 pastes nothing. The window keeps this run's exchanges until Clear, and each
@@ -104,7 +115,9 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   speech model; the speech model's speed, sent as `options.speed` (Fast,
   the host's smaller model, only while it answers); and whether each of
   the host's models answers.
-- **Settings**: the three hotkeys, whether Transcribe cleans up, the
+- **Settings**: the three hotkeys (or **Use hotkeys** off, to start modes
+  only from the menu bar dropdown and stop them with the card's Stop button
+  or Esc), whether Transcribe cleans up, the
   target language, how long a pause ends a sentence, whether the host is
   running (with its log), the permissions walkthrough and the app's
   language.

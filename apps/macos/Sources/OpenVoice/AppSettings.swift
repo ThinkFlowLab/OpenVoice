@@ -85,6 +85,13 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
     }
 
+    /// Whether the three mode hotkeys start and stop listening. Off, modes
+    /// are started from the menu bar dropdown and stopped with the card's
+    /// Stop button (or Esc). On by default.
+    @Published var useHotkeys: Bool {
+        didSet { UserDefaults.standard.set(useHotkeys, forKey: Keys.useHotkeys) }
+    }
+
     /// Whether Transcribe pastes what was said cleaned up (fillers,
     /// stutters and self-corrections removed) or word for word. On by
     /// default: clean-up is what Listen promises.
@@ -113,6 +120,7 @@ final class AppSettings: ObservableObject {
         static let keepHistory = "keepHistory"
         static let speechSpeed = "speechSpeed"
         static let cleanUp = "cleanUp"
+        static let useHotkeys = "useHotkeys"
     }
 
     private init() {
@@ -132,6 +140,7 @@ final class AppSettings: ObservableObject {
         hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
         keepHistory = defaults.bool(forKey: Keys.keepHistory)
         cleanUp = defaults.object(forKey: Keys.cleanUp) as? Bool ?? true
+        useHotkeys = defaults.object(forKey: Keys.useHotkeys) as? Bool ?? true
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
     }
 

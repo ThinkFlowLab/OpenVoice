@@ -17,26 +17,17 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Picker(tr("Transcribe", "转写"), selection: $settings.transcribeHotkey) {
-                    ForEach(HotkeyOption.allCases.filter { $0 != settings.translateHotkey && $0 != settings.respondHotkey }) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .disabled(!settings.useHotkeys)
-                Picker(tr("Translate", "翻译"), selection: $settings.translateHotkey) {
-                    ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey && $0 != settings.respondHotkey }) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .disabled(!settings.useHotkeys)
-                Picker(tr("Agent", "Agent"), selection: $settings.respondHotkey) {
-                    ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey && $0 != settings.translateHotkey }) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .disabled(!settings.useHotkeys)
-                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. No two can be set to the same key.",
-                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。三个热键不能设成同一个键。"))
+                HotkeyField(mode: .transcribe, hotkey: $settings.transcribeHotkey,
+                            others: [DictationMode.translate.label: settings.translateHotkey, DictationMode.respond.label: settings.respondHotkey])
+                    .disabled(!settings.useHotkeys)
+                HotkeyField(mode: .translate, hotkey: $settings.translateHotkey,
+                            others: [DictationMode.transcribe.label: settings.transcribeHotkey, DictationMode.respond.label: settings.respondHotkey])
+                    .disabled(!settings.useHotkeys)
+                HotkeyField(mode: .respond, hotkey: $settings.respondHotkey,
+                            others: [DictationMode.transcribe.label: settings.transcribeHotkey, DictationMode.translate.label: settings.translateHotkey])
+                    .disabled(!settings.useHotkeys)
+                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. To change a hotkey, click it, then tap a modifier key on its own (as above) or press a shortcut such as ⌥Space, ⌃⇧D or F5; Esc cancels. A shortcut needs ⌘, ⌥ or ⌃ unless it is an F key, and the system no longer sends it to the app in front. No two can be the same.",
+                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。要更改热键，点一下它，然后单独轻按一个修饰键（如上），或按下快捷键，例如 ⌥Space、⌃⇧D 或 F5；按 Esc 取消。快捷键需要包含 ⌘、⌥ 或 ⌃（F 键除外），系统不会再把它发给前台应用。三个热键不能相同。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -163,4 +154,36 @@ struct SettingsView: View {
         }
     }
 
+}
+
+/// A hotkey to change: click, then tap a modifier key on its own or press a shortcut. Esc cancels.
+private struct HotkeyField: View {
+    let mode: DictationMode
+    @Binding var hotkey: HotkeyOption
+    /// The other modes' hotkeys, by mode name: one key can't start two modes.
+    let others: [String: HotkeyOption]
+    @ObservedObject private var recorder = HotkeyRecorder.shared
+
+    var body: some View {
+        LabeledContent(mode.label) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Button(recorder.recording == mode ? tr("Tap a modifier or press a shortcut…", "轻按修饰键或按下快捷键…") : hotkey.displayName) {
+                    if recorder.recording == mode {
+                        recorder.end()
+                    } else {
+                        recorder.start(mode, current: hotkey, others: others) { hotkey = $0 }
+                    }
+                }
+                .monospacedDigit()
+                if let problem = recorder.problem, problem.mode == mode {
+                    Text(problem.text).font(.caption).foregroundStyle(.red)
+                } else if recorder.unavailable.contains(hotkey) {
+                    Text(tr("Couldn't use \(hotkey.displayName): another of OpenVoice's hotkeys has it. Choose another.",
+                            "无法使用 \(hotkey.displayName)：OpenVoice 的另一个热键已在使用。请换一个。"))
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+        .onDisappear { if recorder.recording == mode { recorder.end() } }
+    }
 }

@@ -86,6 +86,9 @@ final class DictationController: ObservableObject {
     }
 
     private func watchKeys() {
+        // A recording in Settings ends with any change to the hotkeys; their registration is checked again.
+        HotkeyRecorder.shared.end()
+        HotkeyRecorder.shared.unavailable = []
         hotkeys.forEach { $0.invalidate() }
         let settings = AppSettings.shared
         // Hotkeys off: modes start from the menu bar dropdown; Esc still stops.

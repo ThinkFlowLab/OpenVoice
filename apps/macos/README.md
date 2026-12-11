@@ -213,6 +213,8 @@ makes a draft pre-release. A run by hand without "publish", on any branch
 (one that changes the release scripts, say), leaves the disk image as an
 artifact of the run. Only the job that creates the release can write to
 the repository; the build job, which runs the downloaded packages, can't.
+Every release lists the open issues labelled `known-limit` under Known
+limits: each "Known limit: …" line of the issue's description, or its title.
 
 Until releases are notarized, macOS blocks the downloaded app on first open:
 System Settings → Privacy & Security → Open Anyway.

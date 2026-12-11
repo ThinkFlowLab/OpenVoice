@@ -85,6 +85,15 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   (Settings → Agent), every Agent tap made while text is selected sends
   that text to the host, and the answer, which often repeats it, is kept
   here too.
+
+  A Transcribe or Translate sentence the host fails to recognize is sent
+  again once to `POST /v1/dictate`, cut from the session's audio by the
+  sentence's `start_ms` and `end_ms`. It waits until the host says the
+  speech model answers, for up to 10 seconds, since a model restarting is
+  the usual cause. What comes back is copied and
+  added to History, not pasted: the cursor may have moved on. If it fails
+  again, it waits at the top of History with **Retry**. Its audio stays in
+  memory only, until the app quits.
 - **Notes & Tools**: all off until turned on. **Answer from my notes**
   takes up to 20 folders of Markdown and text notes, PDF and Word files:
   Agent answers from them, naming the notes it used under the answer, and
@@ -224,6 +233,8 @@ makes a draft pre-release. A run by hand without "publish", on any branch
 (one that changes the release scripts, say), leaves the disk image as an
 artifact of the run. Only the job that creates the release can write to
 the repository; the build job, which runs the downloaded packages, can't.
+Every release lists the open issues labelled `known-limit` under Known
+limits: each "Known limit: …" line of the issue's description, or its title.
 
 Until releases are notarized, macOS blocks the downloaded app on first open:
 System Settings → Privacy & Security → Open Anyway.

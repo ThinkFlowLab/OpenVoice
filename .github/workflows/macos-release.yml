@@ -214,6 +214,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      issues: read
     env:
       GH_TOKEN: ${{ github.token }}
       MODE: ${{ needs.plan.outputs.mode }}
@@ -236,6 +237,15 @@ jobs:
               { grep -E '^macos-v[0-9]+(\.[0-9]+)*$' || true; } | sort -V | tail -n 1
           }
           (cd artifacts && sha256sum -c ./*.sha256)
+          # Open issues labelled known-limit go under Known limits, one line each: every "Known limit: …" line
+          # of the issue's description, or its title when it has none. Only maintainers can add the label.
+          # The REST API, not search: an issue labelled a moment ago is listed at once.
+          # shellcheck disable=SC2016  # $i and $l are jq variables, not the shell's.
+          known="$(gh api "repos/$GITHUB_REPOSITORY/issues?labels=known-limit&state=open&per_page=100" -q '
+            [.[] | select(.pull_request | not)] | .[] | . as $i
+            | [($i.body // "") | scan("(?m)^Known limit: ([^\r\n]+)") | .[0]] as $l
+            | if ($l | length) > 0 then $l[] | "- \(.) (#\($i.number))" else "- \($i.title) (#\($i.number))" end')"
+          echo "Known limits from issues:"; echo "${known:-(none)}"
           notes="$RUNNER_TEMP/release-notes.md"
           cat > "$notes" <<NOTES
           ### Requirements
@@ -252,6 +262,7 @@ jobs:
           ### Known limits
 
           - Signed ad hoc: macOS asks for the permissions again after each update.
+          $known
 
           ### Build
 

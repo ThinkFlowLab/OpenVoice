@@ -63,12 +63,30 @@ there is nothing else to install. The first build,
 2. **Open OpenVoice.** Until releases are notarized, macOS blocks it the first time: open System Settings → Privacy &
    Security and click **Open Anyway**. Then allow the microphone, Input Monitoring and Accessibility in the walkthrough.
 3. **Download the models**: open the OpenVoice window's **Model** tab and click **Download** next to the ASR model
-   (4.7 GB) and the LLM model (2.3 GB). Each starts as soon as it is downloaded.
+   (4.7 GB) and the LLM model (2.3 GB). Each starts as soon as it is downloaded. For a smaller, faster speech model,
+   pick Cohere Transcribe 2 (2.6 GB) or its Nano (0.57 GB) under **Speech model** first
+   ([Choosing a speech model](#choosing-a-speech-model)).
 4. Optional: for faster transcription, click **Install Fast Model** in the same tab
    (about a minute; built on the Mac from the speech model, 2.1 GB).
 5. **Tap Left Option** in any app and speak: each sentence is pasted at the cursor. Tap it again, or press Esc, to stop.
 
 The models load at every launch, which takes up to a minute. More in `apps/macos/README.md`.
+
+### Choosing a speech model
+
+The Model tab offers three speech models. Qwen3-ASR is the default; the Cohere models are smaller downloads and
+faster, but make more mistakes in Chinese.
+
+| Model | Download | Chinese: characters wrong | English: words wrong | Time per sentence |
+|---|---:|---:|---:|---:|
+| Qwen3-ASR 1.7B (default) | 4.7 GB | **2.2%** | 0% | 283 ms |
+| Cohere Transcribe 2 | 2.6 GB | 7.8% | 0% | 140 ms |
+| Cohere Transcribe 2 Nano | 0.57 GB | 10.7% | 0% | **53 ms** |
+
+Measured on an M1 Max with 72 short sentences (14 Chinese, 10 English) read by three synthetic voices. On clear speech
+all three got every sentence right; the Cohere models' mistakes are on less clear voices. They also don't use your
+vocabulary words, and with them there is no separate fast model. Details and known gaps:
+[asr-pipeline](docs/subsystems/asr-pipeline.md#choosing-a-speech-model).
 
 ### Requirements
 

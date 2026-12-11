@@ -17,8 +17,10 @@ struct ModelsView: View {
     var body: some View {
         Form {
             if HostSupervisor.bundledRuntime != nil {
+                speechModels
                 Section(tr("Models on this Mac", "本机模型")) {
-                    modelRow(.asr, name: tr("ASR model", "ASR 模型"), detail: "Qwen3-ASR 1.7B · 4.7 GB")
+                    modelRow(.asr, name: tr("ASR model", "ASR 模型"),
+                             detail: settings.speechModel.name + " · " + settings.speechModel.download)
                     modelRow(.llm, name: tr("LLM model", "LLM 模型"), detail: "Qwen3 4B Instruct, 4-bit · 2.3 GB")
                     if notesAndTools.notesActive {
                         modelRow(.embed, name: tr("Notes model", "笔记模型"), detail: "Qwen3 Embedding 0.6B · 1.2 GB")
@@ -61,6 +63,9 @@ struct ModelsView: View {
                      : isLoading("asr_fast")
                      ? tr("The fast speech model is loading into memory, as at every launch; Fast can be chosen in a moment.",
                           "快速语音模型正在加载到内存（每次启动都会加载），稍后即可选择「快速」。")
+                     : settings.speechModel.isCohere && !StageEndpoints.shared.endpoints.keys.contains(.asr)
+                     ? tr("\(settings.speechModel.name) is already fast, so there is no separate fast model.",
+                          "\(settings.speechModel.name) 本身就很快，所以没有单独的快速模型。")
                      : host.fastConfigured
                      ? tr("The host's fast speech model isn't answering, so Accurate is used.",
                           "host 的快速语音模型没有响应，所以使用精确模式。")
@@ -127,6 +132,30 @@ struct ModelsView: View {
         .frame(minWidth: 480, minHeight: 360)
         .task { await host.refresh() }
         .sheet(item: $editing) { EndpointSheet(stage: $0) }
+    }
+
+    /// The speech models to choose from; how each did is in the README
+    /// ("Choosing a speech model").
+    private var speechModels: some View {
+        Section(tr("Speech model", "语音模型")) {
+            Picker(tr("Speech model", "语音模型"), selection: $settings.speechModel) {
+                ForEach(SpeechModel.allCases) { model in
+                    Text(model.name + " · " + model.download + (model == .qwen ? tr(" (default)", "（默认）") : "")).tag(model)
+                }
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            .disabled(supervisor.sessionRunning || supervisor.states[.asr] == .downloading)
+            Text(tr("The Cohere models are smaller and faster, but make more mistakes in Chinese; the README compares them. Switching restarts speech recognition; a model you haven't downloaded waits for Download below.",
+                    "Cohere 模型更小、更快，但中文错误更多；README 中有对比。切换模型会重启语音识别；尚未下载的模型需要在下方点击「下载」。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if supervisor.sessionRunning {
+                Text(tr("Stop dictating to switch models.", "停止听写后才能切换模型。"))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
     }
 
     /// A model the user downloads: its state, and Download, its progress or Try Again.

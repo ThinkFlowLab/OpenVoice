@@ -104,6 +104,15 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(speechSpeed.rawValue, forKey: Keys.speechSpeed) }
     }
 
+    /// The speech model on this Mac (Model tab); changing it swaps the server.
+    @Published var speechModel: SpeechModel {
+        didSet {
+            guard speechModel != oldValue else { return }
+            UserDefaults.standard.set(speechModel.rawValue, forKey: SpeechModel.defaultsKey)
+            HostSupervisor.shared.applySpeechModel()
+        }
+    }
+
     /// The host's accepted range and default for `vad.end_silence_ms`.
     static let endSilenceRange = 200...2000
     static let defaultEndSilenceMs = 512
@@ -142,6 +151,7 @@ final class AppSettings: ObservableObject {
         cleanUp = defaults.object(forKey: Keys.cleanUp) as? Bool ?? true
         useHotkeys = defaults.object(forKey: Keys.useHotkeys) as? Bool ?? true
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
+        speechModel = SpeechModel.chosen
     }
 
     /// `wanted`, unless another hotkey has it: then the first key no other

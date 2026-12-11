@@ -74,6 +74,15 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   (Settings → Agent), every Agent tap made while text is selected sends
   that text to the host, and the answer, which often repeats it, is kept
   here too.
+
+  A Transcribe or Translate sentence the host fails to recognize is sent
+  again once to `POST /v1/dictate`, cut from the session's audio by the
+  sentence's `start_ms` and `end_ms`. It waits until the host says the
+  speech model answers, for up to 10 seconds, since a model restarting is
+  the usual cause. What comes back is copied and
+  added to History, not pasted: the cursor may have moved on. If it fails
+  again, it waits at the top of History with **Retry**. Its audio stays in
+  memory only, until the app quits.
 - **Notes & Tools**: all off until turned on. **Answer from my notes**
   takes up to 20 folders of Markdown and text notes, PDF and Word files:
   Agent answers from them, naming the notes it used under the answer, and
@@ -162,7 +171,8 @@ macOS would attribute its permission checks to the terminal.
 
 `swift build` and `swift run` work too, for a quick compile, but give a bare
 executable: it shows a Dock icon and its permission prompts go to the
-terminal.
+terminal. CI runs `swift build` and `swift test` on every pull request that
+changes the app (`.github/workflows/ci.yml`, job `app`, about 2 minutes).
 
 ## Release
 
@@ -201,11 +211,19 @@ keychain profile, the app gets the hardened runtime and the disk image is
 notarized and stapled.
 
 GitHub builds the same disk image (`.github/workflows/macos-release.yml`,
-on macOS 27 with Xcode 27): for a pull request that changes the release
-scripts, or run by hand, as an artifact of the run; for a tag
-`macos-v0.1.N`, which must name the version of the commit it points at, as
-a draft pre-release. Only the job that creates the release can write to the
-repository; the build job, which runs the downloaded packages, can't.
+on macOS 27 with Xcode 27), in about 30 minutes, so pull requests don't run
+it. Every commit on `main` that passes CI is published as a release marked
+Latest, once CI's run on `main` succeeds; pull requests go to `dev`, and
+`main` is fast-forwarded to `dev`. A run by hand on `main` with "publish"
+does the same for `main`'s head, to redo a release that failed, and a
+failure is reported on an issue ("macOS release failed"). A tag
+`macos-v0.1.N`, which must name the version of the commit it points at,
+makes a draft pre-release. A run by hand without "publish", on any branch
+(one that changes the release scripts, say), leaves the disk image as an
+artifact of the run. Only the job that creates the release can write to
+the repository; the build job, which runs the downloaded packages, can't.
+Every release lists the open issues labelled `known-limit` under Known
+limits: each "Known limit: …" line of the issue's description, or its title.
 
 Until releases are notarized, macOS blocks the downloaded app on first open:
 System Settings → Privacy & Security → Open Anyway.

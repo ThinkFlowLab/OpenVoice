@@ -11,8 +11,12 @@ Guidance for agents working in this repo.
   (CI checks this).
 - Local First: no voice data or personal knowledge leaves the device
   unless the user opts in to a cloud provider for that stage.
-- Every commit on `main` that passes CI is released as `0.1.N`.
-  Features are planned as milestones in the `README.md` release plan:
+- Pull requests go to `dev`, the default branch. A maintainer
+  fast-forwards `main` to `dev` (`git push origin origin/dev:main`).
+  Every commit on `main` that passes CI is released automatically as
+  `0.1.N`, the commit count; it says nothing about features. Pull
+  requests don't run the release build.
+- Features are planned as milestones in the `README.md` release plan:
   - Listen: voice input, filler clean-up, translation,
     summary, local knowledge base, hands-free listening, voice answers
     (text output) and MCP tools that ask before acting.

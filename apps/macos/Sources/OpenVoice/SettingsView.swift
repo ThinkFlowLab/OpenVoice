@@ -10,21 +10,31 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section(tr("Hotkeys", "热键")) {
+                Toggle(tr("Use hotkeys", "使用热键"), isOn: $settings.useHotkeys)
+                if !settings.useHotkeys {
+                    Text(tr("Hotkeys are off: start a mode from the menu bar dropdown, and stop it with Stop on the card (or Esc).",
+                            "热键已关闭：从菜单栏下拉菜单开始各模式，用卡片上的“停止”（或 Esc）停止。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Picker(tr("Transcribe", "转写"), selection: $settings.transcribeHotkey) {
                     ForEach(HotkeyOption.allCases.filter { $0 != settings.translateHotkey && $0 != settings.respondHotkey }) { option in
                         Text(option.displayName).tag(option)
                     }
                 }
+                .disabled(!settings.useHotkeys)
                 Picker(tr("Translate", "翻译"), selection: $settings.translateHotkey) {
                     ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey && $0 != settings.respondHotkey }) { option in
                         Text(option.displayName).tag(option)
                     }
                 }
+                .disabled(!settings.useHotkeys)
                 Picker(tr("Agent", "Agent"), selection: $settings.respondHotkey) {
                     ForEach(HotkeyOption.allCases.filter { $0 != settings.transcribeHotkey && $0 != settings.translateHotkey }) { option in
                         Text(option.displayName).tag(option)
                     }
                 }
+                .disabled(!settings.useHotkeys)
                 Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. No two can be set to the same key.",
                         "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。三个热键不能设成同一个键。"))
                     .font(.caption)

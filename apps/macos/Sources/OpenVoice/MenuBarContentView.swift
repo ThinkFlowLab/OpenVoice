@@ -109,7 +109,8 @@ struct MenuBarContentView: View {
                 modeRow(.respond, key: settings.respondHotkey.displayName)
             }
         case .listening:
-            Text(tr("Listening… (tap the hotkey again to stop)", "正在聆听…（再按一次热键可停止）"))
+            Text(settings.useHotkeys ? tr("Listening… (tap the hotkey again to stop)", "正在聆听…（再按一次热键可停止）")
+                                     : tr("Listening… (Stop on the card, or Esc)", "正在聆听…（点卡片上的“停止”或按 Esc）"))
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
         case .finishing:
@@ -124,7 +125,7 @@ struct MenuBarContentView: View {
     }
 
     private func modeRow(_ mode: DictationMode, key: String) -> some View {
-        ModeRow(icon: mode.iconName, title: mode.label, key: key) {
+        ModeRow(icon: mode.iconName, title: mode.label, key: settings.useHotkeys ? key : nil) {
             Self.leaveMenu { controller.toggle(mode) }
         }
     }

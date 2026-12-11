@@ -98,7 +98,6 @@ kbd { font-size: 0.85em; background: #1c2130; border: 1px solid #2f3647; border-
 .shot { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .shot img { aspect-ratio: 16 / 9; object-fit: cover; width: 100%; }
 .shot figcaption { padding: 18px 20px 22px; }
-.shot .key { display: block; margin-bottom: 10px; }
 .shot h3 { font-size: 1.15rem; margin-bottom: 6px; }
 .shot p { color: var(--muted); font-size: 0.95rem; }
 

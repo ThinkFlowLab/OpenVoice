@@ -112,7 +112,7 @@ struct AgentChatView: View {
     }
 
     /// The question being heard and its answer so far; "Listening…" when
-    /// there is neither.
+    /// there is neither, and "Not listening" once the session has ended.
     @ViewBuilder
     private var draft: some View {
         if !chat.liveQuestion.isEmpty || chat.isThinking {
@@ -146,6 +146,14 @@ struct AgentChatView: View {
                                          : tr("Listening…", "正在聆听…"))
                     .foregroundStyle(.secondary)
             }
+        } else if !chat.turns.isEmpty {
+            // A session also stops by itself after a silence: say so, and how to go on.
+            // Hotkeys off (#194): the key does nothing, so only the button is named.
+            line("mic.slash", settings.useHotkeys
+                 ? tr("Not listening. Click the microphone or tap \(settings.respondHotkey.displayName) to keep asking.",
+                      "已停止聆听。点麦克风或按一下 \(settings.respondHotkey.displayName) 继续提问。")
+                 : tr("Not listening. Click the microphone to keep asking.", "已停止聆听。点麦克风继续提问。"),
+                 iconStyle: .secondary, textStyle: .secondary)
         }
     }
 

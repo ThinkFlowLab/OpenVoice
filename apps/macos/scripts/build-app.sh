@@ -5,11 +5,13 @@
 #   ./scripts/build-app.sh [debug|release]
 # OPENVOICE_SIGN_IDENTITY names a code-signing certificate; ad-hoc otherwise.
 # OPENVOICE_VERSION and OPENVOICE_BUILD set the bundle's version (release.sh
-# passes 0.1.N and N); 0.1.0 and 1 otherwise. OPENVOICE_WITH_HOST=1 puts the
-# host inside (scripts/bundle-host.sh), OPENVOICE_WITH_RUNTIME=1 also the
-# model runtime (scripts/bundle-runtime.sh), OPENVOICE_HARDENED=1 signs with the
-# hardened runtime and a timestamp, as notarization needs; release.sh sets
-# both as needed.
+# passes 0.1.N and N, N the commit count); a plain dev build computes the
+# same from git, so About (issue #218) shows a real version instead of a
+# placeholder. OPENVOICE_WITH_HOST=1 puts the host inside
+# (scripts/bundle-host.sh), OPENVOICE_WITH_RUNTIME=1 also the model runtime
+# (scripts/bundle-runtime.sh), OPENVOICE_HARDENED=1 signs with the hardened
+# runtime and a timestamp, as notarization needs; release.sh sets both as
+# needed.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -17,6 +19,8 @@ cd "$(dirname "$0")/.."
 APP_NAME="OpenVoice"
 BUNDLE_ID="dev.openvoice.app"
 CONFIG="${1:-debug}"
+BUILD="${OPENVOICE_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+VERSION="${OPENVOICE_VERSION:-0.1.$BUILD}"
 
 # From the macOS 27 SDK on, SwiftUI's @State is a macro whose compiler plugin
 # ships with Xcode, not with the Command Line Tools; a Tools-only build fails
@@ -79,9 +83,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>${OPENVOICE_VERSION:-0.1.0}</string>
+    <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>${OPENVOICE_BUILD:-1}</string>
+    <string>$BUILD</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>

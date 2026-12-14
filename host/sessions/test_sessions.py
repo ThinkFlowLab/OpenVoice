@@ -17,8 +17,8 @@ START = {"type": "start", "audio": {"encoding": "pcm_s16le", "sample_rate": 1600
 
 @pytest.fixture
 def backend(monkeypatch):
-    for k in ("HOST", "TOKEN", "ASR_URL", "ASR_MODEL", "ASR_KEY", "ASR_FAST_URL", "ASR_FAST_MODEL", "ASR_FAST_KEY", "LLM_URL",
-              "LLM_MODEL", "LLM_KEY", "MT_URL", "MT_MODEL", "MT_KEY", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
+    for k in ("HOST", "TOKEN", "APP_VERSION", "ASR_URL", "ASR_MODEL", "ASR_KEY", "ASR_FAST_URL", "ASR_FAST_MODEL", "ASR_FAST_KEY",
+              "LLM_URL", "LLM_MODEL", "LLM_KEY", "MT_URL", "MT_MODEL", "MT_KEY", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
         monkeypatch.delenv("OPENVOICE_" + k, raising=False)
     monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "5")
     monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "none")
@@ -72,6 +72,13 @@ def test_health(backend):
         assert c.get("/v1/health").json() == dict(status="ok", version="0.1.0", backends=dict(
             asr=dict(ok=True, model="Qwen/Qwen3-ASR-1.7B", local=True, host="127.0.0.1"),
             llm=dict(ok=True, model="mlx-community/Qwen3-4B-Instruct-2507-4bit", local=True, host="127.0.0.1")))
+
+
+def test_health_reports_the_app_s_version(backend, monkeypatch):
+    """Set by the macOS app when it starts the host (issue #218); "0.1.0" when the host runs on its own."""
+    monkeypatch.setenv("OPENVOICE_APP_VERSION", "0.1.183")
+    with connect(backend) as c:
+        assert c.get("/v1/health").json()["version"] == "0.1.183"
 
 
 def test_a_stage_on_a_cloud_model_gets_its_key_and_no_other_stage_does(backend, monkeypatch):

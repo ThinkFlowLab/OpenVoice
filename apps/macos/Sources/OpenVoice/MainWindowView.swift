@@ -4,6 +4,10 @@ import SwiftUI
 /// dialogs, so vocabulary, history, models and settings live in one place
 /// the user can move between without reopening anything.
 struct MainWindowView: View {
+    // tr() reads AppSettings.shared.appLanguage directly; without observing
+    // it here, the tab labels below wouldn't redraw when the language changes.
+    @ObservedObject private var settings = AppSettings.shared
+
     var body: some View {
         // A TabView as a Window's root takes over the title bar with its tab
         // bar on macOS, leaving the window title blank, so the product name

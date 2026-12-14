@@ -93,7 +93,7 @@ vocabulary words, and with them there is no separate fast model. Details and kno
 
 - A Mac with Apple silicon and macOS 15 or later.
 - 16 GB of memory: the models take about 11 GB while running.
-- About 2.5 GB for the app and 7 GB for the models, plus 2.1 GB for the fast speech model.
+- About 1.6 GB for the app and 7 GB for the models, plus 2.1 GB for the fast speech model.
 
 ### Run from source
 

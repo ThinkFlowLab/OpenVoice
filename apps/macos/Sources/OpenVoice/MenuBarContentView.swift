@@ -81,8 +81,21 @@ struct MenuBarContentView: View {
                 MenuRow(title: tr("Translate Window", "翻译窗口")) {
                     TranslateLog.shared.show()
                 }
+                MenuRow(title: tr("Agent Window", "Agent 窗口")) {
+                    AgentChat.shared.open()
+                }
                 MenuRow(title: tr("Settings…", "设置…")) {
                     openWindow(id: "settings")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                MenuRow(title: tr("About OpenVoice", "关于 OpenVoice")) {
+                    // CFBundleVersion is the same number as the short version's "N"
+                    // (both come from the commit count), so the panel's usual "(N)"
+                    // after it would just repeat it; an empty .version hides that.
+                    NSApp.orderFrontStandardAboutPanel(options: [
+                        .applicationVersion: AppSettings.appVersion,
+                        .version: "",
+                    ])
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 MenuRow(title: tr("Quit OpenVoice", "退出 OpenVoice")) {

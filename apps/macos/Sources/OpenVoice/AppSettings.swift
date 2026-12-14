@@ -61,6 +61,11 @@ final class AppSettings: ObservableObject {
     /// Mac, so audio never leaves it.
     nonisolated static let hostURL = URL(string: "http://127.0.0.1:8765")!
 
+    /// CFBundleShortVersionString (build-app.sh), shown in the menu bar's
+    /// About OpenVoice panel, and sent to the host so /v1/health reports it
+    /// too (issue #218). "0.1.0" for `swift run`, which has no Info.plist.
+    nonisolated static let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+
     /// The key that starts and stops dictation. Left Option by default:
     /// every Mac keyboard has one.
     @Published var transcribeHotkey: HotkeyOption {
@@ -142,6 +147,13 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(cleanUp, forKey: Keys.cleanUp) }
     }
 
+    /// Whether a question spoken to Agent goes into the Agent window's box,
+    /// to check and edit before it is asked, instead of being asked at once.
+    /// Off by default.
+    @Published var agentDraft: Bool {
+        didSet { UserDefaults.standard.set(agentDraft, forKey: Keys.agentDraft) }
+    }
+
     /// Used only when the host has the fast model (HostStatus.fastAvailable).
     @Published var speechSpeed: SpeechSpeed {
         didSet { UserDefaults.standard.set(speechSpeed.rawValue, forKey: Keys.speechSpeed) }
@@ -177,6 +189,7 @@ final class AppSettings: ObservableObject {
         static let useHotkeys = "useHotkeys"
         static let holdToTalk = "holdToTalk"
         static let insertMode = "insertMode"
+        static let agentDraft = "agentDraft"
     }
 
     private init() {
@@ -203,6 +216,7 @@ final class AppSettings: ObservableObject {
         useHotkeys = defaults.object(forKey: Keys.useHotkeys) as? Bool ?? true
         holdToTalk = defaults.bool(forKey: Keys.holdToTalk)
         insertMode = InsertMode(rawValue: defaults.string(forKey: Keys.insertMode) ?? "") ?? .asYouSpeak
+        agentDraft = defaults.bool(forKey: Keys.agentDraft)
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
         speechModel = SpeechModel.chosen
     }

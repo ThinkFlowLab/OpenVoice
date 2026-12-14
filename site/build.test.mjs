@@ -1,4 +1,4 @@
-// node --test site/
+// node --test site/build.test.mjs
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {mkdtemp, readFile} from 'node:fs/promises';

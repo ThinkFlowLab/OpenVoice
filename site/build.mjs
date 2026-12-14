@@ -108,18 +108,18 @@ function featureArt(art) {
 function liveDemo(t) {
   const first = t.heroDemo.modes[0];
   const tabs = t.heroDemo.modes
-    .map((m, i) => `<button type="button" role="tab" aria-selected="${i === 0}" data-mode="${i}">${esc(m.name)}</button>`)
+    .map((m, i) => `<button type="button" aria-pressed="${i === 0}" data-mode="${i}">${esc(m.name)}</button>`)
     .join('');
   const bars = Array.from({length: 24}, (_, i) => `<i style="--i:${i}"></i>`).join('');
   const data = JSON.stringify(t.heroDemo.modes).replace(/</g, '\\u003c');
   return `
       <div class="live" data-live>
-        <div class="live-tabs" role="tablist">${tabs}</div>
-        <div class="live-row">
+        <div class="live-tabs" role="group" aria-label="${esc(t.heroDemoLabel)}">${tabs}</div>
+        <div class="live-row" aria-hidden="true">
           <div class="live-head"><span class="live-label" data-heard>${esc(first.heard)}</span><span class="wave" aria-hidden="true">${bars}</span></div>
           <p class="live-raw" data-raw>${rawHtml(first.raw)}</p>
         </div>
-        <div class="live-row out">
+        <div class="live-row out" aria-hidden="true">
           <div class="live-head"><span class="live-label" data-out-label>${esc(first.out)}</span></div>
           <p class="live-out"><span data-out>${esc(first.result)}</span><span class="caret" aria-hidden="true"></span></p>
         </div>

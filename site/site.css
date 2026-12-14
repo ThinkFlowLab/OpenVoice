@@ -224,7 +224,7 @@ pre code { background: none; padding: 0; }
 .live-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
 .live-tabs button { font: inherit; font-size: 0.82rem; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; cursor: pointer; transition: color 0.2s, background 0.2s, border-color 0.2s; }
 .live-tabs button:hover { color: var(--text); }
-.live-tabs button[aria-selected="true"] { color: #fff; border-color: transparent; background: linear-gradient(100deg, var(--indigo), var(--cyan)); }
+.live-tabs button[aria-pressed="true"] { color: #fff; border-color: transparent; background: linear-gradient(100deg, var(--indigo), var(--cyan)); }
 .live-row { padding: 10px 0; }
 .live-row.out { border-top: 1px dashed var(--line); }
 .live-head { display: flex; align-items: center; gap: 12px; min-height: 22px; }

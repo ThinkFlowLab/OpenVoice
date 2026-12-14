@@ -15,6 +15,7 @@ export const messages = {
     // Real outputs of the host (Qwen3-ASR-1.7B, Qwen3-4B-Instruct-2507) for these sentences spoken with macOS `say`,
     // checked 2026-12-11. Change one only to another real output. The Chinese → English translation's comma splice
     // (", please") is a full stop here, by the maintainers' choice.
+    heroDemoLabel: '演示示例',
     heroDemo: {
       modes: [
         {name: '听写', heard: '你说的', out: '贴到光标处', raw: '[嗯，][那个]明天下午[三点啊，不对，是下午]四点，我们在三楼开会。', result: '明天下午四点，我们在三楼开会。'},
@@ -149,6 +150,7 @@ export const messages = {
     heroLocal: 'Local first: the models run on your Mac, and your voice and knowledge stay on it. Cloud models are opt-in, per stage, and off by default.',
     // Real outputs of the host (Qwen3-ASR-1.7B, Qwen3-4B-Instruct-2507) for these sentences spoken with macOS `say`,
     // checked 2026-12-11. Change one only to another real output.
+    heroDemoLabel: 'Demo examples',
     heroDemo: {
       modes: [
         {name: 'Dictate', heard: 'You say', out: 'Pasted at the cursor', raw: '[Um, ]so the meeting is [Tuesday, no, ]Wednesday at four.', result: 'So the meeting is Wednesday at four.'},

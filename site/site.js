@@ -12,7 +12,6 @@
       try { localStorage.setItem('openvoice-lang', a.getAttribute('data-set-lang')); } catch (e) {}
     });
   });
-  try { localStorage.setItem('openvoice-lang', document.body.dataset.lang); } catch (e) {}
 
   var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -42,7 +41,7 @@
     }
     function select(i) {
       current = i;
-      tabs.forEach(function (t, j) { t.setAttribute('aria-selected', String(j === i)); });
+      tabs.forEach(function (t, j) { t.setAttribute('aria-pressed', String(j === i)); });
       heard.textContent = modes[i].heard;
       outLabel.textContent = modes[i].out;
     }

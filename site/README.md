@@ -11,7 +11,7 @@ Plain HTML and CSS from one Node script, with no dependencies:
 | `messages.mjs` | Every string, in both languages (the test checks they have the same keys) |
 | `site.css`, `site.js` | Styles; the script remembers the language and refreshes the download link |
 | `assets/` | The mark and icons, and the demo video and its poster per language |
-| `build.test.mjs` | `node --test site/` |
+| `build.test.mjs` | `node --test site/build.test.mjs` |
 
 The download button and the release notes come from the GitHub API when the site is built: the newest release
 that isn't a pre-release and has its DMG. Without API access the button opens the Releases page. In the browser,
@@ -20,7 +20,7 @@ that isn't a pre-release and has its DMG. Without API access the button opens th
 ## Build and preview
 
 ```sh
-node --test site/
+node --test site/build.test.mjs
 node site/build.mjs /tmp/openvoice-site/OpenVoice   # GITHUB_TOKEN=... raises the API rate limit
 python3 -m http.server 8000 --directory /tmp/openvoice-site
 # open http://127.0.0.1:8000/OpenVoice/

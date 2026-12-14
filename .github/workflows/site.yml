@@ -46,7 +46,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test site/
+      - run: node --test site/build.test.mjs
       - name: Build the site with the published releases
         env:
           GITHUB_TOKEN: ${{ github.token }}

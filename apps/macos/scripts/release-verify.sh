@@ -33,6 +33,10 @@ PYTHONPATH="$HOST/site-packages:$HOST/src" "$HOST/python/bin/python3" -s -c "imp
 PYTHONPATH="$APP/Contents/Resources/runtime/site-packages" "$HOST/python/bin/python3" -s -c \
     "from vllm.platforms import current_platform as p; assert 'metal' in type(p).__name__.lower()" 2>/dev/null \
     || fail "the bundled vllm-metal doesn't load"
+PYTHONPATH="$APP/Contents/Resources/runtime/site-packages" "$HOST/python/bin/python3" -s -c \
+    "from mlx_audio.stt.utils import load_model
+from transformers.models import auto, qwen2, qwen3, qwen3_asr, whisper; import mlx_vlm, mlx_lm.models.qwen3" 2>/dev/null \
+    || fail "the bundled runtime is missing a model's code"
 
 codesign --verify --deep --strict "$APP" || fail "the signature is not valid"
 INFO="$(codesign -dvv "$APP" 2>&1)"

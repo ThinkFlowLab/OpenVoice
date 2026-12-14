@@ -178,6 +178,9 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
     vad_factory = vad_factory or vad_module.SileroVAD
     host = os.getenv("OPENVOICE_HOST", "127.0.0.1")
     token = os.getenv("OPENVOICE_TOKEN", "")
+    # Set by the macOS app to its own CFBundleShortVersionString when it starts the host (issue #218);
+    # unset when the host runs on its own, as start_local.sh does.
+    app_version = os.getenv("OPENVOICE_APP_VERSION", "0.1.0")
     if host != "127.0.0.1" and not token:
         raise ValueError("Set OPENVOICE_TOKEN for a non-loopback listener.")
     routes = router.load()
@@ -410,7 +413,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                     for k, ok in zip(names, await asyncio.gather(*map(probe, names)))}
         # Speech is what the host cannot do without; without the text model only the modes that need it suffer.
         status = "down" if not backends["asr"]["ok"] else "ok" if backends["llm"]["ok"] else "degraded"
-        return dict(status=status, version="0.1.0", backends=backends)
+        return dict(status=status, version=app_version, backends=backends)
 
     @app.get("/v1/capabilities")
     async def capabilities(request: Request):
@@ -1098,7 +1101,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                 warm_for(opts)
                 tuning = msg.get("vad") or {}
                 end_ms = tuning.get("end_silence_ms", 512)
-                if not isinstance(end_ms, int) or not 200 <= end_ms <= 2000:
+                if not isinstance(end_ms, int) or not 200 <= end_ms <= 4000:  # up to 4 s: blocks in stuttered speech
                     raise invalid()
                 partials = tuning.get("partials", True) is not False
                 model = tuning.get("model", "silero")

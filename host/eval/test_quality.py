@@ -5,7 +5,7 @@ from .quality import CASES, check_respond
 
 def test_every_case_is_well_formed():
     cases = [json.loads(line) for line in CASES.read_text(encoding="utf-8").splitlines()]
-    assert len({c["id"] for c in cases}) == len(cases) == 56
+    assert len({c["id"] for c in cases}) == len(cases) == 68
     assert all(c["kind"] in ("polish", "respond") and ("raw" in c) == (c["kind"] == "polish") for c in cases)
 
 

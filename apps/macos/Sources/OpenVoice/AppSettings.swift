@@ -198,7 +198,10 @@ final class AppSettings: ObservableObject {
     /// Accessibility mode: more time for people who stutter or pause for
     /// long. Off by default, and off changes nothing.
     @Published var accessibilityMode: Bool {
-        didSet { UserDefaults.standard.set(accessibilityMode, forKey: Keys.accessibilityMode) }
+        didSet {
+            UserDefaults.standard.set(accessibilityMode, forKey: Keys.accessibilityMode)
+            endSilenceMs = Self.endSilence(endSilenceMs, accessibilityMode: accessibilityMode)
+        }
     }
 
     /// With Accessibility mode on: when a silent session stops by itself.
@@ -216,9 +219,27 @@ final class AppSettings: ObservableObject {
     /// Without Accessibility mode, a session silent this long stops by itself.
     nonisolated static let defaultSilenceTimeout: Duration = .seconds(8)
 
-    /// The host's accepted range and default for `vad.end_silence_ms`.
-    static let endSilenceRange = 200...2000
+    /// The host's default for `vad.end_silence_ms`.
     static let defaultEndSilenceMs = 512
+    /// Accessibility mode waits at least this long: a block mid-sentence
+    /// mustn't end the sentence.
+    nonisolated static let accessibleEndSilenceMs = 1500
+
+    /// The pause slider's range: up to 2000 ms, or the host's limit of
+    /// 4000 ms with Accessibility mode on.
+    var endSilenceRange: ClosedRange<Int> { Self.endSilenceRange(accessibilityMode: accessibilityMode) }
+
+    nonisolated static func endSilenceRange(accessibilityMode: Bool) -> ClosedRange<Int> {
+        200...(accessibilityMode ? 4000 : 2000)
+    }
+
+    /// `ms` in the slider's range; with Accessibility mode on, at least
+    /// accessibleEndSilenceMs. Turning the mode off keeps the pause, up to 2000 ms.
+    nonisolated static func endSilence(_ ms: Int, accessibilityMode: Bool) -> Int {
+        let range = endSilenceRange(accessibilityMode: accessibilityMode)
+        let wanted = accessibilityMode ? max(ms, accessibleEndSilenceMs) : ms
+        return min(max(wanted, range.lowerBound), range.upperBound)
+    }
 
     private enum Keys {
         static let appLanguage = "appLanguage"
@@ -259,7 +280,7 @@ final class AppSettings: ObservableObject {
         summaryForm = SummaryForm(rawValue: defaults.string(forKey: Keys.summaryForm) ?? "") ?? .paragraph
         targetLanguage = defaults.string(forKey: Keys.targetLanguage) ?? LanguagePreset.defaultCode
         let stored = defaults.object(forKey: Keys.endSilenceMs) as? Int ?? Self.defaultEndSilenceMs
-        endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
+        endSilenceMs = Self.endSilence(stored, accessibilityMode: defaults.bool(forKey: Keys.accessibilityMode))
         hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
         keepHistory = defaults.bool(forKey: Keys.keepHistory)
         cleanUp = defaults.object(forKey: Keys.cleanUp) as? Bool ?? true

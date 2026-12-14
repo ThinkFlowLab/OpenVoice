@@ -172,7 +172,8 @@ more time to speak, for example to people who stutter or pause for long.
 On, a session without speech stops after 30 or 60 seconds, or only when
 you stop it (Stop after silence), instead of after 8 seconds, and the
 card counts down its last 3 seconds next to Stop; speaking again resets
-it. Off, nothing changes.
+it. A pause of at least 1.5 s ends a sentence (Pause Detection goes up to
+4 s, which needs a host that accepts it). Off, nothing changes.
 
 Each session tells the host which app was in front when it started (its
 bundle id, and whether a search field had focus), so the clean-up fits

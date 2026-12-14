@@ -23,7 +23,7 @@ final class OverlayState: ObservableObject {
     /// Whether the session is listening: the card then offers Stop,
     /// whatever it shows (a sentence just pasted, too).
     @Published var canStop = false
-    /// Accessibility mode: seconds until a silent session stops by itself,
+    /// Assist mode: seconds until a silent session stops by itself,
     /// in its last few seconds; nil otherwise.
     @Published var stoppingIn: Int?
     /// What the Stop button does.

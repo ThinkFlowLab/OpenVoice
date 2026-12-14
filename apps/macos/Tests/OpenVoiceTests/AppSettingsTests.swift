@@ -10,7 +10,7 @@ struct AppSettingsTests {
         #expect(AppSettings.free(.leftOption, taken: [.leftOption, .leftCommand]) == .leftControl)
     }
 
-    /// Off, Accessibility mode changes nothing: 8 s, whatever was picked.
+    /// Off, Assist mode changes nothing: 8 s, whatever was picked.
     @Test func silenceTimeoutIsEightSecondsWithoutAccessibilityMode() {
         for option in AutoStop.allCases {
             #expect(AppSettings.silenceTimeout(accessibilityMode: false, autoStop: option) == .seconds(8))

@@ -550,7 +550,7 @@ final class DictationController: ObservableObject {
 
     /// Runs `action` after `delay`, unless another expire() or end() comes first.
     /// Stops the session after the silence timeout (AppSettings.silenceTimeout).
-    /// With Accessibility mode set to never stop, no timer runs: the hotkey,
+    /// With Assist mode set to never stop, no timer runs: the hotkey,
     /// Stop or Esc ends the session. With it on, the card counts down the
     /// last seconds, so the stop doesn't come as a surprise; speaking again
     /// (speech_start cancels the timer) clears it.

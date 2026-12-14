@@ -162,12 +162,13 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   only from the menu bar dropdown and stop them with the card's Stop button
   or Esc), hold to talk and when to insert, whether Transcribe cleans up, the
   target language, paragraph or bullets for Summary, how long a pause ends a
-  sentence, Accessibility mode (below), whether the host is running (with
+  sentence, Assist mode (below), whether the host is running (with
   its log), the permissions
   walkthrough and the app's
   language.
 
-**Accessibility mode** (Settings → Accessibility, off by default) gives
+**Assist mode** (Settings → Assist, off by default; not the macOS
+Accessibility permission OpenVoice also asks for) gives
 more time to speak, for example to people who stutter or pause for long.
 On, a session without speech stops after 30 or 60 seconds, or only when
 you stop it (Stop after silence), instead of after 8 seconds, and the

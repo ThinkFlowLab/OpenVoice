@@ -84,8 +84,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section(tr("Accessibility", "无障碍")) {
-                Toggle(tr("Accessibility mode", "无障碍模式"), isOn: $settings.accessibilityMode)
+            Section(tr("Assist", "协助")) {
+                Toggle(tr("Assist mode", "协助模式"), isOn: $settings.accessibilityMode)
                 Text(tr("More time to speak, for example if you stutter or pause for long: a pause of at least 1.5 s ends a sentence (Pause Detection, up to 4 s). With Clean up speech, stuttered starts of a word are removed and the word you reached is kept (\"Jo-, Jo-, John\" → \"John\"). Off, a session stops after 8 seconds of silence.",
                         "给说话留出更多时间，例如口吃或停顿较长时：停顿至少 1.5 秒才算一句话结束（见“停顿检测”，最长 4 秒）。开启“口语清理”时，会去掉一个词的结巴开头，只保留你最终说出的完整词（“Jo-、Jo-、John”→“John”）。关闭时，静音 8 秒后会自动停止。"))
                     .font(.caption)
@@ -118,8 +118,8 @@ struct SettingsView: View {
                     in: Double(settings.endSilenceRange.lowerBound)...Double(settings.endSilenceRange.upperBound),
                     step: 50
                 )
-                Text(tr("How long a pause has to be before the current sentence is considered finished, finalized, and pasted. Shorter feels snappier but risks cutting off slow speakers mid-sentence; longer is more patient but adds latency before pasting. 200–2000 ms; with Accessibility mode, 1500–4000 ms.",
-                        "说话停顿超过这个时长，就认为这句话说完了，立即识别并粘贴。设得短响应更快，但说话慢的人容易被提前截断；设得长更耐心等待，但粘贴会慢一点。范围 200–2000 毫秒；开启无障碍模式时为 1500–4000 毫秒。"))
+                Text(tr("How long a pause has to be before the current sentence is considered finished, finalized, and pasted. Shorter feels snappier but risks cutting off slow speakers mid-sentence; longer is more patient but adds latency before pasting. 200–2000 ms; with Assist mode, 1500–4000 ms.",
+                        "说话停顿超过这个时长，就认为这句话说完了，立即识别并粘贴。设得短响应更快，但说话慢的人容易被提前截断；设得长更耐心等待，但粘贴会慢一点。范围 200–2000 毫秒；开启协助模式时为 1500–4000 毫秒。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

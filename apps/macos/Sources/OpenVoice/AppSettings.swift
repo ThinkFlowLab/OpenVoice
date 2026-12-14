@@ -47,7 +47,7 @@ enum InsertMode: String {
 }
 
 /// How long a session waits through silence before it stops by itself,
-/// when Accessibility mode is on.
+/// when Assist mode is on.
 enum AutoStop: String, CaseIterable, Identifiable {
     case seconds30
     case seconds60
@@ -195,7 +195,7 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    /// Accessibility mode: more time for people who stutter or pause for
+    /// Assist mode: more time for people who stutter or pause for
     /// long. Off by default, and off changes nothing.
     @Published var accessibilityMode: Bool {
         didSet {
@@ -204,7 +204,7 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    /// With Accessibility mode on: when a silent session stops by itself.
+    /// With Assist mode on: when a silent session stops by itself.
     @Published var autoStop: AutoStop {
         didSet { UserDefaults.standard.set(autoStop.rawValue, forKey: Keys.autoStop) }
     }
@@ -216,24 +216,24 @@ final class AppSettings: ObservableObject {
         accessibilityMode ? autoStop.duration : defaultSilenceTimeout
     }
 
-    /// Without Accessibility mode, a session silent this long stops by itself.
+    /// Without Assist mode, a session silent this long stops by itself.
     nonisolated static let defaultSilenceTimeout: Duration = .seconds(8)
 
     /// The host's default for `vad.end_silence_ms`.
     static let defaultEndSilenceMs = 512
-    /// Accessibility mode waits at least this long: a block mid-sentence
+    /// Assist mode waits at least this long: a block mid-sentence
     /// mustn't end the sentence.
     nonisolated static let accessibleEndSilenceMs = 1500
 
     /// The pause slider's range: up to 2000 ms, or the host's limit of
-    /// 4000 ms with Accessibility mode on.
+    /// 4000 ms with Assist mode on.
     var endSilenceRange: ClosedRange<Int> { Self.endSilenceRange(accessibilityMode: accessibilityMode) }
 
     nonisolated static func endSilenceRange(accessibilityMode: Bool) -> ClosedRange<Int> {
         200...(accessibilityMode ? 4000 : 2000)
     }
 
-    /// `ms` in the slider's range; with Accessibility mode on, at least
+    /// `ms` in the slider's range; with Assist mode on, at least
     /// accessibleEndSilenceMs. Turning the mode off keeps the pause, up to 2000 ms.
     nonisolated static func endSilence(_ ms: Int, accessibilityMode: Bool) -> Int {
         let range = endSilenceRange(accessibilityMode: accessibilityMode)

@@ -67,7 +67,7 @@ struct HostListenSessionTests {
         #expect(HostListenSession.hostMode(.respond, cleanUp: true) == "respond")
     }
 
-    /// Accessibility mode asks for the stutter clean-up, only when clean-up runs.
+    /// Assist mode asks for the stutter clean-up, only when clean-up runs.
     @Test func stutterIsSentOnlyWithCleanUp() throws {
         func options(cleanUp: Bool, stutter: Bool, mode: DictationMode = .transcribe) throws -> [String: Any] {
             let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:9")!, mode: mode, outputLanguage: nil,

@@ -46,6 +46,33 @@ enum InsertMode: String {
     case afterConfirm
 }
 
+/// How long a session waits through silence before it stops by itself,
+/// when Accessibility mode is on.
+enum AutoStop: String, CaseIterable, Identifiable {
+    case seconds30
+    case seconds60
+    /// Only the hotkey, Stop or Esc ends the session.
+    case never
+
+    var id: String { rawValue }
+
+    var duration: Duration? {
+        switch self {
+        case .seconds30: return .seconds(30)
+        case .seconds60: return .seconds(60)
+        case .never: return nil
+        }
+    }
+
+    @MainActor var label: String {
+        switch self {
+        case .seconds30: return tr("After 30 seconds", "30 秒后")
+        case .seconds60: return tr("After 60 seconds", "60 秒后")
+        case .never: return tr("Only when I stop it", "只在我手动停止时")
+        }
+    }
+}
+
 /// User settings, persisted in UserDefaults. One shared instance, observed
 /// by the views that show them, and used only on the main actor.
 @MainActor
@@ -168,6 +195,27 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Accessibility mode: more time for people who stutter or pause for
+    /// long. Off by default, and off changes nothing.
+    @Published var accessibilityMode: Bool {
+        didSet { UserDefaults.standard.set(accessibilityMode, forKey: Keys.accessibilityMode) }
+    }
+
+    /// With Accessibility mode on: when a silent session stops by itself.
+    @Published var autoStop: AutoStop {
+        didSet { UserDefaults.standard.set(autoStop.rawValue, forKey: Keys.autoStop) }
+    }
+
+    /// A session with no speech for this long stops by itself; nil, never.
+    var silenceTimeout: Duration? { Self.silenceTimeout(accessibilityMode: accessibilityMode, autoStop: autoStop) }
+
+    nonisolated static func silenceTimeout(accessibilityMode: Bool, autoStop: AutoStop) -> Duration? {
+        accessibilityMode ? autoStop.duration : defaultSilenceTimeout
+    }
+
+    /// Without Accessibility mode, a session silent this long stops by itself.
+    nonisolated static let defaultSilenceTimeout: Duration = .seconds(8)
+
     /// The host's accepted range and default for `vad.end_silence_ms`.
     static let endSilenceRange = 200...2000
     static let defaultEndSilenceMs = 512
@@ -190,6 +238,8 @@ final class AppSettings: ObservableObject {
         static let holdToTalk = "holdToTalk"
         static let insertMode = "insertMode"
         static let agentDraft = "agentDraft"
+        static let accessibilityMode = "accessibilityMode"
+        static let autoStop = "autoStop"
     }
 
     private init() {
@@ -219,6 +269,8 @@ final class AppSettings: ObservableObject {
         agentDraft = defaults.bool(forKey: Keys.agentDraft)
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
         speechModel = SpeechModel.chosen
+        accessibilityMode = defaults.bool(forKey: Keys.accessibilityMode)
+        autoStop = AutoStop(rawValue: defaults.string(forKey: Keys.autoStop) ?? "") ?? .seconds30
     }
 
     /// `wanted`, unless another hotkey has it: then the first key no other

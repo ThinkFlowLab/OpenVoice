@@ -84,6 +84,25 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section(tr("Accessibility", "无障碍")) {
+                Toggle(tr("Accessibility mode", "无障碍模式"), isOn: $settings.accessibilityMode)
+                Text(tr("More time to speak, for example if you stutter or pause for long. Off, a session stops after 8 seconds of silence.",
+                        "给说话留出更多时间，例如口吃或停顿较长时。关闭时，静音 8 秒后会自动停止。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if settings.accessibilityMode {
+                    Picker(tr("Stop after silence", "静音后停止"), selection: $settings.autoStop) {
+                        ForEach(AutoStop.allCases) { option in
+                            Text(option.label).tag(option)
+                        }
+                    }
+                    Text(tr("When a session with no speech stops by itself. The hotkey, Stop and Esc always stop it.",
+                            "没有说话时，多久后自动停止。热键、“停止”和 Esc 随时都能停止。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section(tr("Pause Detection", "停顿检测")) {
                 HStack {
                     Text(tr("Cutoff after pause", "停顿截断时长"))

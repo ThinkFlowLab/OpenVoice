@@ -25,8 +25,6 @@ final class DictationController: ObservableObject {
     /// The running (or last) session's mode.
     @Published private(set) var mode: DictationMode = .transcribe
 
-    /// A session with no speech for this long stops by itself.
-    private static let silenceTimeout: Duration = .seconds(8)
     /// Summary stops listening just under the host's audio limit: past it the host would split the recording and
     /// send a summary per part. shortcut: the host's default max_audio_seconds (600); read /v1/capabilities when
     /// the app can talk to a host set lower.
@@ -244,7 +242,7 @@ final class DictationController: ObservableObject {
             overlay.show(.listening)
         }
         // Held: it stops when the key is let go, however long the silence.
-        if !pushToTalk { expire(after: Self.silenceTimeout) { $0.stop() } }
+        if !pushToTalk { armSilenceTimer() }
         listeningSince = .now
         if mode == .summarize {
             summaryTimer = Task { [weak self] in
@@ -291,10 +289,10 @@ final class DictationController: ObservableObject {
             timer?.cancel()
         case .speechEnd:
             // speech_start stopped the silence timer: start it again.
-            if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
+            if status == .listening { armSilenceTimer() }
             if mode == .respond && !drafting { chat.thinking() }
         case .speechDropped:
-            if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
+            if status == .listening { armSilenceTimer() }
             if mode == .respond { chat.hear("") } else { clearLiveText() }
         case .answerDelta(let text):
             chat.answerDelta(text)
@@ -306,7 +304,7 @@ final class DictationController: ObservableObject {
             if status == .listening { timer?.cancel() } else { waitForFinish(extra: .seconds(timeoutSeconds)) }
         case .confirmAnswered:
             chat.actionSettled()
-            if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } } else { waitForFinish() }
+            if status == .listening { armSilenceTimer() } else { waitForFinish() }
         case .transcript(let text, let raw, _) where mode == .respond && drafting:
             // To review: into the Agent window's box, asked only on Return.
             let heard = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -550,6 +548,17 @@ final class DictationController: ObservableObject {
     }
 
     /// Runs `action` after `delay`, unless another expire() or end() comes first.
+    /// Stops the session after the silence timeout (AppSettings.silenceTimeout).
+    /// With Accessibility mode set to never stop, no timer runs: the hotkey,
+    /// Stop or Esc ends the session.
+    private func armSilenceTimer() {
+        guard let timeout = AppSettings.shared.silenceTimeout else {
+            timer?.cancel()
+            return
+        }
+        expire(after: timeout) { $0.stop() }
+    }
+
     private func expire(after delay: Duration, _ action: @escaping @MainActor (DictationController) -> Void) {
         timer?.cancel()
         timer = Task { [weak self] in

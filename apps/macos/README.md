@@ -47,6 +47,26 @@ History. An edit still open when Translate starts is closed, and Translate
 won't start while its window has focus, since the translation would be pasted
 there. The window keeps the latest 200 sentences until Clear or quit.
 
+Two settings change this flow (Settings → Dictation); both are off by
+default:
+
+- **Hold a hotkey to talk.** Held longer than half a second, a hotkey
+  listens until you let go, as one utterance however long you pause
+  (push-to-talk, `vad.model: "off"`). Any other key or click while it is
+  held cancels it, so holding ⌘ before a shortcut doesn't start
+  dictation. If the key-up is missed (secure input, say), the session
+  still stops within half a second of letting go. A tap still works as
+  above.
+- **Insert: After I confirm.** Transcribe and Translate collect what you
+  say as a draft in the card instead of pasting each sentence. When
+  listening stops, tap the same hotkey once more to insert the draft, or
+  press Esc to discard it. Esc works from any app, so a discarded draft is
+  copied, in case the Esc was meant for something else. While a draft
+  waits, the other hotkeys only say so. It goes in only if the app and
+  field you started in still have focus; otherwise it is copied, and the
+  card says so. If the session fails, what was said before the failure
+  waits the same way.
+
 Tap Left Control to ask Agent (the host's respond mode): it answers each
 question in the Agent window, streaming the answer as it is written, and
 pastes nothing. The window keeps this run's exchanges until Clear, and each
@@ -66,6 +86,14 @@ Accessibility, or by pasting once that app is in front again; only while
 the same field still has the same text selected. Otherwise the answer is
 copied and the selection is left alone. Settings → Agent turns this off;
 the selection only ever goes to the host on this Mac.
+
+You can also type a question or a follow-up in the box at the bottom of
+the Agent window and press Return: it is answered the same way, with the
+same conversation (`POST /v1/respond`). **Agent Window** in the menu bar
+dropdown opens the window without speaking first. With **Review before
+sending** on (a switch in the window, off by default), a spoken question
+goes into that box instead of being asked: check or edit it, then press
+Return to ask it, or Esc to clear it.
 
 Tap Right Option for a summary: OpenVoice listens through pauses until you
 tap Right Option again (or press Esc), then pastes a summary of everything
@@ -119,16 +147,23 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   in the common `mcpServers` format); Reload applies an edit. A change
   restarts the built-in host, which takes a few seconds; the models keep
   running. A host the app didn't start keeps its own settings.
-- **Model**: downloads the ASR and LLM models (and the notes model while
-  notes are on) and installs the fast
-  speech model; the speech model's speed, sent as `options.speed` (Fast,
-  the host's smaller model, only while it answers); and whether each of
-  the host's models answers.
+- **Model**: a dropdown for each stage, with Download and its state
+  beside it. Speech: Qwen3-ASR 1.7B Accurate (the default) or Fast (the
+  host's smaller model, sent as `options.speed`, installed here),
+  Cohere Transcribe 2 or its Nano (compared in the root README,
+  "Choosing a speech model"; switching restarts speech recognition, and
+  with a Cohere model there is no fast model). Text and Translation: the
+  built-in Qwen3 4B or a model Ollama or LM Studio serves on this Mac
+  (`LocalServers.swift`). Every stage can also go to another server,
+  after the user agrees to what it sends. Below: every downloaded model,
+  chosen or not, with its size and Remove, and whether each of the
+  host's models answers.
 - **Settings**: the four hotkeys (or **Use hotkeys** off, to start modes
   only from the menu bar dropdown and stop them with the card's Stop button
-  or Esc), whether Transcribe cleans up, the target language, paragraph or
-  bullets for Summary, how long a pause ends a sentence, whether the host
-  is running (with its log), the permissions walkthrough and the app's
+  or Esc), hold to talk and when to insert, whether Transcribe cleans up, the
+  target language, paragraph or bullets for Summary, how long a pause ends a
+  sentence, whether the host is running (with its log), the permissions
+  walkthrough and the app's
   language.
 
 Each session tells the host which app was in front when it started (its

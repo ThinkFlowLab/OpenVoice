@@ -108,7 +108,7 @@ private struct GetStartedView: View {
                        "下载模型。除非你把某个环节交给其他服务器（见“模型”标签页），所有环节都在本机运行。"))
             // A build without the bundled runtime can't download or start models, as in the Model tab.
             if HostSupervisor.bundledRuntime != nil {
-                ModelDownloadRow(service: .asr, name: tr("Speech model", "语音模型"), detail: "Qwen3-ASR 1.7B · 4.7 GB")
+                ModelDownloadRow(service: .asr, name: tr("Speech model", "语音模型"), detail: "\(settings.speechModel.name) · \(settings.speechModel.download)")
                 ModelDownloadRow(service: .llm, name: tr("Text model", "文本模型"),
                                  detail: tr("Qwen3 4B · 2.3 GB · cleans up, translates and answers", "Qwen3 4B · 2.3 GB · 清理、翻译和回答"))
                 Text(tr("Each loads as soon as it is downloaded, and at every launch (up to a minute). Other models: Model tab.",

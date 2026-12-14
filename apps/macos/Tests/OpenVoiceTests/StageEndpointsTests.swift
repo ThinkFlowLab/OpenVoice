@@ -32,6 +32,27 @@ struct StageEndpointsTests {
         #expect(env["OPENVOICE_MT_URL"] == "http://127.0.0.1:8101" && env["OPENVOICE_MT_MODEL"] == HostSupervisor.textModel)
     }
 
+    @Test func withoutTheLocalTextModelTranslationFollowsATextModelOnThisMac() {
+        let env = StageEndpoints.environment(
+            [.llm: StageEndpoint(url: "http://localhost:11434/v1", model: "m", consentedHost: "localhost")],
+            keys: { _ in nil }, localTextModel: false)
+        #expect(env["OPENVOICE_MT_URL"] == nil && env["OPENVOICE_LLM_URL"] == "http://localhost:11434/v1")
+    }
+
+    @Test func withoutTheLocalTextModelTranslationStillNeverLeavesWithoutConsent() {
+        let env = StageEndpoints.environment(
+            [.llm: StageEndpoint(url: "https://api.example.com", model: "m", consentedHost: "api.example.com")],
+            keys: { _ in nil }, localTextModel: false)
+        #expect(env["OPENVOICE_MT_URL"] == "http://127.0.0.1:8101")
+        #expect(StageEndpoints.translationWaitsForTheLocalTextModel(
+            [.llm: StageEndpoint(url: "https://api.example.com", model: "m", consentedHost: "api.example.com")]))
+        #expect(!StageEndpoints.translationWaitsForTheLocalTextModel(
+            [.llm: StageEndpoint(url: "http://localhost:11434/v1", model: "m", consentedHost: "localhost")]))
+        #expect(!StageEndpoints.translationWaitsForTheLocalTextModel(
+            [.llm: StageEndpoint(url: "https://api.example.com", model: "m", consentedHost: "api.example.com"),
+             .mt: StageEndpoint(url: "https://api.example.com", model: "m", consentedHost: "api.example.com")]))
+    }
+
     @Test func aModelsSizeCountsLinkedFilesOnce() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: dir.appending(path: "blobs"), withIntermediateDirectories: true)

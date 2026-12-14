@@ -136,7 +136,7 @@ final class HostSupervisor: ObservableObject {
     private var hostSettings: NotesAndTools.HostFiles?
     /// A dictation or Agent session is running: a restart would cut it off,
     /// so a settings change waits for it to end (`sessionEnded()`).
-    private var sessionRunning = false
+    @Published private(set) var sessionRunning = false
     /// A Notes & tools change waits for the session to end.
     @Published private(set) var restartPending = false
 
@@ -223,9 +223,14 @@ final class HostSupervisor: ObservableObject {
             paths.append(host.appending(path: "src/host/workers/mlx_cache_profile").path)
             environment["OPENVOICE_MLX_CACHE_MIB"] = "128"
             if service == .asr {
-                model = Self.speechModel
-                guard Self.isDownloaded(model) else { return .notDownloaded }
+                let speech = SpeechModel.chosen
+                guard let snapshot = Self.snapshot(speech.repo) else { return .notDownloaded }
+                environment["PYTHONPATH"] = paths.joined(separator: ":")
+                return .run(arguments: Self.speechArguments(speech, snapshot: snapshot.path, host: host.path),
+                            environment: environment)
             } else {
+                // A Cohere model is faster than the fast model already; the host is told there is none.
+                guard !SpeechModel.chosen.isCohere else { return .notNeeded }
                 guard FileManager.default.fileExists(atPath: Self.fastModel.appending(path: "model.safetensors").path)
                 else { return .notDownloaded }
                 model = Self.fastModel.path
@@ -319,8 +324,41 @@ final class HostSupervisor: ObservableObject {
         var files = NotesAndTools.shared.hostFiles(
             python: host.appending(path: "python/bin/python3").path,
             pythonPath: host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path)
-        files.environment.merge(StageEndpoints.shared.environment()) { $1 }
+        files.environment.merge(Self.hostEnvironment(speech: .chosen, endpoints: StageEndpoints.shared.environment())) { $1 }
         return files
+    }
+
+    /// The host's speech settings: the chosen local model's, unless the user
+    /// sent speech to another server, whose settings win.
+    nonisolated static func hostEnvironment(speech: SpeechModel, endpoints: [String: String]) -> [String: String] {
+        speech.hostEnvironment.merging(endpoints) { $1 }
+    }
+
+    /// How the speech server on port 8100 runs `model`: Qwen3-ASR on vLLM,
+    /// a Cohere model on host/workers/cohere_asr.py, from its downloaded files.
+    nonisolated static func speechArguments(_ model: SpeechModel, snapshot: String, host: String) -> [String] {
+        let port = String(Service.asr.port)
+        return model.isCohere
+            ? ["-s", host + "/src/host/workers/cohere_asr.py", snapshot, "--name", model.served, "--port", port]
+            : ["-s", "-m", "vllm.entrypoints.cli.main", "serve", model.repo, "--host", "127.0.0.1", "--port", port]
+    }
+
+    /// The user picked another speech model in the Model tab: its server
+    /// takes port 8100 (or it waits for Download), the fast model starts or
+    /// stops with it, and the host restarts with the new model's name. The
+    /// Model tab offers this only while no session runs.
+    func applySpeechModel() {
+        cancelDownload(.asr)
+        Task {
+            for service in [Service.asr, .asrFast] {
+                if processes[service] != nil {
+                    await restart(service)
+                } else if states[service] != .external, states[service] != .installing {
+                    await start(service)
+                }
+            }
+        }
+        applyNotesAndTools()
     }
 
     /// Brings what runs in line with the Notes & tools settings: the host
@@ -381,48 +419,97 @@ final class HostSupervisor: ObservableObject {
         if states[service] != .external { states[service] = .off }
     }
 
-    /// The folder of `service`'s model on this Mac, if it is there.
-    nonisolated static func modelFolder(_ service: Service) -> URL? {
-        let folder = service == .asrFast ? fastModel : downloadable(service).map {
-            FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/huggingface/hub")
-                .appending(path: "models--" + $0.replacingOccurrences(of: "/", with: "--"))
-        }
-        return folder.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+    /// A model's folder on this Mac, chosen or not; `service` runs it when it is the chosen one.
+    struct DownloadedModel: Identifiable, Hashable {
+        let name: String
+        let folder: URL
+        let service: Service?
+        var id: URL { folder }
     }
 
-    /// The disk space the files under `folder` take; links count as links, so
-    /// a Hugging Face snapshot's files count once, in its blobs.
+    /// The Hugging Face cache, where downloads go.
+    nonisolated static let hubDirectory = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/huggingface/hub")
+
+    /// Every model the Model tab offers whose folder is on this Mac, whichever is chosen.
+    nonisolated static func downloadedModels(hub: URL = hubDirectory, fast: URL = fastModel,
+                                             chosen: SpeechModel = .chosen) -> [DownloadedModel] {
+        func cached(_ repo: String) -> URL { hub.appending(path: "models--" + repo.replacingOccurrences(of: "/", with: "--")) }
+        let all = SpeechModel.allCases.map { DownloadedModel(name: $0.name, folder: cached($0.repo), service: $0 == chosen ? .asr : nil) }
+            + [DownloadedModel(name: SpeechModel.qwen.name + " · Fast", folder: fast, service: .asrFast),
+               DownloadedModel(name: "Qwen3 4B Instruct", folder: cached(textModel), service: .llm),
+               DownloadedModel(name: "Qwen3 Embedding 0.6B", folder: cached(embedModel), service: .embed)]
+        return all.filter { FileManager.default.fileExists(atPath: $0.folder.path) }
+    }
+
+    /// The files a model takes on disk: its own, and the ones its links point
+    /// to, which newer Hugging Face caches keep in a store every model shares
+    /// (hub/blobs). Each file counts once.
+    nonisolated static func files(of folder: URL) -> Set<URL> {
+        var found: Set<URL> = []
+        let items = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+        while let item = items?.nextObject() as? URL {
+            let file = item.resolvingSymlinksInPath()
+            if (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true { found.insert(file) }
+        }
+        return found
+    }
+
+    /// The disk space a model takes, the files it links to included.
     nonisolated static func size(of folder: URL) -> Int64 {
-        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
-        var total: Int64 = 0
-        while let file = files?.nextObject() as? URL {
-            total += Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-        }
-        return total
+        size(of: files(of: folder))
     }
 
-    /// Whether `service`'s model can be removed: it is here, the app runs its
-    /// server or none, and nothing is being downloaded or installed.
-    func canRemove(_ service: Service) -> Bool {
-        guard Self.bundledRuntime != nil, Self.modelFolder(service) != nil else { return false }
+    nonisolated private static func size(of files: Set<URL>) -> Int64 {
+        files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0) }
+    }
+
+    /// Deletes a model's folder and the files in the shared store that no
+    /// other model beside it links to. Returns the bytes freed and whether
+    /// the folder is gone.
+    nonisolated static func delete(_ folder: URL) -> (freed: Int64, removed: Bool) {
+        let files = FileManager.default
+        let parent = folder.deletingLastPathComponent().resolvingSymlinksInPath().path + "/"
+        let own = folder.resolvingSymlinksInPath().path + "/"
+        let others = ((try? files.contentsOfDirectory(at: folder.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent != folder.lastPathComponent && $0.lastPathComponent != "blobs" }
+            .reduce(into: Set<URL>()) { $0.formUnion(Self.files(of: $1)) }
+        let only = Self.files(of: folder).subtracting(others)
+        let freed = size(of: only)
+        guard (try? files.removeItem(at: folder)) != nil else { return (0, false) }
+        // Only store files beside the model folder: a link pointing anywhere else is left alone.
+        for file in only where !file.path.hasPrefix(own) && file.path.hasPrefix(parent) {
+            try? files.removeItem(at: file)
+        }
+        return (freed, true)
+    }
+
+    /// Whether `model` can be removed: the app runs its server or none, and
+    /// nothing is being downloaded or installed for it.
+    func canRemove(_ model: DownloadedModel) -> Bool {
+        guard let service = model.service else { return true }
         switch states[service] {
         case .external, .downloading, .installing: return false
         default: return installer == nil || service != .asr
         }
     }
 
-    /// Stops `service`'s server and deletes its model; it can be downloaded
-    /// (or, the fast model, installed) again. Returns the bytes freed.
-    func remove(_ service: Service) async -> Int64 {
-        guard canRemove(service), let folder = Self.modelFolder(service) else { return 0 }
-        if let process = processes.removeValue(forKey: service) {
+    /// Deletes `model`, stopping its server first if it runs one; it can be
+    /// downloaded (or, the fast model, installed) again. Returns the bytes freed.
+    func remove(_ model: DownloadedModel) async -> Int64 {
+        guard canRemove(model) else { return 0 }
+        let folder = model.folder
+        if let service = model.service, let process = processes.removeValue(forKey: service) {
             process.terminate()
             for _ in 0..<50 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
-        let freed = Self.size(of: folder)
-        let removed = (try? FileManager.default.removeItem(at: folder)) != nil
-        states[service] = removed ? .notDownloaded : .failed(tr("Couldn't delete \(folder.path).", "无法删除 \(folder.path)。"))
+        // Measuring and deleting gigabytes of files would stall the window.
+        let (freed, removed) = await Task.detached { Self.delete(folder) }.value
+        if let service = model.service {
+            states[service] = removed ? .notDownloaded : .failed(tr("Couldn't delete \(folder.path).", "无法删除 \(folder.path)。"))
+        }
+        // Without the local text model, translation may follow the text model (StageEndpoints.environment).
+        if model.service == .llm { applyEndpoints() }
         await HostStatus.shared.refresh()
         return removed ? freed : 0
     }
@@ -432,7 +519,8 @@ final class HostSupervisor: ObservableObject {
     var canInstallFastModel: Bool {
         switch states[.asrFast] {
         case .notDownloaded, .failed:
-            installer == nil && Self.bundledRuntime != nil && Self.isDownloaded(Self.speechModel)
+            !SpeechModel.chosen.isCohere && installer == nil && Self.bundledRuntime != nil
+                && Self.isDownloaded(SpeechModel.qwen.repo)
                 && !FileManager.default.fileExists(atPath: Self.fastModel.appending(path: "model.safetensors").path)
         default:
             false
@@ -444,7 +532,7 @@ final class HostSupervisor: ObservableObject {
     /// minute, 2.1 GB), then starts its server.
     func installFastModel() {
         guard canInstallFastModel, installer == nil, let host = Self.bundledHost, let runtime = Self.bundledRuntime,
-              let source = Self.snapshot(Self.speechModel) else { return }
+              let source = Self.snapshot(SpeechModel.qwen.repo) else { return }
         let process = Process()
         process.executableURL = host.appending(path: "python/bin/python3")
         process.arguments = ["-s", host.appending(path: "src/host/workers/quantize_asr.py").path,
@@ -481,7 +569,7 @@ final class HostSupervisor: ObservableObject {
     /// speech and text models (the fast one is installed, installFastModel).
     nonisolated static func downloadable(_ service: Service) -> String? {
         switch service {
-        case .asr: speechModel
+        case .asr: SpeechModel.chosen.repo
         case .llm: textModel
         case .embed: embedModel
         case .host, .asrFast: nil
@@ -582,15 +670,17 @@ final class HostSupervisor: ObservableObject {
         return true
     }
 
-    nonisolated private static let speechModel = "Qwen/Qwen3-ASR-1.7B"
     nonisolated static let textModel = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     /// The host's default embedding model (OPENVOICE_EMBED_MODEL).
-    nonisolated private static let embedModel = "Qwen/Qwen3-Embedding-0.6B"
+    nonisolated static let embedModel = "Qwen/Qwen3-Embedding-0.6B"
     nonisolated private static let fastModel = modelDirectory.appending(path: "qwen3-asr-1.7b-q4")
 
     /// Whether a Hugging Face model is in the local cache, where
     /// start_local.sh's servers put it too.
     private static func isDownloaded(_ model: String) -> Bool { snapshot(model) != nil }
+
+    /// Whether the local text model is on this Mac (StageEndpoints.environment).
+    static var hasLocalTextModel: Bool { isDownloaded(textModel) }
 
     /// The model's files in the Hugging Face cache, if they are all there: the
     /// snapshot refs/main names, which is what its server, run offline, loads.

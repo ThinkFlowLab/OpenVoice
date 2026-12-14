@@ -94,10 +94,27 @@ final class StageEndpoints: ObservableObject {
 
     /// The host's environment for these stages.
     func environment() -> [String: String] {
-        Self.environment(endpoints, keys: { Keychain.get(for: $0) })
+        Self.environment(endpoints, keys: { Keychain.get(for: $0) }, localTextModel: HostSupervisor.hasLocalTextModel)
     }
 
-    nonisolated static func environment(_ endpoints: [Stage: StageEndpoint], keys: (Stage) -> String?) -> [String: String] {
+    /// Whether translation, kept on this Mac, needs the local text model:
+    /// the text model went to a server off this Mac, where translation may
+    /// go only once the user agrees (moveTranslationToTheTextModel).
+    nonisolated static func translationWaitsForTheLocalTextModel(_ endpoints: [Stage: StageEndpoint]) -> Bool {
+        guard endpoints[.mt] == nil, let llm = endpoints[.llm],
+              let server = check(url: llm.url, hasKey: false) else { return false }
+        return !server.local
+    }
+
+    /// Sends translation where the text model went, with its model and key;
+    /// the user agreed in the Remove dialog, which says what it sends.
+    func moveTranslationToTheTextModel() {
+        guard let llm = endpoints[.llm] else { return }
+        _ = set(.mt, url: llm.url, model: llm.model, key: Keychain.get(for: .llm) ?? "", consent: true)
+    }
+
+    nonisolated static func environment(_ endpoints: [Stage: StageEndpoint], keys: (Stage) -> String?,
+                                        localTextModel: Bool = true) -> [String: String] {
         var environment: [String: String] = [:]
         for (stage, endpoint) in endpoints {
             // A server changed outside the app since consent isn't used.
@@ -108,8 +125,10 @@ final class StageEndpoints: ObservableObject {
             if let key = keys(stage) { environment["OPENVOICE_\(stage.envName)_KEY"] = key }
         }
         // The host translates with the text model's server unless told otherwise: translation the user kept on
-        // this Mac stays here when only the text model moved.
-        if environment["OPENVOICE_LLM_URL"] != nil && environment["OPENVOICE_MT_URL"] == nil {
+        // this Mac stays here when only the text model moved. Without the local text model it follows a text
+        // model that is also on this Mac; one off this Mac it never follows unasked.
+        if environment["OPENVOICE_LLM_URL"] != nil && environment["OPENVOICE_MT_URL"] == nil
+            && (localTextModel || translationWaitsForTheLocalTextModel(endpoints)) {
             environment["OPENVOICE_MT_URL"] = "http://127.0.0.1:8101"
             environment["OPENVOICE_MT_MODEL"] = HostSupervisor.textModel
         }

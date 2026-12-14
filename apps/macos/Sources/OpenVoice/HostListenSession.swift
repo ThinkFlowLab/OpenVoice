@@ -87,8 +87,11 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// and the text model runs only for a sentence that has one, so a clean
     /// sentence is pasted as fast as without. Without clean-up it is
     /// `transcribe`, the words as recognized.
-    nonisolated static func hostMode(_ mode: DictationMode, cleanUp: Bool) -> String {
-        mode == .transcribe && cleanUp ? "polish" : mode.rawValue
+    /// An Agent question to review first (`draft`) is only written down,
+    /// cleaned up like Transcribe, and not answered.
+    nonisolated static func hostMode(_ mode: DictationMode, cleanUp: Bool, draft: Bool = false) -> String {
+        let writesDown = mode == .transcribe || (mode == .respond && draft)
+        return writesDown ? (cleanUp ? "polish" : "transcribe") : mode.rawValue
     }
 
     /// Connects at once; `ready` follows when the host accepted the session.
@@ -100,13 +103,14 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// `{role, content}` (at most 20), so a question can follow up on them.
     /// `cleanUp`: Transcribe asks for the host's clean-up (see hostMode).
     /// `context`: where the text goes (AppContext).
-    /// `form`: Summary's paragraph or bullets.
+    /// `form`: Summary's paragraph or bullets. `draft`: Agent writes the
+    /// question down for the user to review (see hostMode).
     init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, endSilenceMs: Int,
          dictionary: [Vocabulary.Term], replacements: [Vocabulary.Replacement] = [], speed: String, cleanUp: Bool, history: [[String: String]] = [],
-         context: [String: String] = [:], form: String? = nil,
+         context: [String: String] = [:], form: String? = nil, pushToTalk: Bool = false, draft: Bool = false,
          onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
-        var options: [String: Any] = ["mode": Self.hostMode(mode, cleanUp: cleanUp), "language": "auto", "speed": speed]
+        var options: [String: Any] = ["mode": Self.hostMode(mode, cleanUp: cleanUp, draft: draft), "language": "auto", "speed": speed]
         if let outputLanguage {
             options["output_language"] = outputLanguage
         }
@@ -134,7 +138,9 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
             "type": "start",
             "audio": ["encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1],
             "options": options,
-            "vad": ["model": mode == .summarize ? "off" : "silero", "end_silence_ms": endSilenceMs, "partials": true],
+            // Push-to-talk: no voice detection, so everything until stop is one utterance, pauses and all.
+            "vad": pushToTalk || mode == .summarize ? ["model": "off", "partials": true]
+                                                    : ["model": "silero", "end_silence_ms": endSilenceMs, "partials": true],
         ]
         let data = try! JSONSerialization.data(withJSONObject: start)
         startMessage = String(decoding: data, as: UTF8.self)

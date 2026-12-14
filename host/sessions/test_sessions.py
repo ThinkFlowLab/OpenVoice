@@ -1352,8 +1352,16 @@ def test_listen_level_vad_and_pause_are_chosen_per_session(backend):
         assert listen_events(ws, "final")[-1]["result"]["text"] == "Hi there."
 
 
+def test_listen_accepts_a_pause_of_up_to_4_s(backend):
+    """A block in stuttered speech can be silent for seconds without ending the sentence."""
+    with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "vad": {"model": "level", "end_silence_ms": 4000}})
+        assert ws.receive_json()["type"] == "ready"
+
+
 @pytest.mark.parametrize("start,code", [
-    ({**START, "vad": {"end_silence_ms": 50}}, "bad_request"), ({**START, "vad": {"model": "webrtc"}}, "bad_request"),
+    ({**START, "vad": {"end_silence_ms": 50}}, "bad_request"), ({**START, "vad": {"end_silence_ms": 4001}}, "bad_request"),
+    ({**START, "vad": {"model": "webrtc"}}, "bad_request"),
     ({**START, "audio": {"encoding": "pcm_s16le", "sample_rate": 44100, "channels": 1}}, "bad_request"),
     ({"type": "stop"}, "bad_request"), ({**START, "speakers": "yes"}, "bad_request"),
     ({**START, "speakers": True}, "unsupported_option"),  # speaker labels are a Labs feature, off by default

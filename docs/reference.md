@@ -278,7 +278,7 @@ This is the one streaming route (#47). The client streams the microphone. The ho
 | `{"type": "confirm", "id": "...", "approve": true}` | after a `confirm` event | Answers it (see MCP tools above). |
 
 - **`vad`:**
-  - `end_silence_ms` must be 200–2000. Raise it (800–1200) if pauses such as "uh … " split a sentence.
+  - `end_silence_ms` must be 200–4000. Raise it (800–1200) if pauses such as "uh … " split a sentence, and further (up to 4000) for speakers who stutter or pause for long, such as a block mid-word; each sentence is then pasted later.
   - `model` is `silero` (default), `level` (the old loudness detector, kept for comparison) or `off` (push-to-talk, below). `capabilities.listen.vad_models` lists them.
   - **Push-to-talk, `"model": "off"`:** the host runs no voice detection, so the audio between `start` and `stop` is one utterance however long the user pauses. `speech_start` comes with the first audio frame, `partial`s while it lasts, and `speech_end` at `stop`. Only a recording longer than `max_audio_seconds` is split there. `end_silence_ms` is ignored, and nothing is dropped as too short.
   - `partials: false` turns off `partial` events.

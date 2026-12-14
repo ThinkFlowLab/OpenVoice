@@ -1094,7 +1094,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                 warm_for(opts)
                 tuning = msg.get("vad") or {}
                 end_ms = tuning.get("end_silence_ms", 512)
-                if not isinstance(end_ms, int) or not 200 <= end_ms <= 2000:
+                if not isinstance(end_ms, int) or not 200 <= end_ms <= 4000:  # up to 4 s: blocks in stuttered speech
                     raise invalid()
                 partials = tuning.get("partials", True) is not False
                 model = tuning.get("model", "silero")

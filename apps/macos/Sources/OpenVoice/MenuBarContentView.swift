@@ -81,6 +81,9 @@ struct MenuBarContentView: View {
                 MenuRow(title: tr("Translate Window", "翻译窗口")) {
                     TranslateLog.shared.show()
                 }
+                MenuRow(title: tr("Agent Window", "Agent 窗口")) {
+                    AgentChat.shared.open()
+                }
                 MenuRow(title: tr("Settings…", "设置…")) {
                     openWindow(id: "settings")
                     NSApp.activate(ignoringOtherApps: true)

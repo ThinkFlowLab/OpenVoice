@@ -38,6 +38,9 @@ final class DictationController: ObservableObject {
 
     private let log = Logger(subsystem: "dev.openvoice.app", category: "dictation")
     private let injector = TextInjector()
+    /// This Agent session writes the question into the Agent window's box
+    /// to review, instead of asking it (AppSettings.agentDraft).
+    private var drafting = false
     private let overlay = OverlayWindowController.shared
     private let chat = AgentChat.shared
     private let translations = TranslateLog.shared
@@ -80,6 +83,7 @@ final class DictationController: ObservableObject {
             case .copied(let why): return why
             }
         }
+        chat.onMicrophone = { [weak self] in self?.toggle(.respond) }
         chat.onClear = { [weak self] in
             guard let self, self.mode == .respond else { return }
             self.session?.reset()
@@ -196,6 +200,9 @@ final class DictationController: ObservableObject {
         sessionID += 1
         let id = sessionID
         self.mode = mode
+        // An edit of selected text stays one spoken request: a reviewed,
+        // typed question can't carry the selection.
+        drafting = mode == .respond && settings.agentDraft && editTarget == nil
         let session = HostListenSession(hostBaseURL: AppSettings.hostURL, mode: mode,
                                         outputLanguage: mode == .translate ? settings.targetLanguage : nil,
                                         endSilenceMs: settings.endSilenceMs,
@@ -205,7 +212,7 @@ final class DictationController: ObservableObject {
                                         history: mode == .respond ? chat.history : [],
                                         context: context,
                                         form: mode == .summarize ? settings.summaryForm.rawValue : nil,
-                                        pushToTalk: pushToTalk) { [weak self] event in
+                                        pushToTalk: pushToTalk, draft: drafting) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }
@@ -285,7 +292,7 @@ final class DictationController: ObservableObject {
         case .speechEnd:
             // speech_start stopped the silence timer: start it again.
             if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
-            if mode == .respond { chat.thinking() }
+            if mode == .respond && !drafting { chat.thinking() }
         case .speechDropped:
             if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
             if mode == .respond { chat.hear("") } else { clearLiveText() }
@@ -300,6 +307,10 @@ final class DictationController: ObservableObject {
         case .confirmAnswered:
             chat.actionSettled()
             if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } } else { waitForFinish() }
+        case .transcript(let text, let raw, _) where mode == .respond && drafting:
+            // To review: into the Agent window's box, asked only on Return.
+            let heard = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            chat.addToDraft(heard.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : heard)
         case .transcript(let text, let raw, let notes) where mode == .respond:
             // Shown in the Agent window, never pasted: an answer landing in
             // whatever field has focus would be a surprise.
@@ -423,7 +434,7 @@ final class DictationController: ObservableObject {
         overlay.show(card)
     }
 
-    private static func describe(_ wait: HostSupervisor.Wait) -> String {
+    static func describe(_ wait: HostSupervisor.Wait) -> String {
         switch wait {
         case .loading(let service):
             tr("The \(service.label.lowercased()) is still loading; try again in a moment.",

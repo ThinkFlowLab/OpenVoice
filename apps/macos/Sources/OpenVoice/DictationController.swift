@@ -25,8 +25,6 @@ final class DictationController: ObservableObject {
     /// The running (or last) session's mode.
     @Published private(set) var mode: DictationMode = .transcribe
 
-    /// A session with no speech for this long stops by itself.
-    private static let silenceTimeout: Duration = .seconds(8)
     /// Summary stops listening just under the host's audio limit: past it the host would split the recording and
     /// send a summary per part. shortcut: the host's default max_audio_seconds (600); read /v1/capabilities when
     /// the app can talk to a host set lower.
@@ -212,7 +210,8 @@ final class DictationController: ObservableObject {
                                         history: mode == .respond ? chat.history : [],
                                         context: context,
                                         form: mode == .summarize ? settings.summaryForm.rawValue : nil,
-                                        pushToTalk: pushToTalk, draft: drafting) { [weak self] event in
+                                        pushToTalk: pushToTalk, draft: drafting,
+                                        stutter: settings.accessibilityMode) { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }
@@ -244,7 +243,7 @@ final class DictationController: ObservableObject {
             overlay.show(.listening)
         }
         // Held: it stops when the key is let go, however long the silence.
-        if !pushToTalk { expire(after: Self.silenceTimeout) { $0.stop() } }
+        if !pushToTalk { armSilenceTimer() }
         listeningSince = .now
         if mode == .summarize {
             summaryTimer = Task { [weak self] in
@@ -291,10 +290,10 @@ final class DictationController: ObservableObject {
             timer?.cancel()
         case .speechEnd:
             // speech_start stopped the silence timer: start it again.
-            if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
+            if status == .listening { armSilenceTimer() }
             if mode == .respond && !drafting { chat.thinking() }
         case .speechDropped:
-            if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } }
+            if status == .listening { armSilenceTimer() }
             if mode == .respond { chat.hear("") } else { clearLiveText() }
         case .answerDelta(let text):
             chat.answerDelta(text)
@@ -306,7 +305,7 @@ final class DictationController: ObservableObject {
             if status == .listening { timer?.cancel() } else { waitForFinish(extra: .seconds(timeoutSeconds)) }
         case .confirmAnswered:
             chat.actionSettled()
-            if status == .listening { expire(after: Self.silenceTimeout) { $0.stop() } } else { waitForFinish() }
+            if status == .listening { armSilenceTimer() } else { waitForFinish() }
         case .transcript(let text, let raw, _) where mode == .respond && drafting:
             // To review: into the Agent window's box, asked only on Return.
             let heard = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -550,6 +549,42 @@ final class DictationController: ObservableObject {
     }
 
     /// Runs `action` after `delay`, unless another expire() or end() comes first.
+    /// Stops the session after the silence timeout (AppSettings.silenceTimeout).
+    /// With Assist mode set to never stop, no timer runs: the hotkey,
+    /// Stop or Esc ends the session. With it on, the card counts down the
+    /// last seconds, so the stop doesn't come as a surprise; speaking again
+    /// (speech_start cancels the timer) clears it.
+    private func armSilenceTimer() {
+        guard let timeout = AppSettings.shared.silenceTimeout else {
+            timer?.cancel()
+            return
+        }
+        guard AppSettings.shared.accessibilityMode else {
+            expire(after: timeout) { $0.stop() }
+            return
+        }
+        timer?.cancel()
+        timer = Task { [weak self] in
+            let (quiet, steps) = Self.countdown(for: timeout)
+            try? await Task.sleep(for: quiet)
+            for seconds in steps {
+                guard !Task.isCancelled, let self else { self?.overlay.stoppingIn = nil; return }
+                self.overlay.stoppingIn = seconds
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard !Task.isCancelled, let self else { self?.overlay.stoppingIn = nil; return }
+            self.overlay.stoppingIn = nil
+            self.stop()
+        }
+    }
+
+    /// How long to wait silently, then the seconds to count down, before a
+    /// silent session stops: the last 3 seconds of `timeout`, or all of a shorter one.
+    nonisolated static func countdown(for timeout: Duration) -> (quiet: Duration, steps: [Int]) {
+        let count = min(3, Int(timeout.components.seconds))
+        return (timeout - .seconds(count), Array(stride(from: count, to: 0, by: -1)))
+    }
+
     private func expire(after delay: Duration, _ action: @escaping @MainActor (DictationController) -> Void) {
         timer?.cancel()
         timer = Task { [weak self] in

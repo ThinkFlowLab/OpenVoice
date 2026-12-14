@@ -23,6 +23,9 @@ final class OverlayState: ObservableObject {
     /// Whether the session is listening: the card then offers Stop,
     /// whatever it shows (a sentence just pasted, too).
     @Published var canStop = false
+    /// Assist mode: seconds until a silent session stops by itself,
+    /// in its last few seconds; nil otherwise.
+    @Published var stoppingIn: Int?
     /// What the Stop button does.
     var onStop: (@MainActor () -> Void)?
 }
@@ -49,6 +52,10 @@ struct OverlayView: View {
                 }
                 if state.canStop, let onStop = state.onStop {
                     Spacer(minLength: 8)
+                    if let seconds = state.stoppingIn {
+                        Text(tr("Stopping in \(seconds) s", "\(seconds) 秒后停止"))
+                            .monospacedDigit()
+                    }
                     Button(action: onStop) {
                         Label(tr("Stop", "停止"), systemImage: "stop.fill")
                     }

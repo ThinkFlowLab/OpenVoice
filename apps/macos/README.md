@@ -21,7 +21,7 @@ stutters and spoken self-corrections are removed, and the text model runs
 only for a sentence that has one. Settings → Transcribe → **Clean up
 speech** turns that off, for the words as recognized (`transcribe`).
 Tap Left Option again, or press Esc, to stop; it also stops after 8
-seconds without speech. A card near the bottom of the screen shows what
+seconds without speech (Settings → Accessibility gives more time). A card near the bottom of the screen shows what
 it hears and what it pasted; the menu bar icon and its menu show the
 state and any error.
 
@@ -162,9 +162,22 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   only from the menu bar dropdown and stop them with the card's Stop button
   or Esc), hold to talk and when to insert, whether Transcribe cleans up, the
   target language, paragraph or bullets for Summary, how long a pause ends a
-  sentence, whether the host is running (with its log), the permissions
+  sentence, Assist mode (below), whether the host is running (with
+  its log), the permissions
   walkthrough and the app's
   language.
+
+**Assist mode** (Settings → Assist, off by default; not the macOS
+Accessibility permission OpenVoice also asks for) gives
+more time to speak, for example to people who stutter or pause for long.
+On, a session without speech stops after 30 or 60 seconds, or only when
+you stop it (Stop after silence), instead of after 8 seconds, and the
+card counts down its last 3 seconds next to Stop; speaking again resets
+it. A pause of at least 1.5 s ends a sentence (Pause Detection goes up to
+4 s, which needs a host that accepts it). With Clean up speech, it also
+asks the host for the clean-up for stuttered speech (`options.stutter`):
+the stuttered starts of a word are removed and the word reached is kept
+("Joe, Joe, John" → "John"). Off, nothing changes.
 
 Each session tells the host which app was in front when it started (its
 bundle id, and whether a search field had focus), so the clean-up fits

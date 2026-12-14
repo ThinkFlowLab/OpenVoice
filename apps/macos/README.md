@@ -173,7 +173,10 @@ On, a session without speech stops after 30 or 60 seconds, or only when
 you stop it (Stop after silence), instead of after 8 seconds, and the
 card counts down its last 3 seconds next to Stop; speaking again resets
 it. A pause of at least 1.5 s ends a sentence (Pause Detection goes up to
-4 s, which needs a host that accepts it). Off, nothing changes.
+4 s, which needs a host that accepts it). With Clean up speech, it also
+asks the host for the clean-up for stuttered speech (`options.stutter`):
+the stuttered starts of a word are removed and the word reached is kept
+("Joe, Joe, John" → "John"). Off, nothing changes.
 
 Each session tells the host which app was in front when it started (its
 bundle id, and whether a search field had focus), so the clean-up fits

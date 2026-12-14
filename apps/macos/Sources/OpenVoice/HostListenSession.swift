@@ -104,15 +104,20 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// `cleanUp`: Transcribe asks for the host's clean-up (see hostMode).
     /// `context`: where the text goes (AppContext).
     /// `form`: Summary's paragraph or bullets. `draft`: Agent writes the
-    /// question down for the user to review (see hostMode).
+    /// question down for the user to review (see hostMode). `stutter`: the
+    /// clean-up for stuttered speech (Accessibility mode), sent only with clean-up.
     init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, endSilenceMs: Int,
          dictionary: [Vocabulary.Term], replacements: [Vocabulary.Replacement] = [], speed: String, cleanUp: Bool, history: [[String: String]] = [],
-         context: [String: String] = [:], form: String? = nil, pushToTalk: Bool = false, draft: Bool = false,
+         context: [String: String] = [:], form: String? = nil, pushToTalk: Bool = false, draft: Bool = false, stutter: Bool = false,
          onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
         var options: [String: Any] = ["mode": Self.hostMode(mode, cleanUp: cleanUp, draft: draft), "language": "auto", "speed": speed]
         if let outputLanguage {
             options["output_language"] = outputLanguage
+        }
+        // Only `polish` uses it, and a host without it would refuse the session.
+        if stutter && options["mode"] as? String == "polish" {
+            options["stutter"] = true
         }
         if !dictionary.isEmpty {
             options["dictionary"] = dictionary.map { term -> [String: Any] in

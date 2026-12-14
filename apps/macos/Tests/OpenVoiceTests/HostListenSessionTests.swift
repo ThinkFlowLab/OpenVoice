@@ -67,6 +67,22 @@ struct HostListenSessionTests {
         #expect(HostListenSession.hostMode(.respond, cleanUp: true) == "respond")
     }
 
+    /// Accessibility mode asks for the stutter clean-up, only when clean-up runs.
+    @Test func stutterIsSentOnlyWithCleanUp() throws {
+        func options(cleanUp: Bool, stutter: Bool, mode: DictationMode = .transcribe) throws -> [String: Any] {
+            let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:9")!, mode: mode, outputLanguage: nil,
+                                            endSilenceMs: 512, dictionary: [], speed: "accurate", cleanUp: cleanUp,
+                                            stutter: stutter) { _ in }
+            defer { session.cancel() }
+            let start = try #require(JSONSerialization.jsonObject(with: Data(session.startMessage.utf8)) as? [String: Any])
+            return try #require(start["options"] as? [String: Any])
+        }
+        #expect(try options(cleanUp: true, stutter: true)["stutter"] as? Bool == true)
+        #expect(try options(cleanUp: false, stutter: true)["stutter"] == nil)
+        #expect(try options(cleanUp: true, stutter: false)["stutter"] == nil)
+        #expect(try options(cleanUp: true, stutter: true, mode: .translate)["stutter"] == nil)
+    }
+
     /// Summary is push-to-talk, so everything said between the two taps is
     /// one utterance, summarized once, in the chosen form.
     @Test func summaryIsOneUtteranceInTheChosenForm() throws {

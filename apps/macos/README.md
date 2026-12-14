@@ -87,6 +87,14 @@ the same field still has the same text selected. Otherwise the answer is
 copied and the selection is left alone. Settings → Agent turns this off;
 the selection only ever goes to the host on this Mac.
 
+You can also type a question or a follow-up in the box at the bottom of
+the Agent window and press Return: it is answered the same way, with the
+same conversation (`POST /v1/respond`). **Agent Window** in the menu bar
+dropdown opens the window without speaking first. With **Review before
+sending** on (a switch in the window, off by default), a spoken question
+goes into that box instead of being asked: check or edit it, then press
+Return to ask it, or Esc to clear it.
+
 Tap Right Option for a summary: OpenVoice listens through pauses until you
 tap Right Option again (or press Esc), then pastes a summary of everything
 you said, as a paragraph or bullet points (Settings → Summary). Under about
@@ -246,14 +254,16 @@ a runtime that finds vllm-metal.
 A release carries the host (`scripts/bundle-host.sh`, needs
 [uv](https://docs.astral.sh/uv/)): a standalone Python with
 `host/requirements.txt` and the host's sources, in
-`Contents/Resources/host`, about 230 MB (55 MB in the disk image). Python
-and the packages are downloaded once into `.build/host-cache`.
+`Contents/Resources/host`, about 210 MB once `scripts/trim-bundle.sh` has
+taken out pip, tests and debug symbols. Python and the packages are
+downloaded once into `.build/host-cache`.
 
 It also carries the model runtime (`scripts/bundle-runtime.sh`): vLLM's
 macOS wheel and vllm-metal's release wheel, pinned in the script, with what
 they need as released before a fixed date, in
-`Contents/Resources/runtime` on the host's Python, about 2.3 GB. The disk
-image is then about 500 MB. Compressing it takes most of a release build,
+`Contents/Resources/runtime` on the host's Python, about 1.4 GB once
+`scripts/trim-bundle.sh` has taken out the packages, tests, headers and
+debug symbols the servers never use. The disk image is then about 350 MB. Compressing it takes most of a release build,
 about 7 minutes (lzma, for the smallest download); signing the runtime's
 binaries takes under a minute. Downloaded once into
 `.build/runtime-cache`.

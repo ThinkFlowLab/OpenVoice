@@ -38,8 +38,15 @@ final class OverlayWindowController {
         get { state.canStop }
         set {
             state.canStop = newValue
+            if !newValue { state.stoppingIn = nil }
             window?.ignoresMouseEvents = !newValue
         }
+    }
+
+    /// Seconds until a silent session stops by itself, shown next to Stop.
+    var stoppingIn: Int? {
+        get { state.stoppingIn }
+        set { state.stoppingIn = newValue }
     }
 
     /// Whether a flash (see `flash`) is still on screen.

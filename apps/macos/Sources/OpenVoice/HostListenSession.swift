@@ -95,7 +95,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     }
 
     /// Connects at once; `ready` follows when the host accepted the session.
-    /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
+    /// `endSilenceMs`: how long a pause ends a sentence (200–4000).
     /// `dictionary`: words the speech model should expect, with their aliases
     /// (at most 500). `replacements`: the user's shortcuts (not sent in Agent).
     /// `speed`: accurate or fast. `outputLanguage`: what translate mode

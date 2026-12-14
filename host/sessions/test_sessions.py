@@ -2053,3 +2053,25 @@ def test_a_model_warmed_recently_is_not_warmed_again(backend, monkeypatch):
             ws.send_json({"type": "stop"})
             listen_events(ws, "done")
         assert len(seen) == 2
+
+
+def test_stutter_keeps_the_word_reached_without_the_model():
+    said = "My name is Joe, Joe, John, and I need help."
+    r, chats = styled(said, {"stutter": True})
+    assert (r["text"], r["raw"], r["warnings"], chats) == ("My name is John, and I need help.", said, ["polish_not_needed"], [])
+
+
+def test_stutter_rules_go_to_the_model_with_the_destuttered_text():
+    r, chats = styled("Ssssso I w- w- wanted to go.", {"stutter": True})
+    assert "The speaker stutters." in chats[0][0]["content"]
+    assert json.loads(chats[0][1]["content"])["transcript"] == "Ssssso I wanted to go."
+    # The model's "Hi there." is rejected by the guard: what is pasted is the rule-based clean-up, not the raw words.
+    assert (r["text"], r["warnings"]) == ("Ssssso I wanted to go.", ["polish_failed"])
+
+
+def test_without_stutter_the_clean_up_is_unchanged():
+    r, chats = styled("Ssssso I was thinking.", {})
+    assert chats == [] and r["text"] == "Ssssso I was thinking."  # as on dev: the gate sees nothing to fix
+    r, chats = styled("My name is Joe, Joe, John.", {})
+    assert "The speaker stutters." not in chats[0][0]["content"]
+    assert json.loads(chats[0][1]["content"])["transcript"] == "My name is Joe, Joe, John."

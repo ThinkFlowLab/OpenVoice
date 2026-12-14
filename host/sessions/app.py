@@ -657,15 +657,19 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                 opts = opts.model_copy(update={"style": style})
         else:
             style = opts.style
+        # Stuttered speech: the stuttered starts of a word go first, by rule, keeping the word reached ("Joe, Joe,
+        # John" -> "John"); the model then sees, and the guard compares with, what is left.
+        source = prompts.destuttered(raw) if opts.mode == "polish" and opts.stutter and raw else raw
         if opts.mode == "polish" and raw and style == "literal":
             text = prompts.literal(raw, opts.dictionary)  # a terminal or code: no model, no added capital or full stop
-        elif opts.mode == "polish" and raw and not prompts.needs_polish(raw, asked):
+        elif opts.mode == "polish" and raw and not prompts.needs_polish(source, asked):
+            text = source
             warnings.append("polish_not_needed")  # nothing for the model to fix: about 190 ms saved
         elif opts.mode == "polish" and raw:
             t = time.monotonic()
             used["llm"] = models["llm"]
-            text = await clean(raw, opts) or raw
-            if text is raw:
+            text = await clean(source, opts) or source
+            if text is source:
                 warnings.append("polish_failed")  # principle 1: the transcript is still returned
             timings["polish"] = round((time.monotonic()-t)*1000)
         elif opts.mode == "polish":

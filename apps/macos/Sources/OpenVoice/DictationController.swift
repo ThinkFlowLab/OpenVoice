@@ -550,13 +550,38 @@ final class DictationController: ObservableObject {
     /// Runs `action` after `delay`, unless another expire() or end() comes first.
     /// Stops the session after the silence timeout (AppSettings.silenceTimeout).
     /// With Accessibility mode set to never stop, no timer runs: the hotkey,
-    /// Stop or Esc ends the session.
+    /// Stop or Esc ends the session. With it on, the card counts down the
+    /// last seconds, so the stop doesn't come as a surprise; speaking again
+    /// (speech_start cancels the timer) clears it.
     private func armSilenceTimer() {
         guard let timeout = AppSettings.shared.silenceTimeout else {
             timer?.cancel()
             return
         }
-        expire(after: timeout) { $0.stop() }
+        guard AppSettings.shared.accessibilityMode else {
+            expire(after: timeout) { $0.stop() }
+            return
+        }
+        timer?.cancel()
+        timer = Task { [weak self] in
+            let (quiet, steps) = Self.countdown(for: timeout)
+            try? await Task.sleep(for: quiet)
+            for seconds in steps {
+                guard !Task.isCancelled, let self else { self?.overlay.stoppingIn = nil; return }
+                self.overlay.stoppingIn = seconds
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard !Task.isCancelled, let self else { self?.overlay.stoppingIn = nil; return }
+            self.overlay.stoppingIn = nil
+            self.stop()
+        }
+    }
+
+    /// How long to wait silently, then the seconds to count down, before a
+    /// silent session stops: the last 3 seconds of `timeout`, or all of a shorter one.
+    nonisolated static func countdown(for timeout: Duration) -> (quiet: Duration, steps: [Int]) {
+        let count = min(3, Int(timeout.components.seconds))
+        return (timeout - .seconds(count), Array(stride(from: count, to: 0, by: -1)))
     }
 
     private func expire(after delay: Duration, _ action: @escaping @MainActor (DictationController) -> Void) {

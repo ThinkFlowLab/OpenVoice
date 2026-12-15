@@ -39,3 +39,17 @@ The text model answers the request, or rewrites `context.selected_text`, streami
 - **Loopback by default.** Without `OPENVOICE_TOKEN` the host refuses to listen beyond `127.0.0.1` and refuses other web pages' origins (DNS rebinding), because any page the user opens can reach localhost.
 - **Interrupt** is closing the connection: an HTTP stream or the socket. The model request is cancelled with it.
 - **Limits:** `OPENVOICE_MAX_SESSIONS` limits concurrent requests or sessions (429 above). The host enforces a request-body byte cap and a 60 s upload timeout (`408 upload_timeout`) as the multipart parser reads the body.
+
+## HarmonyOS native scorer
+
+`host/harmonyos/vad.py` exposes the same 512-sample PCM16 LE scoring and reset
+operations as SileroVAD. Use one NativeVAD per stream and close it when done.
+The shared Segmenter still consumes the probabilities and decides when to cut.
+
+Configure `host/harmonyos/native` with the OHOS CMake toolchain for arm64-v8a
+and set `ORT_ROOT` to an extracted OHOS ONNX Runtime 1.27.0 distribution
+with `include/` and `lib/libonnxruntime.so`. Build the `openvoice_vad` target.
+Pass the resulting library path to NativeVAD with ONNX Runtime on the loader path.
+
+Set `OPENVOICE_TEST_VAD_LIB` to a scorer built for the test machine to run
+the optional pytest comparison with the shared Silero implementation.

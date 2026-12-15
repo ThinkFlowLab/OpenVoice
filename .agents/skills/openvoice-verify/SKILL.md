@@ -23,7 +23,7 @@ you don't have is reported as blocked, never as passed.
 | Host, API, `/v1/listen` | `ruff check host --select E9,F`, `python -m pytest -q host` (models faked; includes the `openapi.yaml` contract test) | pass counts |
 | Clean-up or respond prompts | `python -m host.eval.quality` against a running host ([host/eval](../../../host/eval/README.md)) | failures compared with `dev`, same model |
 | macOS app | `swift build` and `swift test` in `apps/macos`; `scripts/build-app.sh` for a runnable app | pass counts; then the dictation check below |
-| Bundle, runtime, release scripts | `scripts/release.sh`, then `scripts/release-verify.sh <dmg>`, or a by-hand `macos-release` run on the branch without "publish" | `release-verify` line, DMG bytes against the latest release |
+| Bundle, runtime, release scripts | `scripts/release.sh`, then `scripts/release-verify.sh <dmg>`, or a by-hand `macos-release` run on the branch without "publish" | `release-verify` line, DMG bytes against the latest release (a release run's summary gives both) |
 | Site | `node --test site/build.test.mjs` | pass count |
 | Docs, `README.md`, `AGENTS.md`, `openapi.yaml` | `pipx run openapi-spec-validator docs/openapi.yaml`; `README.md` and `README.zh-CN.md` in the same PR; `wc -c < AGENTS.md` at most 4096; links: `lychee --offline --include-fragments './**/*.md'` | each result |
 | New files, models, assets | no audio files, nothing over 5 MB, a `LICENSE` and a `NOTICE` line for each bundled model (the `repo-rules` job in `.github/workflows/ci.yml`) | file list and sizes |

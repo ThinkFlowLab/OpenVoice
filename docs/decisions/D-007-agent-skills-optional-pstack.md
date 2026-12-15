@@ -5,8 +5,8 @@
 ## Context
 
 #214 proposed installing the third-party pstack plugin and documenting in `AGENTS.md` that OpenVoice's house rules
-take precedence when an upstream guide conflicts with them. Most guides repeated rules OpenVoice already had, and none of their tooling checked
-anything specific to OpenVoice.
+take precedence when an upstream guide conflicts with them. Most guides repeated rules OpenVoice already had, and none
+of their tooling checked anything specific to OpenVoice.
 
 ## Decision
 

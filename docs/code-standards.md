@@ -40,7 +40,7 @@ Before approving, a reviewer checks:
 5. The docs listed under "Every PR" are updated, and describe the code as it is.
 6. Third-party code, prompts and models carry their licence and attribution.
 
-A blocking problem gets **Request changes** with the fix; a suggestion that can wait is marked non-blocking. PRs merge only when `host`, `repo-rules` and `docs` pass on the exact head being merged. A stack merges in order with merge commits, so each later PR keeps applying cleanly; a standalone PR is squash-merged.
+A blocking problem gets **Request changes** with the fix; a suggestion that can wait is marked non-blocking. PRs merge only when `host`, `repo-rules`, `docs` and `app` pass on the exact head being merged, with the approval [contributors.md](contributors.md#4-review-and-merge) asks for. A stack merges in order with merge commits, so each later PR keeps applying cleanly; a standalone PR is squash-merged.
 
 ## Agent-facing text
 

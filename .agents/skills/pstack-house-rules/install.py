@@ -10,6 +10,7 @@ GUIDES = (
     "blast-radius", "benchmark-checklist", "principle-explain-the-number",
     "show-me-your-work", "create-verification-skill", "maintain-verification-skill",
     "correct", "principle-encode-lessons-in-structure", "principle-prove-it-works",
+    "technical-writing",
 )
 FILES = (
     "LICENSE",

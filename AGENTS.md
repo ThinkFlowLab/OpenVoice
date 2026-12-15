@@ -7,6 +7,7 @@ Guidance for agents working in this repo.
 - Load `.agents/skills/openvoice-review` before reviewing a PR, and
   `.agents/skills/openvoice-verify` for what a change's **Checked:**
   section needs.
+- How work moves from issue to release: `CONTRIBUTING.md`.
 - When using optional pstack guides, load [.agents/skills/pstack-house-rules](.agents/skills/pstack-house-rules/SKILL.md)
   first. OpenVoice's rules take precedence over the guides.
 - Docs layout follows yetone/magpie: top-level docs in `docs/`,

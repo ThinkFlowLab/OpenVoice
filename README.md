@@ -314,6 +314,7 @@ If OpenVoice is useful to you, [star it on GitHub](https://github.com/ThinkFlowL
 
 Report bugs or suggest features in [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues), using the bug report
 or feature request template. Send code or documentation changes as a pull request to `dev`, the default branch: see
+[CONTRIBUTING.md](CONTRIBUTING.md) for how issues and PRs are handled, and
 [docs/code-standards.md](docs/code-standards.md) for what every PR carries and how it is reviewed. A PR that changes
 `README.md` must change `README.zh-CN.md` too (CI checks this).
 

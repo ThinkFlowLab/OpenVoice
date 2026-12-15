@@ -4,8 +4,8 @@
 
 ## Context
 
-#214 proposed installing the third-party pstack plugin and a house-rules layer that would win over `AGENTS.md` when
-they conflict. Most of the guides it named repeated rules OpenVoice already had, and none of its tooling checked
+#214 proposed installing the third-party pstack plugin and documenting in `AGENTS.md` that OpenVoice's house rules
+take precedence when an upstream guide conflicts with them. Most guides repeated rules OpenVoice already had, and none of their tooling checked
 anything specific to OpenVoice.
 
 ## Decision

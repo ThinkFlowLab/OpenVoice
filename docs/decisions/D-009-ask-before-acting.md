@@ -10,16 +10,18 @@ Speaker labels can be wrong in the same way.
 
 ## Decision
 
-An MCP tool that changes anything runs only after the user confirms it: the host sends a `confirm` event, and the user
-answers with a tap or a spoken yes or no. No answer within 60 s counts as no, and any negation wins. Read-only tools
-(MCP `readOnlyHint`) run without asking; a server can require confirmation for all its tools. A request that can't
-ask, such as a plain `POST /v1/respond`, has its actions declined. Speaker labels are advisory and never authorize an
-action.
+OpenVoice requires confirmation before a tool changes anything. In the default `auto` mode, the host decides whether
+to ask based on the tool server's `readOnlyHint`. It prompts when the hint is missing or false.
+
+When confirmation is required, the host sends a `confirm` event. The Agent window shows the request, and the user
+can click or say yes or no. No answer within 60 seconds counts as no, and any negation wins. A plain
+`POST /v1/respond` cannot ask, so the host declines calls that require confirmation. Speaker labels never authorize
+an action.
 
 ## Consequences
 
-- Every action has a visible question in the Agent window, and nothing runs while it waits.
-- Tool servers should mark read-only tools, or users are asked about lookups too.
+- If a server incorrectly marks a state-changing tool as read-only, the host can run it without asking in `auto` mode.
+- Set `"confirm": "always"` for a server whose annotations you do not trust. The host then asks before every call.
 - The evals check that plain requests decline actions (`host/eval`, tool choice).
 
 ## Source

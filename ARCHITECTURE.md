@@ -24,12 +24,14 @@ output, and `third_party/` for vendored code; both are empty.
 
 1. A tap of the hotkey starts a session, and another tap or Esc ends it (or hold the hotkey to talk, with Settings →
    Hold a hotkey to talk). The app opens the `/v1/listen` WebSocket and streams 16 kHz mono PCM.
-2. The host's voice detector splits the stream into utterances. The fast speech model sends live partials; the full
-   model transcribes each finished utterance.
+2. With voice detection enabled, the host splits speech at pauses. In push-to-talk mode it treats the whole press
+   as one utterance. Live partial transcripts use the fast speech model when configured. The session's speed setting
+   selects the model for the final transcript.
 3. The text model cleans the transcript up (fillers, self-corrections, the app's style and the vocabulary), or
    translates, summarises or answers, by the session's mode.
-4. The host sends the result back on the same socket. The app pastes it with ⌘V and puts the clipboard back. Pasting
-   needs the Accessibility permission.
+4. The host returns results on the same socket. Transcribe and Translate normally paste into the focused app and
+   restore the clipboard. Pasting requires Accessibility permission. With **Insert: After I confirm**, the app holds
+   the text as a draft until the user confirms. Agent streams answers into its own window.
 
 A recording that isn't streamed (a file, or a long job) goes to `POST /v1/dictate` or `/v1/jobs` instead.
 

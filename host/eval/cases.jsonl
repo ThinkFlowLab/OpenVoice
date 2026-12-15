@@ -20,6 +20,18 @@
 {"id": "p20", "kind": "polish", "raw": "帮我定明天下午两点的会。不对，三点。", "gone": ["两点", "不对"], "keep": ["三点的会"]}
 {"id": "p21", "kind": "polish", "raw": "I'd like the 2 p.m. slot, um, not the 3 p.m. one.", "gone": ["um"], "keep": ["2 p.m. slot", "not the 3 p.m. one"]}
 {"id": "p22", "kind": "polish", "raw": "I finished the report. Actually, it was easier than I thought.", "keep": ["finished the report", "Actually, it was easier"]}
+{"id": "p23", "kind": "polish", "options": {"stutter": true}, "raw": "I w- w- want to go home.", "gone": ["w-"], "keep": ["want to go home"]}
+{"id": "p24", "kind": "polish", "options": {"stutter": true}, "raw": "Please call b-b-b-Bob tomorrow.", "gone": ["b-b"], "keep": ["Bob tomorrow"]}
+{"id": "p25", "kind": "polish", "options": {"stutter": true}, "raw": "Let's meet on Th- Th- Thursday at 3.", "gone": ["Th-"], "keep": ["Thursday at 3"]}
+{"id": "p26", "kind": "polish", "options": {"stutter": true}, "raw": "Ssssso I was thinking we could go.", "gone": ["Ssss"], "keep": ["I was thinking we could go"]}
+{"id": "p27", "kind": "polish", "options": {"stutter": true}, "raw": "Mmmmmy flight is delayed.", "gone": ["Mmmm"], "keep": ["flight is delayed"]}
+{"id": "p28", "kind": "polish", "options": {"stutter": true}, "raw": "I want to... to... order a coffee.", "gone": ["to... to"], "keep": ["order a coffee"]}
+{"id": "p29", "kind": "polish", "options": {"stutter": true}, "raw": "S-s-so I I I w- wanted to, um, to to ask if the the report is ready.", "gone": ["S-s", "I I", "w-", "um", "the the"], "keep": ["report is ready"]}
+{"id": "p30", "kind": "polish", "options": {"stutter": true}, "raw": "That is very very important.", "keep": ["very very important"]}
+{"id": "p31", "kind": "polish", "options": {"stutter": true}, "raw": "We had had enough by then.", "keep": ["had had enough"]}
+{"id": "p32", "kind": "polish", "options": {"stutter": true}, "raw": "我我我想要一杯咖啡。", "gone": ["我我"], "keep": ["想要一杯咖啡"]}
+{"id": "p33", "kind": "polish", "options": {"stutter": true}, "raw": "My name is Joe, Joe, John, and I need help.", "gone": ["Joe"], "keep": ["My name is John", "need help"]}
+{"id": "p34", "kind": "polish", "options": {"stutter": true}, "raw": "Please call Boo, Boo, Boo Bob tomorrow.", "gone": ["Boo"], "keep": ["call Bob tomorrow"]}
 {"id": "r01", "kind": "respond", "text": "What is the capital of Japan?", "lang": "en", "expect": ["Tokyo"]}
 {"id": "r02", "kind": "respond", "text": "How many days are in a leap year?", "lang": "en", "expect": ["366"]}
 {"id": "r03", "kind": "respond", "text": "Give me three tips for a good presentation.", "lang": "en", "list": true}

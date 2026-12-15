@@ -4,9 +4,11 @@
 text model, and prints each failure with its reason. `--out run.jsonl` saves the run; `--rescore run.jsonl`
 re-checks a saved run with the current checks.
 
-- **Clean-up (polish), 22 dictations.** English and Chinese with hesitations, stutters, negations, numbers,
+- **Clean-up (polish), 34 dictations.** English and Chinese with hesitations, stutters, negations, numbers,
   unfinished sentences, questions and commands that must not be answered, and spoken self-corrections (p17–p22:
-  four to resolve, two look-alikes to keep). Each case lists what must be gone and what must stay. These call the
+  four to resolve, two look-alikes to keep), and stuttered speech with `options.stutter` (p23–p34: part-word
+  starts, stretched sounds, blocks, names whose first tries were heard as words, such as "Joe, Joe, John", and repeats
+  that are meant, such as "very very" and "had had"). Each case lists what must be gone and what must stay. These call the
   text model directly (`--llm`, `--model`) with the host's own gate, prompt and guard.
 - **Respond, 24 requests** through `/v1/respond`: questions, writing, rewriting selected text, Chinese, mixed
   Chinese and English, and requests for another output language. The checks look for Markdown, a preamble,

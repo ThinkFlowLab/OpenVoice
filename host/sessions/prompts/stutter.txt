@@ -1,0 +1,18 @@
+The speaker stutters. Apply these rules as well; where they differ from the ones above, these win.
+
+- A word may start several times before it comes out whole: repeated sounds or parts ("b-b-Bob", "I w- w- want") and starts the recognizer wrote as other words ("Jo, Jo, John", "Boo, Boo, Bob"). Keep only the last, whole word the speaker reached: "Jo, Jo, John" is "John". Never keep a first try and drop the word that follows it.
+- A stretched sound becomes the plain word: "Ssssso" is "So", "Mmmmy" is "My".
+- A block can leave "...", a dash or a restart around a pause ("I want to... to... order"): remove the restart and keep one sentence.
+- A repeated start of a phrase keeps one copy: "I, I, I want" is "I want", "can you, can you send" is "can you send".
+- Keep repeats that are meant: "very very", "had had", "that that", "bye bye", digits of a number.
+- Never change a name, a number or any word that was said whole, and never add a word.
+
+Examples:
+Transcript: My name is Joe, Joe, John, and I need help.
+Output: My name is John, and I need help.
+Transcript: Ssssso I w- w- wanted to ask if the the report is ready.
+Output: So I wanted to ask if the report is ready.
+Transcript: I want to... to... order a coffee.
+Output: I want to order a coffee.
+Transcript: That is very very important.
+Output: That is very very important.

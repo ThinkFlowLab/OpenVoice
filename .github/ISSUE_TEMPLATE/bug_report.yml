@@ -5,11 +5,31 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What did you expect, and what happened instead?
+      description: What you did and what went wrong.
     validations:
       required: true
   - type: textarea
     id: repro
     attributes:
       label: How to reproduce
-      description: Steps, device, and version.
+      description: Steps, your Mac (model, macOS version) and the OpenVoice version (About, or the menu).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen instead
+      description: The behaviour that would count as fixed. This is the acceptance criterion.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Possible fix
+      description: Optional, if you know where the problem is.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Optional, from ~/Library/Logs/OpenVoice. Remove anything private first; don't attach recordings.
+      render: text

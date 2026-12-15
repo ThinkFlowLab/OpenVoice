@@ -61,6 +61,11 @@ final class AppSettings: ObservableObject {
     /// Mac, so audio never leaves it.
     nonisolated static let hostURL = URL(string: "http://127.0.0.1:8765")!
 
+    /// CFBundleShortVersionString (build-app.sh), shown in the menu bar's
+    /// About OpenVoice panel, and sent to the host so /v1/health reports it
+    /// too (issue #218). "0.1.0" for `swift run`, which has no Info.plist.
+    nonisolated static let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+
     /// The key that starts and stops dictation. Left Option by default:
     /// every Mac keyboard has one.
     @Published var transcribeHotkey: HotkeyOption {

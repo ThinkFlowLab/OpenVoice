@@ -196,6 +196,7 @@ final class HostSupervisor: ObservableObject {
         if service == .host {
             environment["PYTHONPATH"] = host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path
             environment["OPENVOICE_PORT"] = String(service.port)
+            environment["OPENVOICE_APP_VERSION"] = AppSettings.appVersion
             let settings = notesAndToolsSettings(host)
             NotesAndTools.shared.write(settings)
             environment.merge(settings.environment) { _, new in new }

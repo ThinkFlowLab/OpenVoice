@@ -27,8 +27,8 @@ def han(s):
 
 
 def polish(client, args, case):
-    opts = Options()
-    raw = case["raw"]
+    opts = Options(**case.get("options", {}))  # e.g. {"stutter": true}, as the app's Accessibility mode sends
+    raw = prompts.destuttered(case["raw"]) if opts.stutter else case["raw"]  # as the host does before the model
     text, path = raw, "skipped"
     if prompts.needs_polish(raw, opts):
         r = client.post(args.llm + "/v1/chat/completions", json={
@@ -44,7 +44,7 @@ def polish(client, args, case):
         fails.append("guard rejected the edit")
     if (han(raw) > 0.3) != (han(text) > 0.3):
         fails.append("language changed")
-    return dict(id=case["id"], kind="polish", input=raw, output=text, path=path, fails=fails)
+    return dict(id=case["id"], kind="polish", input=case["raw"], output=text, path=path, fails=fails)
 
 
 def check_respond(case, text):

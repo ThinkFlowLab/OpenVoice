@@ -4,8 +4,8 @@
 
 ## Context
 
-The docs started with a Chinese twin for each page. Keeping every pair in step doubled the work of each docs change,
-and twins drifted apart.
+The README, the product definition and the diagrams had Chinese twins, and each change had to update both. With a
+doc per subsystem and an API reference on the way, twinning every page would double the work of each docs change.
 
 ## Decision
 

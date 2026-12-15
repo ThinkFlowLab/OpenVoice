@@ -4,8 +4,8 @@
 
 ## Context
 
-Plans written as version numbers (0.2, 1.0) promised dates and tied features to platforms. Work for later features,
-such as speech output, was also ready before the features it builds on.
+Plans written as version numbers (0.2, 1.0) tied each feature to a platform and to an implied order of releases.
+Work for later features, such as speech output, was also ready before the features it builds on.
 
 ## Decision
 

@@ -1,6 +1,7 @@
 # Decisions
 
-One record per decision that shapes OpenVoice: what was decided, why, and what follows from it. A record says where
+One record per decision that shapes OpenVoice: what was decided, why, and what follows from it. The first records
+cover decisions made before this folder existed. A record says where
 the decision was made (an issue, a PR or a review) so the discussion can be read in full.
 
 | Record | Decision | Date |
@@ -13,6 +14,7 @@ the decision was made (an issue, a PR or a review) so the discussion can be read
 | [D-006](D-006-merge-rule.md) | A PR merges after one approval from someone other than its author | 2026-12-12 |
 | [D-007](D-007-agent-skills-optional-pstack.md) | Agent skills live in the repository; pstack is optional | 2026-12-15 |
 | [D-008](D-008-site-rebuild-after-release.md) | The release workflow starts the site rebuild on `main` | 2026-12-15 |
+| [D-009](D-009-ask-before-acting.md) | A tool that changes anything runs only after the user says yes | 2026-12-07 |
 
 ## Adding a record
 

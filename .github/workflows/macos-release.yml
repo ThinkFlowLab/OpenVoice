@@ -211,7 +211,8 @@ jobs:
 
   size:
     # The disk image's size against the latest published release's (#200, #214): in the run's summary for every
-    # build, and in the release notes. It never holds up a release: without the comparison, the size alone is given.
+    # build, and in the release notes. It never holds up a release: release runs whatever this job's result (its
+    # condition below), and without the comparison the size alone is given.
     needs: [plan, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -228,10 +229,16 @@ jobs:
         id: size
         run: |
           set -uo pipefail
+          # No size from the build: say nothing rather than a wrong number; the notes then say "not measured".
+          if [[ ! "$BYTES" =~ ^[0-9]+$ ]]; then
+            echo "No disk image size from the build" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           mb() { awk -v b="$1" 'BEGIN { printf "%.1f MB", b / 1000000 }'; }
           line="Disk image: $(mb "$BYTES") ($BYTES bytes)"
           # The latest published release and its disk image's size, as "tag bytes".
-          read -r tag before < <(gh api "repos/$GITHUB_REPOSITORY/releases/latest"             -q '[.tag_name, ([.assets[] | select(.name | endswith(".dmg")) | .size][0] // "")] | join(" ")' 2>/dev/null || true)
+          read -r tag before < <(gh api "repos/$GITHUB_REPOSITORY/releases/latest" \
+            -q '[.tag_name, ([.assets[] | select(.name | endswith(".dmg")) | .size][0] // "")] | join(" ")' 2>/dev/null || true)
           # Anything but a number (no release yet, an API error) means there is nothing to compare with.
           if [[ "${before:-}" =~ ^[0-9]+$ ]]; then
             d=$((BYTES - before))
@@ -247,7 +254,11 @@ jobs:
   release:
     # Only a tag or a publish run releases, and only this job, which runs no build code, can write.
     needs: [plan, build, size]
-    if: needs.plan.outputs.mode == 'publish' || needs.plan.outputs.mode == 'tag'
+    # A failed size job would otherwise skip the release: a dependent job runs only if all it needs succeeded,
+    # unless its condition says otherwise. Not after a cancel.
+    if: >-
+      !cancelled() && needs.build.result == 'success'
+      && (needs.plan.outputs.mode == 'publish' || needs.plan.outputs.mode == 'tag')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

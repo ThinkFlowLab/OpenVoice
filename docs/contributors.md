@@ -48,7 +48,9 @@ website is rebuilt for it. A run by hand only redoes a release that failed.
 
 ## Writing
 
-- Docs are in English. Only the root `README.md` has a Chinese twin, `README.zh-CN.md`; change both in the same PR.
+- Docs are in English. The root `README.md` must have a Chinese twin, `README.zh-CN.md`; change both in the same PR
+  (CI checks this). An older Chinese page such as `docs/product-definition.zh-CN.md` may stay; it needn't change with
+  its English page, which is the reference.
 - Write for the reader who acts on it: short sentences, the reason with the rule, no restating of the code. Agent-facing
   text follows the audit in [code-standards.md](code-standards.md#agent-facing-text).
 

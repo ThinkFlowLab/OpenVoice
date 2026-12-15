@@ -21,13 +21,13 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                HotkeyField(mode: .transcribe, hotkey: $settings.transcribeHotkey, others: otherHotkeys(than: .transcribe))
+                HotkeyField(mode: .transcribe, hotkey: $settings.transcribeHotkey, others: settings.otherHotkeys(than: .transcribe))
                     .disabled(!settings.useHotkeys)
-                HotkeyField(mode: .translate, hotkey: $settings.translateHotkey, others: otherHotkeys(than: .translate))
+                HotkeyField(mode: .translate, hotkey: $settings.translateHotkey, others: settings.otherHotkeys(than: .translate))
                     .disabled(!settings.useHotkeys)
-                HotkeyField(mode: .respond, hotkey: $settings.respondHotkey, others: otherHotkeys(than: .respond))
+                HotkeyField(mode: .respond, hotkey: $settings.respondHotkey, others: settings.otherHotkeys(than: .respond))
                     .disabled(!settings.useHotkeys)
-                HotkeyField(mode: .summarize, hotkey: $settings.summaryHotkey, others: otherHotkeys(than: .summarize))
+                HotkeyField(mode: .summarize, hotkey: $settings.summaryHotkey, others: settings.otherHotkeys(than: .summarize))
                     .disabled(!settings.useHotkeys)
                 Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. Summary listens through pauses until you tap again, then pastes a summary of everything you said (see below). To change a hotkey, click it, then tap a modifier key on its own (as above) or press a shortcut such as ⌥Space, ⌃⇧D or F5; Esc cancels. A shortcut needs ⌘, ⌥ or ⌃ unless it is an F key, and the system no longer sends it to the app in front. No two can be the same.",
                         "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。摘要会一直听到你再按一次（停顿不会打断），然后粘贴你所说全部内容的摘要（见下方）。要更改热键，点一下它，然后单独轻按一个修饰键（如上），或按下快捷键，例如 ⌥Space、⌃⇧D 或 F5；按 Esc 取消。快捷键需要包含 ⌘、⌥ 或 ⌃（F 键除外），系统不会再把它发给前台应用。热键不能相同。"))
@@ -138,7 +138,7 @@ struct SettingsView: View {
 
             Section(tr("Permissions", "权限")) {
                 Button(tr("Check system permissions…", "检查系统权限…")) {
-                    openWindow(id: "onboarding")
+                    openWindow(id: "permissions")
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 Text(tr("Opens the Microphone / Input Monitoring / Accessibility permission walkthrough.",

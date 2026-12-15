@@ -217,8 +217,9 @@ the clipboard, so what it held before is not put back, and the card says so.
 
 On first launch OpenVoice opens a walkthrough: each permission, what it is
 for, and a dot that turns green once it is granted. **Allow** shows the
-system prompt or opens its page in System Settings → Privacy & Security; the
-window updates when you come back. If OpenVoice isn't in the list there,
+system prompt for the microphone, and opens the permission's page in System
+Settings → Privacy & Security for the other two; the window updates when you
+come back. If OpenVoice isn't in the list there,
 drag its icon into the list: for Input Monitoring and Accessibility,
 **Allow** shows the icon in a small window in front of System Settings, with
 an arrow, and the walkthrough shows it next to **Allow**. macOS asks for

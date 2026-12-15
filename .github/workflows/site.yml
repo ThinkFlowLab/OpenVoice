@@ -2,9 +2,10 @@
 #
 # - A pull request that changes the site: tests and a build, nothing deployed.
 # - A push to main that changes the site: build and deploy.
-# - A macOS release finished: build main again, so the download button and release notes name it. A release made
-#   with a workflow's token starts no other workflow, so this follows the release workflow's run instead.
-# - A run by hand: build and deploy main.
+# - A run by hand: build and deploy main. The macOS release workflow starts one on main after each published
+#   release, so the download button and release notes name it (#236). It doesn't follow the release with a
+#   workflow_run trigger: such runs are recorded on the default branch, dev, and the github-pages environment
+#   deploys from main only.
 #
 # Pages must be set to "GitHub Actions" as its source (Settings → Pages) for the deploy job to work.
 name: Site
@@ -21,9 +22,6 @@ on:
       - "site/**"
       - "docs/assets/openvoice-dev-group-wechat-qr.png"
       - ".github/workflows/site.yml"
-  workflow_run:
-    workflows: ["macOS release"]
-    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -35,12 +33,11 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          # A release run or a run by hand builds main, whatever branch started it.
+          # A run by hand builds main, whatever branch started it.
           ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
           persist-credentials: false
       - uses: actions/setup-node@v4

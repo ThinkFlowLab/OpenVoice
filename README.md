@@ -50,6 +50,8 @@ https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
 - **Device boundary.** Personal data stays on the device. Only the
   selected audio or text leaves it, and only for stages you authorize.
 
+[ARCHITECTURE.md](ARCHITECTURE.md) maps these parts to the code and follows one dictation through them.
+
 ## Quick Start
 
 ### Install the macOS app

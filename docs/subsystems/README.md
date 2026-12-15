@@ -1,6 +1,6 @@
 # Subsystems
 
-One doc per subsystem, grouped by the layers in the [architecture overview](../architecture-overview.svg). “Milestone” is the milestone where each one first ships.
+One doc per subsystem, grouped by the layers in the [architecture overview](../architecture-overview.svg). [ARCHITECTURE.md](../../ARCHITECTURE.md) is the one-page map of how they fit together. “Milestone” is the milestone where each one first ships.
 
 ## Endpoints
 

@@ -12,6 +12,7 @@ part's detail is in [docs/subsystems](docs/subsystems/README.md), and the HTTP a
 | Part | Where | What it does |
 | --- | --- | --- |
 | Endpoint: the macOS app | `apps/macos` (Swift) | Menu bar app. Holds the hotkey, records the microphone, streams audio to the host, shows the overlay, and pastes the result at the cursor of the focused app. Starts the host and model servers it carries and restarts them if they exit (`HostSupervisor`). |
+| Endpoint: HarmonyOS PC | [apps/harmonyos](apps/harmonyos/README.md) (ArkTS) | A standalone Stage app opens one ArkUI window. It does not yet capture audio or connect to the host. |
 | Personal Host | `host/` (Python) | HTTP and WebSocket server on `127.0.0.1:8765`. Detects the end of speech, calls the speech model, cleans up, translates, summarises or answers with the text model, and calls MCP tools after the user confirms. Routes each stage to its model (`host/router`). |
 | Model servers | `host/workers/start_local.sh` | OpenAI-compatible servers on loopback: speech on 8100 (fast speech on 8103), text on 8101, optional translation on 8102 and embeddings for notes on 8106. vLLM with vllm-metal on a Mac; the Cohere speech models run on mlx-audio (`host/workers/cohere_asr.py`). |
 | Cloud providers | the host's router | Optional. Any stage can use another server instead, only after the user opts in for that stage. |

@@ -139,7 +139,8 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
   0.1.158, is published.
 
 Not done yet: notarized builds and automatic updates, and the remaining Listen features in the app,
-tracked in [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166). Windows and HarmonyOS haven't started.
+tracked in [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166). Windows development hasn't started.
+The [HarmonyOS PC app](apps/harmonyos/README.md) opens a native window. Voice input is not connected yet.
 
 
 ## Release Plan

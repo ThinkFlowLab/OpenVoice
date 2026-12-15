@@ -7,6 +7,14 @@ $ohpm = Join-Path $DevEcoHome 'tools\ohpm\bin\ohpm.bat'
 $hvigor = Join-Path $DevEcoHome 'tools\hvigor\bin\hvigorw.js'
 $javaHome = Join-Path $DevEcoHome 'jbr'
 $sdkHome = Join-Path $DevEcoHome 'sdk'
+if (-not (Test-Path -LiteralPath (Join-Path $projectDirectory 'build-profile.json5') -PathType Leaf)) {
+    throw 'Missing build-profile.json5. Follow apps/harmonyos/README.md to create and sign the local profile.'
+}
+foreach ($tool in @($node, $ohpm, $hvigor, "$javaHome\bin\java.exe", "$sdkHome\default")) {
+    if (-not (Test-Path -LiteralPath $tool)) {
+        throw "Missing DevEco component: $tool. Check -DevEcoHome and the installed SDK."
+    }
+}
 $previousPath = $env:Path
 $previousJavaHome = $env:JAVA_HOME
 $previousNodeHome = $env:NODE_HOME

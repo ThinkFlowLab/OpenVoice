@@ -17,11 +17,13 @@ part's detail is in [docs/subsystems](docs/subsystems/README.md), and the HTTP a
 | Cloud providers | the host's router | Optional. Any stage can use another server instead, only after the user opts in for that stage. |
 | Website | `site/` | The download page, rebuilt for each release. |
 
-`native/`, `plugins/`, `client/`, `build/` and `third_party/` are placeholders for later milestones and hold no code.
+`native/`, `plugins/` and `client/` are reserved for later milestones and hold no code yet. `build/` is for build
+output, and `third_party/` for vendored code; both are empty.
 
 ## How dictation flows
 
-1. Holding the hotkey starts a session: the app opens the `/v1/listen` WebSocket and streams 16 kHz mono PCM.
+1. A tap of the hotkey starts a session, and another tap or Esc ends it (or hold the hotkey to talk, with Settings →
+   Hold a hotkey to talk). The app opens the `/v1/listen` WebSocket and streams 16 kHz mono PCM.
 2. The host's voice detector splits the stream into utterances. The fast speech model sends live partials; the full
    model transcribes each finished utterance.
 3. The text model cleans the transcript up (fillers, self-corrections, the app's style and the vocabulary), or
@@ -35,7 +37,8 @@ A recording that isn't streamed (a file, or a long job) goes to `POST /v1/dictat
 
 - **Local First.** Audio, transcripts and notes stay on the computer. Model routes default to loopback, and nothing
   goes to another server without the user's consent for that stage.
-- **One streaming route.** Audio reaches the host only through `/v1/listen`; new streaming needs extend it.
+- **One streaming route.** Audio streams to the host only through `/v1/listen`; new streaming needs extend it.
+  Recordings that aren't streamed are uploaded to `/v1/dictate` or `/v1/jobs`.
 - **Ask before acting.** An MCP tool that changes anything runs only after the user confirms.
 - **Fail soft after recognition.** If clean-up, translation or an answer fails, the user still gets the transcript.
 - **Later milestones behind Labs.** Speaker labels, speech output and full duplex stay off by default until their

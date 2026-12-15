@@ -26,6 +26,7 @@ What every OpenVoice PR carries and what reviewers check before approving. The p
 
 ## Clients
 
+- **HarmonyOS PC:** CI does not build HAPs. Follow the [Windows build instructions](../apps/harmonyos/README.md) with DevEco Studio. In **Checked:** record the commit, Studio and SDK versions, build and signature verification results, and any device checks run or skipped.
 - **macOS (`apps/macos`):** Swift 6 language mode with strict concurrency, no compiler warnings, built with `scripts/build-app.sh`. CI's `app` job runs `swift build` and `swift test` on macOS 27 with Xcode 27 when `apps/macos` (other than its Markdown) or `ci.yml` changes. The PR's **Checked:** section still names the Xcode version and what was run on a Mac, such as the app itself.
 - **Web:** none on `main` yet. Any client talks only to the host's API ([integrating.md](integrating.md)), never to model servers.
 

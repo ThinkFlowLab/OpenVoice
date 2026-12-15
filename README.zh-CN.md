@@ -116,7 +116,8 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 - **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及模型标签页：每个阶段一个下拉菜单（内置模型、本机 Ollama 或 LM Studio 提供的模型，或其他服务器），旁边可下载，并可删除已下载的模型。某个阶段可以发送到你自己的服务器或付费云端模型（任何兼容 OpenAI 的服务器），但需你先同意发送的内容；API 密钥保存在钥匙串中（[cloud-provider](docs/subsystems/cloud-provider.md)）。
 - **发布构建**：GitHub Actions 构建磁盘映像；`main` 上每个通过 CI 的提交都会自动发布为正式版本并标记为 Latest。Pull Request 提交到 `dev`，再将 `main` 快进到 `dev`。首个版本 0.1.158 已发布。
 
-尚未完成：经过公证的构建和自动更新，以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 和 HarmonyOS 尚未开始。
+尚未完成：经过公证的构建和自动更新，以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 版尚未开始开发。
+[HarmonyOS PC 客户端](apps/harmonyos/README.md) 已能打开原生窗口，尚未接入语音输入。
 
 ## 发布计划
 

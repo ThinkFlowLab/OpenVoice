@@ -245,7 +245,7 @@ jobs:
             if (( d >= 0 )); then sign=+; else sign=-; d=$((-d)); fi
             line="$line, $sign$(mb "$d") against ${tag#macos-v} ($(mb "$before"))"
           else
-            line="$line; no published release to compare with"
+            line="$line. Previous release size unavailable"
           fi
           echo "$line"
           echo "line=$line" >> "$GITHUB_OUTPUT"

@@ -11,7 +11,8 @@ you don't have is reported as blocked, never as passed.
 
 ## Machines
 
-- Host tests: any OS with Python 3.12, and CI.
+- Host tests: any OS with Python 3.12, `pip install -r host/requirements.txt
+  pytest ruff`, and ffmpeg (one test compresses an upload), as in CI.
 - App build and tests: macOS with Xcode (CI uses `xcode-27`).
 - Models, latency, memory, dictation: Apple silicon with 16 GB.
 
@@ -24,6 +25,8 @@ you don't have is reported as blocked, never as passed.
 | macOS app | `swift build` and `swift test` in `apps/macos`; `scripts/build-app.sh` for a runnable app | pass counts; then the dictation check below |
 | Bundle, runtime, release scripts | `scripts/release.sh`, then `scripts/release-verify.sh <dmg>`, or a by-hand `macos-release` run on the branch without "publish" | `release-verify` line, DMG bytes against the latest release |
 | Site | `node --test site/build.test.mjs` | pass count |
+| Docs, `README.md`, `AGENTS.md`, `openapi.yaml` | `pipx run openapi-spec-validator docs/openapi.yaml`; `README.md` and `README.zh-CN.md` in the same PR; `wc -c < AGENTS.md` at most 4096; links: `lychee --offline --include-fragments './**/*.md'` | each result |
+| New files, models, assets | no audio files, nothing over 5 MB, a `LICENSE` and a `NOTICE` line for each bundled model (the `repo-rules` job in `.github/workflows/ci.yml`) | file list and sizes |
 
 ## Dictation on a Mac
 

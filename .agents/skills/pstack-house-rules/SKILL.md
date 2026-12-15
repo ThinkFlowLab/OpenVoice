@@ -12,8 +12,9 @@ To consult the optional guides, run
 It downloads selected Markdown files and their MIT license into this checkout.
 Read a guide from the adjacent `upstream/skills/` directory for the task:
 
-- Use `blast-radius` to trace affected callers. For PR monitoring, use
-  check mode only: inspect conflicts, reviews and CI, then report the result.
+- Use `blast-radius` to trace affected callers. PR monitoring isn't in the
+  selected guides: read `gh pr view N` and `gh pr checks N` and report
+  conflicts, reviews and CI; change nothing.
 - Use `benchmark-checklist` and `principle-explain-the-number` for startup
   latency and DMG size. Use `show-me-your-work` for the PR's **Checked:**
   evidence. Use synthetic inputs for shareable recordings and transcripts.

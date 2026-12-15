@@ -58,6 +58,9 @@ final class AgentChat: ObservableObject {
     private var window: NSWindow?
     private var asking: Task<Void, Never>?
 
+    /// The Agent window, if it's open — for OnboardingScrim to dim.
+    var visibleWindow: NSWindow? { window?.isVisible == true ? window : nil }
+
     private init() {}
 
     /// The latest 10 exchanges, as the host's `history` (at most 20 turns,

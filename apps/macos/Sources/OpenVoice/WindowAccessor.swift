@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Reaches a SwiftUI view's backing NSWindow, for the handful of things
-/// SwiftUI doesn't expose itself, such as changing an open window's title.
-/// `viewDidMoveToWindow` fires exactly when AppKit
+/// SwiftUI doesn't expose itself (window level, OnboardingScrim, registering
+/// with KnownWindows). `viewDidMoveToWindow` fires exactly when AppKit
 /// attaches (or detaches, window == nil then) the view to a window — unlike
 /// a one-shot `DispatchQueue.main.async` in `makeNSView`, it doesn't depend
 /// on the view already being attached at that moment, so it still runs even
@@ -25,4 +25,16 @@ struct WindowAccessor: NSViewRepresentable {
             if let window { configure?(window) }
         }
     }
+}
+
+/// OpenVoice's own windows that aren't otherwise reachable by name: the
+/// "settings" scene (MainWindowView) registers itself here via WindowAccessor.
+/// Agent and Translate already expose theirs directly (AgentChat.visibleWindow,
+/// TranslateLog.visibleWindow) since those controllers create their NSWindow
+/// themselves.
+@MainActor
+final class KnownWindows {
+    static let shared = KnownWindows()
+    weak var settings: NSWindow?
+    private init() {}
 }

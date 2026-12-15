@@ -39,5 +39,8 @@ struct MainWindowView: View {
             }
         }
         .frame(minWidth: 480, minHeight: 400)
+        // So OnboardingScrim can find and dim this window by reference
+        // instead of guessing at the scene's NSWindow.identifier.
+        .background(WindowAccessor { KnownWindows.shared.settings = $0 })
     }
 }

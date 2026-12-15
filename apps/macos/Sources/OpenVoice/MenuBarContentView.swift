@@ -8,6 +8,7 @@ struct MenuBarContentView: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var history = History.shared
     @ObservedObject private var supervisor = HostSupervisor.shared
+    @ObservedObject private var scrim = OnboardingScrim.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -81,13 +82,16 @@ struct MenuBarContentView: View {
                 MenuRow(title: tr("Translate Window", "翻译窗口")) {
                     TranslateLog.shared.show()
                 }
+                .disabled(scrim.isActive)
                 MenuRow(title: tr("Agent Window", "Agent 窗口")) {
                     AgentChat.shared.open()
                 }
+                .disabled(scrim.isActive)
                 MenuRow(title: tr("Settings…", "设置…")) {
                     openWindow(id: "settings")
                     NSApp.activate(ignoringOtherApps: true)
                 }
+                .disabled(scrim.isActive)
                 MenuRow(title: tr("About OpenVoice", "关于 OpenVoice")) {
                     // CFBundleVersion is the same number as the short version's "N"
                     // (both come from the commit count), so the panel's usual "(N)"
@@ -230,6 +234,7 @@ private struct MenuRow: View {
     let title: String
     let action: () -> Void
     @State private var isHovering = false
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -241,9 +246,10 @@ private struct MenuRow: View {
                 .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isHovering ? Color.primary.opacity(0.08) : Color.clear)
+                        .fill(isHovering && isEnabled ? Color.primary.opacity(0.08) : Color.clear)
                 )
                 .contentShape(Rectangle())
+                .opacity(isEnabled ? 1 : 0.35)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

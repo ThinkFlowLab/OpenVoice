@@ -32,6 +32,9 @@ final class TranslateLog: ObservableObject {
 
     private var window: NSWindow?
 
+    /// The Translate window, if it's open — for OnboardingScrim to dim.
+    var visibleWindow: NSWindow? { window?.isVisible == true ? window : nil }
+
     private init() {}
 
     /// Opens the window on the first Translate session of a run; once the

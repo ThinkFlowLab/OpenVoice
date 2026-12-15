@@ -10,8 +10,11 @@ import SwiftUI
 /// back updates the dots; Input Monitoring only after OpenVoice reopens,
 /// which it offers.
 ///
-/// Skip (on any stage) ends onboarding immediately, same as Done on the
-/// last one.
+/// Modal: while this window is open, every other OpenVoice window dims and
+/// stops taking clicks (OnboardingScrim), and this window floats above all
+/// of them (.modalPanel, via WindowAccessor) — like the onboarding walkthrough
+/// in most other apps. Skip (on any stage) ends onboarding immediately, same
+/// as Done on the last one.
 ///
 /// Chrome (the dividers, step dots, Back/Skip/primary) is shared in one
 /// place here; each stage below is content only.
@@ -85,8 +88,17 @@ struct OnboardingView: View {
             if OnboardingRules.closingCompletesOnboarding(isTerminating: AppDelegate.isTerminating) {
                 settings.hasCompletedOnboarding = true
             }
+            OnboardingScrim.shared.hide()
         }
-        .background(WindowAccessor { hostWindow = $0 })
+        .background(WindowAccessor { window in
+            hostWindow = window
+            window.level = .modalPanel
+            OnboardingScrim.shared.show(dimming: [
+                KnownWindows.shared.settings,
+                AgentChat.shared.visibleWindow,
+                TranslateLog.shared.visibleWindow,
+            ].compactMap { $0 })
+        })
         .onChange(of: settings.appLanguage) {
             hostWindow?.title = tr("OpenVoice — Getting Started", "OpenVoice — 新手指南")
         }
@@ -135,6 +147,7 @@ struct OnboardingView: View {
 
     private func finish() {
         settings.hasCompletedOnboarding = true
+        OnboardingScrim.shared.hide()
         dismissWindow(id: "onboarding")
     }
 }

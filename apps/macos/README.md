@@ -233,7 +233,9 @@ models, with their progress and Ready once loaded), Shortcuts (the four
 hotkeys, each changed in place), a box to dictate into once, Personalize (a
 few settings), and Ready. It opens by itself only until it is finished:
 **Done**, **Skip** or closing the window ends it. Quitting OpenVoice doesn't:
-the walkthrough opens again at the next launch. A build without the bundled
+the walkthrough opens again at the next launch. While it is open,
+OpenVoice's other windows are dimmed and take no clicks, and the menu can't
+open them. A build without the bundled
 runtime says it can't download models instead of showing them, and the box
 needs the microphone and Accessibility.
 

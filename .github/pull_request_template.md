@@ -21,4 +21,7 @@ Closes #
 - [ ] Updated: <!-- reference.md, openapi.yaml, docs/subsystems/…, both READMEs -->
 - [ ] Not needed: <!-- why -->
 
-<!-- Optional: the agent skill or pstack guide used, e.g. openvoice-verify, benchmark-checklist. -->
+## Skill
+
+<!-- The agent skill or pstack guide used, e.g. openvoice-verify or benchmark-checklist, or "none". -->
+none

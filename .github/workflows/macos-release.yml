@@ -141,6 +141,7 @@ jobs:
       MODE: ${{ needs.plan.outputs.mode }}
     outputs:
       version: ${{ steps.version.outputs.version }}
+      dmg_bytes: ${{ steps.collect.outputs.dmg_bytes }}
     defaults:
       run:
         working-directory: apps/macos
@@ -186,6 +187,7 @@ jobs:
         run: ./scripts/release.sh
 
       - name: Collect the disk image
+        id: collect
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/artifacts"
@@ -195,6 +197,7 @@ jobs:
           # The SHA-256 file names the disk image, not a local path, so shasum -c works after a download.
           (cd "$out" && shasum -a 256 "$name" > "$name.sha256")
           echo "ARTIFACTS_DIR=$out" >> "$GITHUB_ENV"
+          echo "dmg_bytes=$(stat -f %z "$out/$name")" >> "$GITHUB_OUTPUT"
           ls -l "$out"
 
       - uses: actions/upload-artifact@v4
@@ -206,10 +209,56 @@ jobs:
           # The disk image is already compressed.
           compression-level: 0
 
+  size:
+    # The disk image's size against the latest published release's (#200, #214): in the run's summary for every
+    # build, and in the release notes. It never holds up a release: release runs whatever this job's result (its
+    # condition below), and without the comparison the size alone is given.
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BYTES: ${{ needs.build.outputs.dmg_bytes }}
+    outputs:
+      line: ${{ steps.size.outputs.line }}
+    steps:
+      - name: Compare with the latest release
+        id: size
+        run: |
+          set -uo pipefail
+          # No size from the build: say nothing rather than a wrong number; the notes then say "not measured".
+          if [[ ! "$BYTES" =~ ^[0-9]+$ ]]; then
+            echo "No disk image size from the build" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mb() { awk -v b="$1" 'BEGIN { printf "%.1f MB", b / 1000000 }'; }
+          line="Disk image: $(mb "$BYTES") ($BYTES bytes)"
+          # The latest published release and its disk image's size, as "tag bytes".
+          read -r tag before < <(gh api "repos/$GITHUB_REPOSITORY/releases/latest" \
+            -q '[.tag_name, ([.assets[] | select(.name | endswith(".dmg")) | .size][0] // "")] | join(" ")' 2>/dev/null || true)
+          # Anything but a number (no release yet, an API error) means there is nothing to compare with.
+          if [[ "${before:-}" =~ ^[0-9]+$ ]]; then
+            d=$((BYTES - before))
+            if (( d >= 0 )); then sign=+; else sign=-; d=$((-d)); fi
+            line="$line, $sign$(mb "$d") against ${tag#macos-v} ($(mb "$before"))"
+          else
+            line="$line. Previous release size unavailable"
+          fi
+          echo "$line"
+          echo "line=$line" >> "$GITHUB_OUTPUT"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+
   release:
     # Only a tag or a publish run releases, and only this job, which runs no build code, can write.
-    needs: [plan, build]
-    if: needs.plan.outputs.mode == 'publish' || needs.plan.outputs.mode == 'tag'
+    needs: [plan, build, size]
+    # A failed size job would otherwise skip the release: a dependent job runs only if all it needs succeeded,
+    # unless its condition says otherwise. Not after a cancel.
+    if: >-
+      !cancelled() && needs.build.result == 'success'
+      && (needs.plan.outputs.mode == 'publish' || needs.plan.outputs.mode == 'tag')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -223,6 +272,7 @@ jobs:
       VERSION: ${{ needs.build.outputs.version }}
       SHA: ${{ needs.plan.outputs.sha }}
       PREVIOUS: ${{ needs.plan.outputs.previous }}
+      SIZE: ${{ needs.size.outputs.line }}
       # The disk image and its SHA-256: a release with fewer is not out.
       ASSETS: 2
     steps:
@@ -269,6 +319,7 @@ jobs:
           ### Build
 
           - Built from $SHA by the macOS release workflow. The SHA-256 checksum is attached.
+          - ${SIZE:-Disk image size not measured.}
           NOTES
           if [[ "$MODE" == tag ]]; then
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag \

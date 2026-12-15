@@ -12,6 +12,7 @@ from pathlib import Path
 BASE = ("Copyedit dictated speech. Preserve meaning and language. Return only the edited "
         "transcript. Preserve questions as questions. Never answer them.")
 POLICY = Path(__file__).with_name("cleanup.txt")
+STUTTER_POLICY = Path(__file__).with_name("stutter.txt")  # added to the policy with options.stutter
 QUESTION = re.compile(
     r"\b(?:who|what|where|when|why|how|which)\b|"
     r"^(?:do|does|did|can|could|should|would|will|is|are|was|were|have|has)\b|"
@@ -74,7 +75,40 @@ def needs_polish(raw, options):
     lowered = raw.casefold()
     if any(a and a.casefold() in lowered for e in options.dictionary for a in e.aliases):
         return True
+    if options.stutter and STUTTER_SIGNS.search(raw):
+        return True
     return bool(DISFLUENCY.search(raw)) or corrected(raw)
+
+
+# With options.stutter, what else sends a sentence to the clean-up model: a stretched sound ("Ssssso", "Mmmmy"; not
+# www), a cut-off start left after destuttered() ("I w- want"), or a block written as "..." or a dash.
+STUTTER_SIGNS = re.compile(r"\b(?!www\b)[a-z]*([a-z])\1{2,}[a-z]*\b|\b[a-z]{1,3}-\s|\.\.\.|…|\s[—–-]\s", re.I)
+# A part-word start before the word it starts: "w- w- want", "b-b-b-Bob", "Th- Th- Thursday", "w- want". Repeated, or
+# followed by a space: "re-read" and "e-mail" are words.
+FRAGMENTS = re.compile(r"\b([a-z]{1,3})-(?:(?:\s*\1-)+\s*|\s+)(?=\1)", re.I)
+# A short word said twice or more, then another word starting with the same two letters: the speech model wrote a
+# stuttered start as a word, as in "Joe, Joe, John" for "Jo-, Jo-, John" or "Boo, Boo, Boo Bob" for "Bob".
+# Short words that are words when repeated ("No, no, now", "so so", "to to"); their repeats are left to the model.
+WHOLE_WORDS = {"a", "an", "and", "are", "as", "at", "be", "but", "by", "do", "for", "go", "he", "her", "him", "his",
+               "i", "if", "in", "is", "it", "its", "me", "my", "no", "not", "now", "of", "oh", "ok", "on", "or", "our",
+               "she", "so", "the", "then", "they", "this", "to", "up", "us", "was", "we", "what", "yes", "you"}
+RESTARTS = re.compile(r"\b([a-z]{1,4})(?:[,.…]*\s+\1\b)+[,.…]*\s+(?=([a-z]+))", re.I)
+
+
+def destuttered(raw):
+    """`raw` without the stuttered starts of a word, keeping the word the speaker reached: the last, whole one
+    ("My name is Joe, Joe, John" -> "My name is John"). Rule-based, so it holds without the clean-up model, and
+    before it: the model kept the first try ("My name is Joe") and dropped the name. Used with options.stutter."""
+    def restart(m):
+        start, word = m.group(1).casefold(), m.group(2).casefold()
+        if start in WHOLE_WORDS:  # "No, no, now listen": a word said for emphasis, not a start of "now"
+            return m.group(0)
+        return "" if word != start and word[:2] == start[:2] else m.group(0)
+    text = RESTARTS.sub(restart, FRAGMENTS.sub("", raw))
+    text = re.sub(r"[ \t]{2,}", " ", text).strip()
+    if text and raw[:1].isupper() and text[:1].islower():
+        text = text[0].upper() + text[1:]  # "S-s-so I" -> "So I"
+    return text or raw
 
 
 # Style when the request sets none: by the kind of field, else by the app (bundle id -> kind, in apps.json; an entry
@@ -164,6 +198,8 @@ def messages(raw, options):
     """The clean-up request: the policy, then the transcript and the user's settings as a JSON envelope."""
     hints = options.model_dump(include={"style", "instructions", "dictionary", "context"}, exclude_unset=True)
     policy = POLICY.read_text(encoding="utf-8") if POLICY.is_file() else BASE
+    if options.stutter:
+        policy += "\n\n" + STUTTER_POLICY.read_text(encoding="utf-8")
     # The 4-bit model translated English commands ("remind me...") into Chinese until told the language.
     lang = "Chinese (keep English words as they are; still remove 呃, 嗯 and filler 那个)" if chinese(raw) else "English"
     return [

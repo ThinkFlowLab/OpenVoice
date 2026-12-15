@@ -17,12 +17,16 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                hotkeyPicker(tr("Transcribe", "转写"), $settings.transcribeHotkey)
-                hotkeyPicker(tr("Translate", "翻译"), $settings.translateHotkey)
-                hotkeyPicker(tr("Agent", "Agent"), $settings.respondHotkey)
-                hotkeyPicker(tr("Summary", "摘要"), $settings.summaryHotkey)
-                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. Summary listens through pauses until you tap again, then pastes a summary of everything you said (see below). No two can be set to the same key.",
-                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。摘要会一直听到你再按一次（停顿不会打断），然后粘贴你所说全部内容的摘要（见下方）。热键不能设成同一个键。"))
+                HotkeyField(mode: .transcribe, hotkey: $settings.transcribeHotkey, others: otherHotkeys(than: .transcribe))
+                    .disabled(!settings.useHotkeys)
+                HotkeyField(mode: .translate, hotkey: $settings.translateHotkey, others: otherHotkeys(than: .translate))
+                    .disabled(!settings.useHotkeys)
+                HotkeyField(mode: .respond, hotkey: $settings.respondHotkey, others: otherHotkeys(than: .respond))
+                    .disabled(!settings.useHotkeys)
+                HotkeyField(mode: .summarize, hotkey: $settings.summaryHotkey, others: otherHotkeys(than: .summarize))
+                    .disabled(!settings.useHotkeys)
+                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. Summary listens through pauses until you tap again, then pastes a summary of everything you said (see below). To change a hotkey, click it, then tap a modifier key on its own (as above) or press a shortcut such as ⌥Space, ⌃⇧D or F5; Esc cancels. A shortcut needs ⌘, ⌥ or ⌃ unless it is an F key, and the system no longer sends it to the app in front. No two can be the same.",
+                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。摘要会一直听到你再按一次（停顿不会打断），然后粘贴你所说全部内容的摘要（见下方）。要更改热键，点一下它，然后单独轻按一个修饰键（如上），或按下快捷键，例如 ⌥Space、⌃⇧D 或 F5；按 Esc 取消。快捷键需要包含 ⌘、⌥ 或 ⌃（F 键除外），系统不会再把它发给前台应用。热键不能相同。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -138,15 +142,11 @@ struct SettingsView: View {
 
     /// The host's and its model servers' states, and where their logs are.
     /// A hotkey's picker, without the keys the other modes have.
-    private func hotkeyPicker(_ title: String, _ selection: Binding<HotkeyOption>) -> some View {
-        let taken = [settings.transcribeHotkey, settings.translateHotkey, settings.respondHotkey, settings.summaryHotkey]
-            .filter { $0 != selection.wrappedValue }
-        return Picker(title, selection: selection) {
-            ForEach(HotkeyOption.allCases.filter { !taken.contains($0) }) { option in
-                Text(option.displayName).tag(option)
-            }
-        }
-        .disabled(!settings.useHotkeys)
+    /// The other modes' hotkeys, by mode name: one key can't start two modes.
+    private func otherHotkeys(than mode: DictationMode) -> [String: HotkeyOption] {
+        let all: [DictationMode: HotkeyOption] = [.transcribe: settings.transcribeHotkey, .translate: settings.translateHotkey,
+                                                  .respond: settings.respondHotkey, .summarize: settings.summaryHotkey]
+        return Dictionary(uniqueKeysWithValues: all.filter { $0.key != mode }.map { ($0.key.label, $0.value) })
     }
 
     @ViewBuilder private var host: some View {
@@ -190,4 +190,36 @@ struct SettingsView: View {
         }
     }
 
+}
+
+/// A hotkey to change: click, then tap a modifier key on its own or press a shortcut. Esc cancels.
+private struct HotkeyField: View {
+    let mode: DictationMode
+    @Binding var hotkey: HotkeyOption
+    /// The other modes' hotkeys, by mode name: one key can't start two modes.
+    let others: [String: HotkeyOption]
+    @ObservedObject private var recorder = HotkeyRecorder.shared
+
+    var body: some View {
+        LabeledContent(mode.label) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Button(recorder.recording == mode ? tr("Tap a modifier or press a shortcut…", "轻按修饰键或按下快捷键…") : hotkey.displayName) {
+                    if recorder.recording == mode {
+                        recorder.end()
+                    } else {
+                        recorder.start(mode, current: hotkey, others: others) { hotkey = $0 }
+                    }
+                }
+                .monospacedDigit()
+                if let problem = recorder.problem, problem.mode == mode {
+                    Text(problem.text).font(.caption).foregroundStyle(.red)
+                } else if recorder.unavailable.contains(hotkey) {
+                    Text(tr("Couldn't use \(hotkey.displayName): another of OpenVoice's hotkeys has it. Choose another.",
+                            "无法使用 \(hotkey.displayName)：OpenVoice 的另一个热键已在使用。请换一个。"))
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+        .onDisappear { if recorder.recording == mode { recorder.end() } }
+    }
 }

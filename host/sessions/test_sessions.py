@@ -17,8 +17,8 @@ START = {"type": "start", "audio": {"encoding": "pcm_s16le", "sample_rate": 1600
 
 @pytest.fixture
 def backend(monkeypatch):
-    for k in ("HOST", "TOKEN", "ASR_URL", "ASR_MODEL", "ASR_KEY", "ASR_FAST_URL", "ASR_FAST_MODEL", "ASR_FAST_KEY", "LLM_URL",
-              "LLM_MODEL", "LLM_KEY", "MT_URL", "MT_MODEL", "MT_KEY", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
+    for k in ("HOST", "TOKEN", "APP_VERSION", "ASR_URL", "ASR_MODEL", "ASR_KEY", "ASR_FAST_URL", "ASR_FAST_MODEL", "ASR_FAST_KEY",
+              "LLM_URL", "LLM_MODEL", "LLM_KEY", "MT_URL", "MT_MODEL", "MT_KEY", "TOOLS", "MCP", "LABS", "DIAR_LIB", "DIAR_MODEL"):
         monkeypatch.delenv("OPENVOICE_" + k, raising=False)
     monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "5")
     monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "none")
@@ -72,6 +72,13 @@ def test_health(backend):
         assert c.get("/v1/health").json() == dict(status="ok", version="0.1.0", backends=dict(
             asr=dict(ok=True, model="Qwen/Qwen3-ASR-1.7B", local=True, host="127.0.0.1"),
             llm=dict(ok=True, model="mlx-community/Qwen3-4B-Instruct-2507-4bit", local=True, host="127.0.0.1")))
+
+
+def test_health_reports_the_app_s_version(backend, monkeypatch):
+    """Set by the macOS app when it starts the host (issue #218); "0.1.0" when the host runs on its own."""
+    monkeypatch.setenv("OPENVOICE_APP_VERSION", "0.1.183")
+    with connect(backend) as c:
+        assert c.get("/v1/health").json()["version"] == "0.1.183"
 
 
 def test_a_stage_on_a_cloud_model_gets_its_key_and_no_other_stage_does(backend, monkeypatch):
@@ -1352,8 +1359,16 @@ def test_listen_level_vad_and_pause_are_chosen_per_session(backend):
         assert listen_events(ws, "final")[-1]["result"]["text"] == "Hi there."
 
 
+def test_listen_accepts_a_pause_of_up_to_4_s(backend):
+    """A block in stuttered speech can be silent for seconds without ending the sentence."""
+    with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "vad": {"model": "level", "end_silence_ms": 4000}})
+        assert ws.receive_json()["type"] == "ready"
+
+
 @pytest.mark.parametrize("start,code", [
-    ({**START, "vad": {"end_silence_ms": 50}}, "bad_request"), ({**START, "vad": {"model": "webrtc"}}, "bad_request"),
+    ({**START, "vad": {"end_silence_ms": 50}}, "bad_request"), ({**START, "vad": {"end_silence_ms": 4001}}, "bad_request"),
+    ({**START, "vad": {"model": "webrtc"}}, "bad_request"),
     ({**START, "audio": {"encoding": "pcm_s16le", "sample_rate": 44100, "channels": 1}}, "bad_request"),
     ({"type": "stop"}, "bad_request"), ({**START, "speakers": "yes"}, "bad_request"),
     ({**START, "speakers": True}, "unsupported_option"),  # speaker labels are a Labs feature, off by default
@@ -2053,3 +2068,25 @@ def test_a_model_warmed_recently_is_not_warmed_again(backend, monkeypatch):
             ws.send_json({"type": "stop"})
             listen_events(ws, "done")
         assert len(seen) == 2
+
+
+def test_stutter_keeps_the_word_reached_without_the_model():
+    said = "My name is Joe, Joe, John, and I need help."
+    r, chats = styled(said, {"stutter": True})
+    assert (r["text"], r["raw"], r["warnings"], chats) == ("My name is John, and I need help.", said, ["polish_not_needed"], [])
+
+
+def test_stutter_rules_go_to_the_model_with_the_destuttered_text():
+    r, chats = styled("Ssssso I w- w- wanted to go.", {"stutter": True})
+    assert "The speaker stutters." in chats[0][0]["content"]
+    assert json.loads(chats[0][1]["content"])["transcript"] == "Ssssso I wanted to go."
+    # The model's "Hi there." is rejected by the guard: what is pasted is the rule-based clean-up, not the raw words.
+    assert (r["text"], r["warnings"]) == ("Ssssso I wanted to go.", ["polish_failed"])
+
+
+def test_without_stutter_the_clean_up_is_unchanged():
+    r, chats = styled("Ssssso I was thinking.", {})
+    assert chats == [] and r["text"] == "Ssssso I was thinking."  # as on dev: the gate sees nothing to fix
+    r, chats = styled("My name is Joe, Joe, John.", {})
+    assert "The speaker stutters." not in chats[0][0]["content"]
+    assert json.loads(chats[0][1]["content"])["transcript"] == "My name is Joe, Joe, John."

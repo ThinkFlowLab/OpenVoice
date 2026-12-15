@@ -4,7 +4,7 @@ from datetime import datetime
 import pytest
 
 from ..options import Context, Options, Replacement, Term, Turn
-from . import (APPS, accepted, chinese, corrected, literal, needs_polish, numbers, replaced, respond, spoken_language,
+from . import (APPS, accepted, chinese, corrected, destuttered, literal, messages, needs_polish, numbers, replaced, respond, spoken_language,
                style_for, summarized, summary, text_call, tidy, unfill, user_styles, worth_summarizing)
 
 
@@ -358,3 +358,34 @@ def test_literal_resolves_dictionary_aliases():
     kubectl = [Term(term="kubectl", aliases=["cube control"])]
     assert literal("Cube control get pods.", kubectl) == "kubectl get pods"
     assert literal("Um, run cube control apply.", kubectl) == "run kubectl apply"
+
+
+@pytest.mark.parametrize("raw,clean", [
+    ("My name is Joe, Joe, John, and I need help.", "My name is John, and I need help."),
+    ("Please call Boo, Boo, Boo Bob tomorrow.", "Please call Bob tomorrow."),
+    ("I w- w- want to go home.", "I want to go home."),
+    ("Please call b-b-b-Bob tomorrow.", "Please call Bob tomorrow."),
+    ("Let's meet on Th- Th- Thursday at 3.", "Let's meet on Thursday at 3."),
+    ("S-s-so I wanted to ask.", "So I wanted to ask."),
+    ("I w- want it.", "I want it."),
+])
+def test_destuttered_keeps_the_word_the_speaker_reached(raw, clean):
+    assert destuttered(raw) == clean
+
+
+@pytest.mark.parametrize("raw", ["I need to re-read the e-mail.", "A pre- and post-war plan.", "No, no, now listen.",
+                                 "That is very very important.", "We had had enough.", "I, I, I want a table.",
+                                 "我我我想要一杯咖啡。", "Call 5 5 5 1 2 3 4."])
+def test_destuttered_leaves_words_and_meant_repeats(raw):
+    assert destuttered(raw) == raw  # word repeats and Chinese are left to the model
+
+
+def test_stutter_signs_send_more_to_the_model_only_when_asked():
+    for raw in ["Ssssso I was thinking", "Mmmmmy flight is late.", "I want to... order", "We should — leave"]:
+        assert needs_polish(raw, Options(stutter=True)) and not needs_polish(raw, Options())
+    assert not needs_polish("The bookkeeper went to www.example.com.", Options(stutter=True))
+
+
+def test_the_stutter_rules_are_added_only_when_asked():
+    assert "The speaker stutters." in messages("hi", Options(stutter=True))[0]["content"]
+    assert "The speaker stutters." not in messages("hi", Options())[0]["content"]

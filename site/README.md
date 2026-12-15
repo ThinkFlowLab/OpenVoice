@@ -28,8 +28,8 @@ python3 -m http.server 8000 --directory /tmp/openvoice-site
 
 ## Deploy
 
-`.github/workflows/site.yml` deploys main to GitHub Pages when the site changes on main, after every macOS
-release, and when run by hand. Pull requests run the tests and a build only. GitHub Pages must use
+`.github/workflows/site.yml` deploys main to GitHub Pages when the site changes on main, after every published
+macOS release (the release workflow starts it on main), and when run by hand. Pull requests run the tests and a build only. GitHub Pages must use
 "GitHub Actions" as its source, and the `github-pages` environment must allow deployments from `main`.
 
 ## Media

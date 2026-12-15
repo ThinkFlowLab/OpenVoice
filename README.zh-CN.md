@@ -233,7 +233,7 @@ OpenVoice 持续发布：`main` 上每个通过 CI 的提交都会成为一个�
 
 ## 参与贡献
 
-在 [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues) 中报告问题或提出建议，请使用问题报告或功能建议模板。代码或文档修改请向默认分支 `dev` 提交 Pull Request：每个 PR 需要包含什么、如何评审，见 [docs/code-standards.md](docs/code-standards.md)。修改 `README.md` 的 PR 必须同时修改 `README.zh-CN.md`（CI 会检查）。
+在 [Issues](https://github.com/ThinkFlowLab/OpenVoice/issues) 中报告问题或提出建议，请使用问题报告或功能建议模板。代码或文档修改请向默认分支 `dev` 提交 Pull Request：issue 和 PR 的处理流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，每个 PR 需要包含什么、如何评审，见 [docs/code-standards.md](docs/code-standards.md)。修改 `README.md` 的 PR 必须同时修改 `README.zh-CN.md`（CI 会检查）。
 
 ## 许可证
 

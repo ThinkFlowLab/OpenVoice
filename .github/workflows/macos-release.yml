@@ -215,6 +215,8 @@ jobs:
     permissions:
       contents: write
       issues: read
+      # To start the Site workflow.
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       MODE: ${{ needs.plan.outputs.mode }}
@@ -306,6 +308,14 @@ jobs:
             echo "Latest was ${now:-none}: giving the mark to $top"
             gh release edit "$top" -R "$GITHUB_REPOSITORY" --latest > /dev/null
           fi
+
+      - name: Rebuild the website
+        # The site names the latest release. A release made with this job's token starts no workflow, but a
+        # dispatch does, and one on main may deploy to github-pages (#236). The release is out either way.
+        if: needs.plan.outputs.mode == 'publish'
+        run: |
+          gh workflow run site.yml -R "$GITHUB_REPOSITORY" --ref main ||
+            echo "::warning::Could not start the Site workflow; run it by hand on main"
 
   report:
     # A publish that fails is said on one open issue, and the next one that goes out closes it.

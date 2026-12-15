@@ -9,7 +9,7 @@ What every OpenVoice PR carries and what reviewers check before approving. The p
 - **Docs with the code, in the same PR:**
   - an API change updates [reference.md](reference.md) and, for HTTP, [openapi.yaml](openapi.yaml) (CI checks HTTP methods and paths against the spec and verifies the `/v1/listen` WebSocket);
   - a subsystem change updates its doc in [subsystems/](subsystems/README.md), describing the code as merged, never an API that doesn't exist yet;
-  - `README.md` and `README.zh-CN.md` change together (CI checks this). No other doc has a Chinese twin.
+  - `README.md` and `README.zh-CN.md` change together (CI checks this). Other docs are English only; an older Chinese page such as `product-definition.zh-CN.md` may stay, and the English page is the reference.
 - **Description:** what changes and why, a **Checked:** section saying what was actually run (tests, a live run, on which machine), `Closes #N` for its issue, and `Depends on #N` in a stack.
 - **Label and milestone:** one of the existing labels, and the milestone the feature belongs to (Listen, Meetings, Speak, See, Converse). Later-milestone work lands behind `OPENVOICE_LABS=1`.
 - **Commits:** the subject starts with the area (`host:`, `docs:`, `ci:`, `apps/macos:`) and says what changes; the body says why.
@@ -26,7 +26,7 @@ What every OpenVoice PR carries and what reviewers check before approving. The p
 
 ## Clients
 
-- **macOS (`apps/macos`):** Swift 6 language mode with strict concurrency, no compiler warnings, built with `scripts/build-app.sh`. CI does not build Swift yet, so the PR's **Checked:** section names the Xcode version and what was run.
+- **macOS (`apps/macos`):** Swift 6 language mode with strict concurrency, no compiler warnings, built with `scripts/build-app.sh`. CI's `app` job runs `swift build` and `swift test` on macOS 27 with Xcode 27 when `apps/macos` (other than its Markdown) or `ci.yml` changes. The PR's **Checked:** section still names the Xcode version and what was run on a Mac, such as the app itself.
 - **Web:** none on `main` yet. Any client talks only to the host's API ([integrating.md](integrating.md)), never to model servers.
 
 ## Review
@@ -40,7 +40,7 @@ Before approving, a reviewer checks:
 5. The docs listed under "Every PR" are updated, and describe the code as it is.
 6. Third-party code, prompts and models carry their licence and attribution.
 
-A blocking problem gets **Request changes** with the fix; a suggestion that can wait is marked non-blocking. PRs merge only when `host`, `repo-rules` and `docs` pass on the exact head being merged. A stack merges in order with merge commits, so each later PR keeps applying cleanly; a standalone PR is squash-merged.
+A blocking problem gets **Request changes** with the fix; a suggestion that can wait is marked non-blocking. PRs merge only when `host`, `repo-rules`, `docs` and `app` pass on the exact head being merged, with the approval [contributors.md](contributors.md#4-review-and-merge) asks for. A stack merges in order with merge commits, so each later PR keeps applying cleanly; a standalone PR is squash-merged.
 
 ## Agent-facing text
 
@@ -64,5 +64,6 @@ Agents read `AGENTS.md` in every session and the docs when they need them, so ev
 | Links between repository files resolve | `docs` | `ci.yml` (lychee, offline) |
 | `AGENTS.md` stays under 4 KB | `docs` | `ci.yml` |
 | No recordings, no file over 5 MB, every bundled model licensed and in `NOTICE` | `repo-rules` | `ci.yml` |
+| The macOS app builds and its tests pass, when it changed | `app` | `ci.yml` |
 
 A rule that can become a check belongs in this table, not in prose.

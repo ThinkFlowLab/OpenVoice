@@ -2,9 +2,36 @@ name: Feature request
 description: Suggest an idea
 body:
   - type: textarea
-    id: what
+    id: problem
     attributes:
-      label: What do you want?
-      description: The problem it solves and the proposed change.
+      label: Problem
+      description: What you are trying to do, and what gets in the way today.
     validations:
       required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What OpenVoice should do. Alternatives you considered are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How we can tell it is done, as checks someone can run.
+      placeholder: "- Holding the hotkey in Notes inserts the text at the cursor\n- ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: milestone
+    attributes:
+      label: Milestone
+      description: Where it fits in the README's release plan, if you know.
+      options:
+        - Listen
+        - Meetings
+        - Speak
+        - See
+        - Converse
+        - Not sure

@@ -22,8 +22,9 @@ output, and `third_party/` for vendored code; both are empty.
 
 ## How dictation flows
 
-1. A tap of the hotkey starts a session, and another tap or Esc ends it (or hold the hotkey to talk, with Settings →
-   Hold a hotkey to talk). The app opens the `/v1/listen` WebSocket and streams 16 kHz mono PCM.
+1. A tap of the hotkey starts a session, and another tap or Esc ends it. With a modifier-key hotkey you can instead
+   hold it to talk (Settings → Hold a hotkey to talk); a shortcut hotkey such as ⌥Space starts and stops with a press.
+   The app opens the `/v1/listen` WebSocket and streams 16 kHz mono PCM.
 2. With voice detection enabled, the host splits speech at pauses. In push-to-talk mode it treats the whole press
    as one utterance. Live partial transcripts use the fast speech model when configured. The session's speed setting
    selects the model for the final transcript.

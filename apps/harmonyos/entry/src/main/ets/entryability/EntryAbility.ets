@@ -2,7 +2,7 @@ import { UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { statusBarManager } from '@kit.DeskTopExtensionKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { trayState } from '../TrayState';
+import { describeTrayError, trayState } from '../TrayState';
 
 export default class EntryAbility extends UIAbility {
   onCreate(): void {
@@ -31,7 +31,7 @@ export default class EntryAbility extends UIAbility {
       stage.getMainWindow().then((mainWindow) => {
         mainWindow.on('windowWillClose', () => this.hideConfiguration());
       }).catch((windowError: Error) => {
-        hilog.error(0, 'OpenVoice', 'Main window lookup failed: %{public}s', JSON.stringify(windowError));
+        hilog.error(0, 'OpenVoice', 'Main window lookup failed: %{public}s', describeTrayError(windowError));
       });
     });
   }
@@ -40,7 +40,7 @@ export default class EntryAbility extends UIAbility {
     try {
       await this.context.showAbility();
     } catch (error) {
-      hilog.error(0, 'OpenVoice', 'Show configuration failed: %{public}s', JSON.stringify(error));
+      hilog.error(0, 'OpenVoice', 'Show configuration failed: %{public}s', describeTrayError(error as Error));
     }
   }
 
@@ -48,7 +48,7 @@ export default class EntryAbility extends UIAbility {
     try {
       await this.context.hideAbility();
     } catch (error) {
-      hilog.error(0, 'OpenVoice', 'Hide configuration failed: %{public}s', JSON.stringify(error));
+      hilog.error(0, 'OpenVoice', 'Hide configuration failed: %{public}s', describeTrayError(error as Error));
     }
     return true;
   }

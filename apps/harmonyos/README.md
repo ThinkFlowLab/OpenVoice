@@ -52,6 +52,7 @@ BootstrapAbility registers the native tray, attaches singleton EntryAbility to
 that process, then finishes. Repeated launches restore the existing window.
 X hides the window; tray left-click or Settings restores it. Use the system
 Exit item to quit. No background service or additional permission is required.
+Only BootstrapAbility is exported; EntryAbility is internal to the bundle.
 
 The tray uses existing 24-by-24 black/white PNGs derived from
 [the OpenVoice mark](../../docs/assets/openvoice-mark.svg). HarmonyOS selects
@@ -60,3 +61,12 @@ the variant for its background. Hover text is OpenVoice.
 On a PC, verify X/restore repeatedly, launch again without a duplicate tray,
 restore after several minutes in another app, and Exit with the window visible
 and hidden. Check that no window flashes or remains, then launch again.
+
+For simulated SDK failure-path checks, run from this directory:
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-tray.cjs $env:DEVECO_HOME
+```
+
+These checks cover ownership, error reporting and cleanup; device lifecycle
+behavior still requires the PC checks above.

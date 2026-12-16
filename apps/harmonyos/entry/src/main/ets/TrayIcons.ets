@@ -1,6 +1,17 @@
 import { image } from '@kit.ImageKit';
 import { Context } from '@kit.AbilityKit';
 import { statusBarManager } from '@kit.DeskTopExtensionKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { describeTrayError } from './TrayState';
+
+export async function releaseTrayIcons(icons: image.PixelMap[]): Promise<void> {
+  const results = await Promise.allSettled(icons.map(async (icon) => icon.release()));
+  results.forEach((result) => {
+    if (result.status === 'rejected') {
+      hilog.error(0, 'OpenVoice', 'Tray icon release failed: %{public}s', describeTrayError(result.reason as Error));
+    }
+  });
+}
 
 export async function loadTrayIcons(context: Context): Promise<statusBarManager.StatusBarIcon> {
   const white = await loadTrayIcon(context, 'openvoice-tray-white.png');
@@ -10,11 +21,8 @@ export async function loadTrayIcons(context: Context): Promise<statusBarManager.
       black: await loadTrayIcon(context, 'openvoice-tray-black.png')
     };
   } catch (error) {
-    try {
-      await white.release();
-    } finally {
-      throw new Error(`Unable to load tray icons: ${JSON.stringify(error)}`);
-    }
+    await releaseTrayIcons([white]);
+    throw new Error(`Unable to load tray icons: ${describeTrayError(error as Error)}`);
   }
 }
 

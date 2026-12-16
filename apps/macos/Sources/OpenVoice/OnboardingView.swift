@@ -210,7 +210,9 @@ private struct StepFooter: View {
     }
 }
 
-/// A filled black capsule — the primary action, as in the reference mockup.
+/// A filled capsule — the primary action, as in the reference mockup. Fixed
+/// black (as the mockup draws it) nearly disappears in a dark window, so this
+/// uses the accent color instead, which adapts to both appearances.
 private struct PillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -218,7 +220,7 @@ private struct PillButtonStyle: ButtonStyle {
             .foregroundStyle(.white)
             .padding(.horizontal, 22)
             .padding(.vertical, 9)
-            .background(Capsule().fill(Color.black.opacity(configuration.isPressed ? 0.7 : 1)))
+            .background(Capsule().fill(Color.accentColor.opacity(configuration.isPressed ? 0.7 : 1)))
     }
 }
 
@@ -267,6 +269,11 @@ private struct WelcomeStep: View {
 
 /// Lets the user pick the onboarding's (and app's) language before reading
 /// any of it — same `AppSettings.appLanguage` the Settings picker uses.
+///
+/// The selected segment used white text on `Color.primary.opacity(0.85)`,
+/// which is near-white in dark mode — white on white. `windowBackgroundColor`
+/// adapts (light in light mode, dark in dark mode), so it reads against the
+/// accent-color fill in both.
 private struct LanguageToggle: View {
     @ObservedObject private var settings = AppSettings.shared
 
@@ -278,8 +285,8 @@ private struct LanguageToggle: View {
                     .font(.caption.weight(.medium))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .foregroundStyle(settings.appLanguage == language ? Color.white : .secondary)
-                    .background(settings.appLanguage == language ? Capsule().fill(Color.primary.opacity(0.85)) : nil)
+                    .foregroundStyle(settings.appLanguage == language ? Color(nsColor: .windowBackgroundColor) : .secondary)
+                    .background(settings.appLanguage == language ? Capsule().fill(Color.accentColor) : nil)
             }
         }
         .padding(2)
@@ -364,7 +371,7 @@ private struct AISetupStep: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(tr("AI Setup", "模型设置"))
                 .font(.title.bold())
-            Text(tr("Everything runs on this Mac — Local First, by design (see AGENTS.md): no voice data leaves it unless you opt in to a cloud provider for a stage.",
+            Text(tr("Everything runs on this Mac — Local First, by design: no voice data leaves it unless you opt in to a cloud provider for a stage.",
                     "一切都在本机运行——本地优先是本项目的设计原则：除非你为某个环节主动选择云端服务，否则语音数据不会离开本机。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -510,12 +517,6 @@ private struct DemoStep: View {
                     .font(.body)
                     .frame(height: 60)
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(.separator))
-                if !tryIt.isEmpty {
-                    Label(tr("That's the real pipeline — the same one every dictation uses.", "这就是真实的识别流程——和平时听写一模一样。"),
-                          systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                }
                 Text(tr("Translate and Summary paste the same way; Agent answers in its own window instead of pasting — try its hotkey too if you like.",
                         "翻译和摘要也是这样粘贴；Agent 会在自己的窗口里回答，不会粘贴——也可以试试它的热键。"))
                     .font(.caption)

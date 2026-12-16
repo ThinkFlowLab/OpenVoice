@@ -141,8 +141,8 @@ struct SettingsView: View {
                     openWindow(id: "permissions")
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                Text(tr("Opens the Microphone / Input Monitoring / Accessibility permission walkthrough.",
-                        "打开麦克风 / 输入监控 / 辅助功能权限引导。"))
+                Text(tr("Opens the Microphone / Input Monitoring / Accessibility permissions window.",
+                        "打开麦克风 / 输入监控 / 辅助功能权限窗口。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

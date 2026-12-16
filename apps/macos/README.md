@@ -189,7 +189,7 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   or Esc), hold to talk and when to insert, whether Transcribe cleans up, the
   target language, paragraph or bullets for Summary, how long a pause ends a
   sentence, startup (below), whether the host is running (with its log),
-  the permissions walkthrough and the app's language.
+  the permissions check and the app's language.
 
 Loading the speech model takes a while (#212), so two Startup settings,
 both off by default, keep the wait out of the way:

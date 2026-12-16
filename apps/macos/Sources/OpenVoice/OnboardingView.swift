@@ -13,8 +13,10 @@ import SwiftUI
 /// Modal: while this window is open, every other OpenVoice window dims and
 /// stops taking clicks (OnboardingScrim), and this window floats above all
 /// of them (.modalPanel, via WindowAccessor) — like the onboarding walkthrough
-/// in most other apps. Skip (on any stage) ends onboarding immediately, same
-/// as Done on the last one.
+/// in most other apps. That level drops back to .normal whenever OpenVoice
+/// isn't the active app, so System Settings (opened from the Permissions
+/// step) can come to the front instead of staying stuck behind it. Skip (on
+/// any stage) ends onboarding immediately, same as Done on the last one.
 ///
 /// Chrome (the dividers, step dots, Back/Skip/primary) is shared in one
 /// place here; each stage below is content only.
@@ -93,21 +95,42 @@ struct OnboardingView: View {
         .background(WindowAccessor { window in
             hostWindow = window
             window.level = .modalPanel
-            OnboardingScrim.shared.show(dimming: [
-                KnownWindows.shared.settings,
-                AgentChat.shared.visibleWindow,
-                TranslateLog.shared.visibleWindow,
-            ].compactMap { $0 })
+            OnboardingScrim.shared.show(dimming: dimTargets)
         })
         .onChange(of: settings.appLanguage) {
             hostWindow?.title = tr("OpenVoice — Getting Started", "OpenVoice — 新手指南")
         }
+        // .modalPanel is a system-wide level, not scoped to OpenVoice's own
+        // windows: left in place while System Settings is in front (opened
+        // from the Permissions step's Enable buttons), it also floats above
+        // System Settings' own window, which is the bug this works around.
+        // Dropping to .normal whenever OpenVoice isn't the active app lets
+        // System Settings (or anything else) come forward normally; coming
+        // back restores the above-our-own-windows modal behavior.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            hostWindow?.level = .normal
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            hostWindow?.level = .modalPanel
+        }
         .task {
             while !Task.isCancelled {
                 permissions.refresh()
+                OnboardingScrim.shared.show(dimming: dimTargets)
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+    }
+
+    // Recomputed on every refresh tick (not just once at window-attach) so a
+    // window opened later — Agent or Translate from the Demo stage's hotkeys
+    // — gets dimmed too, and one that closed (Settings) drops out.
+    private var dimTargets: [NSWindow] {
+        [
+            KnownWindows.shared.settings,
+            AgentChat.shared.visibleWindow,
+            TranslateLog.shared.visibleWindow,
+        ].compactMap { $0 }
     }
 
     @ViewBuilder private var stageContent: some View {

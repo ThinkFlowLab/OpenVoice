@@ -7,6 +7,8 @@
 
 <p align="center"><b>Open-source voice input method and voice sprite, powered by vLLM/vLLM-Omni.</b></p>
 
+<p align="center"><a href="https://thinkflowlab.github.io/OpenVoice/">Website</a></p>
+
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
 OpenVoice starts as a voice input method: speak in any app and get

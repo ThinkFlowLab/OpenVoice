@@ -10,13 +10,15 @@ import SwiftUI
 /// back updates the dots; Input Monitoring only after OpenVoice reopens,
 /// which it offers.
 ///
-/// Modal: while this window is open, every other OpenVoice window dims and
-/// stops taking clicks (OnboardingScrim), and this window floats above all
-/// of them (.modalPanel, via WindowAccessor) — like the onboarding walkthrough
-/// in most other apps. That level drops back to .normal whenever OpenVoice
-/// isn't the active app, so System Settings (opened from the Permissions
-/// step) can come to the front instead of staying stuck behind it. Skip (on
-/// any stage) ends onboarding immediately, same as Done on the last one.
+/// Modal: while this window is open, Settings dims and stops taking clicks
+/// (OnboardingScrim) — Agent and Translate do too, but only before the Demo
+/// stage, which invites trying their hotkeys — and this window floats above
+/// all of them (.modalPanel, via WindowAccessor) — like the onboarding
+/// walkthrough in most other apps. That level drops back to .normal whenever
+/// OpenVoice isn't the active app, so System Settings (opened from the
+/// Permissions step) can come to the front instead of staying stuck behind
+/// it. Skip (on any stage) ends onboarding immediately, same as Done on the
+/// last one.
 ///
 /// Chrome (the dividers, step dots, Back/Skip/primary) is shared in one
 /// place here; each stage below is content only.
@@ -125,11 +127,14 @@ struct OnboardingView: View {
     // Recomputed on every refresh tick (not just once at window-attach) so a
     // window opened later — Settings, from outside onboarding — gets dimmed
     // too, and one that closed drops out. Agent and Translate are left out
-    // on the Demo stage itself: it invites trying their hotkeys, and a
-    // window that opens dimmed and click-through would defeat that.
+    // from the Demo stage onward: Demo invites trying their hotkeys, and
+    // re-dimming the window right after — the moment the user switches to
+    // Personalize — would take away what trying it just opened. Before Demo
+    // they're still dimmed, so a window left over from outside onboarding
+    // doesn't distract from Welcome/Permissions/AI Setup/Shortcuts.
     private var dimTargets: [NSWindow] {
         var targets = [KnownWindows.shared.settings].compactMap { $0 }
-        if stage != .demo {
+        if stage.rawValue < OnboardingStage.demo.rawValue {
             targets += [AgentChat.shared.visibleWindow, TranslateLog.shared.visibleWindow].compactMap { $0 }
         }
         return targets

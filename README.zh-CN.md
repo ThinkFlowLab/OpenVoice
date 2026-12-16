@@ -114,14 +114,14 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 
 - **Personal Host**（`host/`）：流式 `/v1/listen`、口语清理、翻译、可追问的语音问答、本地知识库，以及执行前先确认的 MCP 工具。
 - **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及模型标签页：每个阶段一个下拉菜单（内置模型、本机 Ollama 或 LM Studio 提供的模型，或其他服务器），旁边可下载，并可删除已下载的模型。某个阶段可以发送到你自己的服务器或付费云端模型（任何兼容 OpenAI 的服务器），但需你先同意发送的内容；API 密钥保存在钥匙串中（[cloud-provider](docs/subsystems/cloud-provider.md)）。
-- **发布构建**：GitHub Actions 构建磁盘映像；`main` 上每个通过 CI 的提交都会自动发布为正式版本并标记为 Latest。Pull Request 提交到 `dev`，再将 `main` 快进到 `dev`。首个版本 0.1.158 已发布。
+- **发布构建**：`main` 通过 CI 后生成候选版本，按[真机验证流程](docs/verification/README.md)检查。
 
 尚未完成：经过公证的构建和自动更新，以及 app 里其余“听”功能，见 [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166)。Windows 版尚未开始开发。
 [HarmonyOS PC 客户端](apps/harmonyos/README.md) 已能打开原生窗口，尚未接入语音输入。
 
 ## 发布计划
 
-OpenVoice 持续发布：`main` 上每个通过 CI 的提交都会成为一个版本，应用会自动更新。版本号只是构建编号（`0.1.N`），不代表功能：功能做完时，当时最新的版本就带上它。
+冷启动和热听写的延迟中位数都不得高于当前公开版本。版本号（`0.1.N`）按提交次数计算。
 
 | 渠道 | 内容 | 面向 |
 | --- | --- | --- |

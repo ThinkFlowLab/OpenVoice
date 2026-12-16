@@ -54,5 +54,4 @@ These are the product rules in [AGENTS.md](AGENTS.md); the code-level rules are 
 ## Builds and releases
 
 `apps/macos/scripts/release.sh` bundles the host, Python and the model runtime into the app and builds the disk image;
-the models download on first use. Every commit on `main` that passes CI is released as `0.1.N`
-(`.github/workflows/macos-release.yml`).
+the models download on first use. Green pushes to `main` build candidates for [native verification](docs/verification/README.md).

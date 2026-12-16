@@ -179,6 +179,6 @@ When both stages have consent, each sends only its listed payload. Either stage 
 
 ## 5. Roadmap
 
-The release plan lives in the [README](../README.md). Every commit on `main` that passes CI is released as `0.1.N`, so version numbers say nothing about features. Features are planned as milestones: **Listen**, **Meetings**, **Speak**, **See** (multimodal input), then **Converse** (full-duplex barge-in and cross-device handoff). `1.0.0` marks a compatibility promise, not a feature. Milestones are features, not platforms: macOS comes first, Windows and HarmonyOS follow starting with Listen, and iOS and Android come later.
+The release plan lives in the [README](../README.md). Green pushes to `main` build candidates numbered `0.1.N`, so version numbers say nothing about features. Features are planned as milestones: **Listen**, **Meetings**, **Speak**, **See** (multimodal input), then **Converse** (full-duplex barge-in and cross-device handoff). `1.0.0` marks a compatibility promise, not a feature. Milestones are features, not platforms: macOS comes first, Windows and HarmonyOS follow starting with Listen, and iOS and Android come later.
 
 Earlier drafts used M1–M4, then versions v0.1.0–v1.0.0. M1 is Listen, M2 is Meetings and M3 is Speak; M4 became Converse.

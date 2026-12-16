@@ -23,7 +23,7 @@ you don't have is reported as blocked, never as passed.
 | Host, API, `/v1/listen` | `ruff check host --select E9,F`, `python -m pytest -q host` (models faked; includes the `openapi.yaml` contract test) | pass counts |
 | Clean-up or respond prompts | `python -m host.eval.quality` against a running host ([host/eval](../../../host/eval/README.md)) | failures compared with `dev`, same model |
 | macOS app | `swift build` and `swift test` in `apps/macos`; `scripts/build-app.sh` for a runnable app | pass counts; then the dictation check below |
-| Bundle, runtime, release scripts | `scripts/release.sh`, then `scripts/release-verify.sh <dmg>`, or a by-hand `macos-release` run on the branch without "publish" | `release-verify` line, DMG bytes against the latest release (a release run's summary gives both) |
+| Bundle, runtime, release scripts | `scripts/release.sh`, then `scripts/release-verify.sh <dmg>`, or a by-hand `macos-candidate` run on the branch | `release-verify` line, DMG bytes against the latest release (a release run's summary gives both) |
 | Site | `node --test site/build.test.mjs` | pass count |
 | Docs, `README.md`, `AGENTS.md`, `openapi.yaml` | `pipx run openapi-spec-validator docs/openapi.yaml`; `README.md` and `README.zh-CN.md` in the same PR; `wc -c < AGENTS.md` at most 4096; links: `lychee --offline --include-fragments './**/*.md'` | each result |
 | New files, models, assets | no audio files, nothing over 5 MB, a `LICENSE` and a `NOTICE` line for each bundled model (the `repo-rules` job in `.github/workflows/ci.yml`) | file list and sizes |
@@ -42,9 +42,12 @@ Report the steps and what appeared. A screen recording is the best evidence.
 
 ## Startup and size
 
-- Cold start (#212): quit the app and the host, then time from launch to the
-  first dictation that pastes text. Five runs; report the median, minimum and
-  maximum, and the timings in `~/Library/Logs/OpenVoice/asr.log`.
+- Follow the [native release procedure](../../../docs/verification/README.md) (#245). Check the
+  current public and exact candidate DMGs on the same 16 GB Mac. Require five process-cold launches
+  to first correct TextEdit paste and 50 warm in-session speech ends to correct paste per build.
+  Both medians must be at or below Latest. Ties pass. Any slowdown, missing evidence or incorrect
+  paste blocks promotion. Separate retained relaunch and record memory and service logs.
+- Test the verifier offline with `python -m pytest -q .github/release/test_gate.py`.
 - DMG size (#200): bytes against the latest published release, and which
   files or packages explain the difference.
 

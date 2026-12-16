@@ -1,0 +1,128 @@
+name: macOS candidate
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_repository.full_name == github.repository)
+    # macOS 27 with Xcode 27: from the macOS 27 SDK on, SwiftUI's @State is a macro whose plugin ships with Xcode.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    # The build runs third-party code (uv, pip packages, wheels), so it gets no write token.
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      dmg_bytes: ${{ steps.collect.outputs.dmg_bytes }}
+    defaults:
+      run:
+        working-directory: apps/macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # workflow_run uses dev's workflow, but the candidate is CI's main SHA.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # The version counts the commits up to HEAD.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          # The uv the bundle scripts were last checked with; a newer one may lay out its Pythons differently.
+          version: "0.13.13"
+
+      - name: Tests
+        run: swift test
+
+      - name: Version
+        id: version
+        run: |
+          set -euo pipefail
+          version="0.1.$(git rev-list --count HEAD)"
+          echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Python and the host's packages (about 210 MB) and the runtime (about 1.4 GB), trimmed.
+      - name: Restore the host and runtime
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/macos/.build/host-cache
+            apps/macos/.build/runtime-cache
+          key: macos-bundle-${{ hashFiles('host/requirements.txt', 'apps/macos/scripts/bundle-host.sh', 'apps/macos/scripts/bundle-runtime.sh', 'apps/macos/scripts/trim-bundle.sh') }}
+
+      - name: Build and check the disk image
+        run: ./scripts/release.sh
+
+      - name: Collect the disk image
+        id: collect
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/artifacts"
+          name="OpenVoice-$VERSION-arm64.dmg"
+          mkdir -p "$out"
+          cp ".build/$name" "$out/"
+          # The SHA-256 file names the disk image, not a local path, so shasum -c works after a download.
+          (cd "$out" && shasum -a 256 "$name" > "$name.sha256")
+          echo "ARTIFACTS_DIR=$out" >> "$GITHUB_ENV"
+          echo "dmg_bytes=$(stat -f %z "$out/$name")" >> "$GITHUB_OUTPUT"
+          ls -l "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenVoice-macos-${{ env.COMMIT }}-${{ github.run_attempt }}
+          path: ${{ env.ARTIFACTS_DIR }}/*
+          if-no-files-found: error
+          retention-days: 14
+          # The disk image is already compressed.
+          compression-level: 0
+
+  size:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BYTES: ${{ needs.build.outputs.dmg_bytes }}
+    outputs:
+      line: ${{ steps.size.outputs.line }}
+    steps:
+      - name: Compare with the latest release
+        id: size
+        run: |
+          set -uo pipefail
+          # No size from the build: say nothing rather than a wrong number; the notes then say "not measured".
+          if [[ ! "$BYTES" =~ ^[0-9]+$ ]]; then
+            echo "No disk image size from the build" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mb() { awk -v b="$1" 'BEGIN { printf "%.1f MB", b / 1000000 }'; }
+          line="Disk image: $(mb "$BYTES") ($BYTES bytes)"
+          # The latest published release and its disk image's size, as "tag bytes".
+          read -r tag before < <(gh api "repos/$GITHUB_REPOSITORY/releases/latest" \
+            -q '[.tag_name, ([.assets[] | select(.name | endswith(".dmg")) | .size][0] // "")] | join(" ")' 2>/dev/null || true)
+          # Anything but a number (no release yet, an API error) means there is nothing to compare with.
+          if [[ "${before:-}" =~ ^[0-9]+$ ]]; then
+            d=$((BYTES - before))
+            if (( d >= 0 )); then sign=+; else sign=-; d=$((-d)); fi
+            line="$line, $sign$(mb "$d") against ${tag#macos-v} ($(mb "$before"))"
+          else
+            line="$line. Previous release size unavailable"
+          fi
+          echo "$line"
+          echo "line=$line" >> "$GITHUB_OUTPUT"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"

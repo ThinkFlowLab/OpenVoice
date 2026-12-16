@@ -29,7 +29,7 @@ breaks it.
    result in logs; model routes stay on loopback unless the user opted in;
    every queue, wait and upload has a limit.
 5. **Bundle and release.** A change to `apps/macos/scripts/` can break the
-   disk image without failing CI. Ask for a by-hand `macos-release` run on
+   disk image without failing CI. Ask for a by-hand `macos-candidate` run on
    the branch, and compare its DMG size with the last release.
 6. **Recurring problems.** A problem seen in an earlier review gets a test,
    lint or CI check, not another comment.

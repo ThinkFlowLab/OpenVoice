@@ -305,20 +305,9 @@ one. With a Developer ID and `OPENVOICE_NOTARY_PROFILE`, a `notarytool`
 keychain profile, the app gets the hardened runtime and the disk image is
 notarized and stapled.
 
-GitHub builds the same disk image (`.github/workflows/macos-release.yml`,
-on macOS 27 with Xcode 27), in about 30 minutes, so pull requests don't run
-it. Every commit on `main` that passes CI is published as a release marked
-Latest, once CI's run on `main` succeeds; pull requests go to `dev`, and
-`main` is fast-forwarded to `dev`. A run by hand on `main` with "publish"
-does the same for `main`'s head, to redo a release that failed, and a
-failure is reported on an issue ("macOS release failed"). A tag
-`macos-v0.1.N`, which must name the version of the commit it points at,
-makes a draft pre-release. A run by hand without "publish", on any branch
-(one that changes the release scripts, say), leaves the disk image as an
-artifact of the run. Only the job that creates the release can write to
-the repository; the build job, which runs the downloaded packages, can't.
-Every run also gives the disk image's size against the latest published
-release, in the run's summary and in the release notes.
+GitHub builds a candidate after CI passes on main or on manual dispatch. The run summary
+compares DMG size with Latest. Follow the [release procedure](../../docs/verification/README.md)
+to measure the artifact and promote it from dev. Only the protected job can publish.
 Every release lists the open issues labelled `known-limit` under Known
 limits: each "Known limit: …" line of the issue's description, or its title.
 

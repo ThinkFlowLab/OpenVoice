@@ -47,7 +47,7 @@ jobs:
         run: ruff check host --select E9,F
       - name: Test (no models needed; backends are faked)
         if: hashFiles('host/requirements.txt') != ''
-        run: python -m pytest -q host
+        run: python -m pytest -q host .github/release/test_gate.py
 
   repo-rules:
     runs-on: ubuntu-latest
@@ -148,7 +148,7 @@ jobs:
           fi
 
   # Builds the macOS app and runs its tests (about 2 minutes). The disk image is built only for a release
-  # (macos-release.yml): it takes about 30 minutes.
+  # (macos-candidate.yml): it takes about 30 minutes.
   app:
     needs: changes
     if: needs.changes.outputs.app == 'true'

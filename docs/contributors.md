@@ -43,8 +43,8 @@ To take an issue, say so in a comment. Read the comments first: someone may alre
 
 ## 5. Release
 
-A maintainer fast-forwards `main` to `dev`. Every commit on `main` that passes CI is released as `0.1.N`, and the
-website is rebuilt for it. A run by hand only redoes a release that failed.
+A maintainer fast-forwards `main` to `dev`. After CI builds the candidate, follow the
+[release procedure](verification/README.md). Publication triggers a site rebuild.
 
 ## Writing
 

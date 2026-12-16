@@ -1,0 +1,128 @@
+"""Synthetic data only. Exercise the CLI and public transition with an offline gh."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SHA = "a" * 40
+OLD = hashlib.sha256(b"old").hexdigest()
+NEW = hashlib.sha256(b"new").hexdigest()
+NAME = "OpenVoice-0.1.2-arm64.dmg"
+
+
+def samples(identity):
+    return dict(identity=identity, machine=dict(mac="test-1", chip="Apple M2", ram_gib=16, os_build="test",
+                protocol="textedit-16gb-arm64-v1", model_sha256="1"*64,
+                settings_sha256="2"*64, fixture_sha256="3"*64),
+                cold=[[ms, "exactly-once"] for ms in (300, 500, 200, 100, 400)],
+                warm=[[ms, "exactly-once"] for ms in range(1, 51)])
+
+
+@pytest.fixture
+def pair(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path(".github").symlink_to(ROOT / ".github")
+    Path("artifacts").mkdir()
+    Path("artifacts", NAME).write_bytes(b"new")
+    Path("old.dmg").write_bytes(b"old")
+    Path("latest.json").write_text(json.dumps(dict(tag_name="macos-v0.1.1", draft=False, prerelease=False,
+        assets=[dict(name="OpenVoice-0.1.1-arm64.dmg", digest="sha256:"+OLD, state="uploaded")])))
+    return dict(baseline=samples(dict(tag="macos-v0.1.1", sha256=OLD)),
+                candidate=samples(dict(version="0.1.2", sha=SHA, sha256=NEW, run="42", attempt="1")))
+
+
+def verify(data, baseline=False):
+    Path("receipt.json").write_text(json.dumps(data))
+    args = ["baseline" if baseline else "compare", "receipt.json", "latest.json"]
+    args += ["old.dmg"] if baseline else ["artifacts/"+NAME, "--sha", SHA, "--version", "0.1.2",
+                                          "--run", "42", "--attempt", "1"]
+    return subprocess.run(["python3", "-I", ".github/release/gate.py", *args]).returncode
+
+
+def test_bootstrap_only(pair):
+    del pair["candidate"]
+    assert verify(pair, True) == 0
+    assert verify(pair) != 0
+    Path("old.dmg").write_bytes(b"other")
+    assert verify(pair, True) != 0
+
+
+@pytest.mark.parametrize("cold,warm,passes", [(0, 0, True), (-1, -1, True), (1, -1, False), (-1, 1, False)])
+def test_independent_medians(pair, cold, warm, passes):
+    pair["candidate"]["cold"][0][0] += cold
+    pair["candidate"]["warm"][25][0] += warm  # half a millisecond at the median
+    assert (verify(pair) == 0) == passes
+
+
+@pytest.mark.parametrize("error", ["missing", "duplicate", "wrong", True, None])
+def test_paste(pair, error):
+    pair["candidate"]["warm"][49][1] = error
+    assert verify(pair) != 0
+
+
+@pytest.mark.parametrize("field", ["sha", "sha256", "version", "run", "attempt"])
+def test_identity(pair, field):
+    pair["candidate"]["identity"][field] = "other"
+    assert verify(pair) != 0
+
+
+@pytest.mark.parametrize("error", ["stale-tag", "old-bytes", "rebuilt", "hardware", "missing"])
+def test_current_artifacts(pair, error):
+    if error == "stale-tag":
+        pair["baseline"]["identity"]["tag"] = "macos-v0.1.0"
+    elif error == "old-bytes":
+        pair["baseline"]["identity"]["sha256"] = "0" * 64
+    elif error == "rebuilt":
+        Path("artifacts", NAME).write_bytes(b"rebuilt")
+    elif error == "hardware":
+        for run in pair.values():
+            run["machine"]["ram_gib"] = 32
+    else:
+        del pair["baseline"]
+    assert verify(pair) != 0
+
+
+def test_evidence(pair):
+    pair["baseline"]["machine"]["mac"] = "another"
+    assert verify(pair) != 0
+    pair["baseline"]["machine"]["mac"] = "test-1"
+    pair["candidate"]["cold"][0][0] = True
+    assert verify(pair) != 0
+    pair["candidate"]["cold"].pop(0)
+    assert verify(pair) != 0
+
+
+@pytest.mark.parametrize("case", ["equal", "changed-latest", "changed-upload", "no-secret", "slow"])
+def test_publish(pair, case, tmp_path):
+    if case == "slow":
+        pair["candidate"]["cold"][0][0] += 1
+    Path("receipt.json").write_text(json.dumps(pair))
+    Path("public").write_bytes(Path("latest.json").read_bytes())
+    Path("gh").write_text("""#!/bin/bash
+set -eu
+case "$*" in
+  *commits/dev*) echo "$GITHUB_SHA";;
+  *commits/main*) echo "$SHA";;
+  *matching-refs*) echo '[]';;
+  *releases/latest*) cat public;;
+  'release create'*) if [[ "$CASE" == changed-latest ]]; then echo '{}' > public; fi;;
+  'release view'*) echo 123;;
+  *'PATCH '*) touch published; echo '{"draft":false,"prerelease":false}';;
+  *releases/123)
+    [[ "$CASE" != changed-upload ]] || NEW=bad
+    sum=$(sha256sum "artifacts/$NAME.sha256" | cut -d' ' -f1)
+    jq -n --arg sha "$SHA" --arg name "$NAME" --arg dmg "sha256:$NEW" --arg sum "sha256:$sum" '
+      {draft:true,tag_name:"macos-v0.1.2",target_commitish:$sha,assets:[
+        {name:$name,digest:$dmg,state:"uploaded"},{name:($name+".sha256"),digest:$sum,state:"uploaded"}]}';;
+  *) exit 2;;
+esac
+""")
+    Path("gh").chmod(0o700)
+    env = dict(PATH=f"{tmp_path}:/usr/bin:/bin", GH_TOKEN="" if case == "no-secret" else "test",
+               GITHUB_REPOSITORY="test/test", RUNNER_TEMP=str(tmp_path), RUN="42", ATTEMPT="1",
+               VERSION="0.1.2", SHA=SHA, GITHUB_SHA=SHA, CASE=case, NEW=NEW, NAME=NAME)
+    result = subprocess.run(["bash", ".github/release/publish.sh"], env=env)
+    assert (result.returncode == 0) == Path("published").exists() == (case == "equal")

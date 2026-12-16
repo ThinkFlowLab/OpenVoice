@@ -19,7 +19,7 @@ Guidance for agents working in this repo.
   unless the user opts in to a cloud provider for that stage.
 - Pull requests go to `dev`, the default branch. A maintainer
   fast-forwards `main` to `dev` (`git push origin origin/dev:main`).
-  Every commit on `main` that passes CI is released automatically as
+  A green push to `main` builds a [candidate](docs/verification/README.md) version
   `0.1.N`, the commit count; it says nothing about features. Pull
   requests don't run the release build.
 - Features are planned as milestones in the `README.md` release plan:

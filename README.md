@@ -135,8 +135,7 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
 - **Personal Host** (`host/`): streaming `/v1/listen`, clean-up, translation, voice answers with follow-ups, a local
   knowledge base and MCP tools that ask first.
 - **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and the Model tab: one dropdown per stage (a built-in model, one Ollama or LM Studio serves on this Mac, or another server), with its download, and the downloaded models to remove. A stage can go to your own server or a paid cloud model (any OpenAI-compatible server), only after you agree to what it sends there; its API key stays in the keychain ([cloud-provider](docs/subsystems/cloud-provider.md)).
-- **Release build**: GitHub Actions builds the disk image; every commit on `main` that passes CI is published as a release, marked Latest. Pull requests go to `dev`, and `main` is fast-forwarded to `dev`. The first,
-  0.1.158, is published.
+- **Release build** — Green pushes to `main` build candidates for [native verification](docs/verification/README.md).
 
 Not done yet: notarized builds and automatic updates, and the remaining Listen features in the app,
 tracked in [#166](https://github.com/ThinkFlowLab/OpenVoice/issues/166). Windows development hasn't started.
@@ -145,10 +144,8 @@ The [HarmonyOS PC app](apps/harmonyos/README.md) opens a native window. Voice in
 
 ## Release Plan
 
-OpenVoice releases continuously. Every commit on `main` that passes CI
-becomes a release, and the app updates itself. Version numbers are build
-numbers (`0.1.N`) and say nothing about features: a feature ships in
-whichever release is current when it is done.
+Both cold and warm dictation medians must match or beat the current public release.
+Version numbers (`0.1.N`) count commits.
 
 | Channel | What it is | For |
 | --- | --- | --- |

@@ -27,5 +27,10 @@ The macOS app runs both speech servers on `mlx_asr.py` (mlx-audio) by default in
 `host/harmonyos/service.py` owns two local llama-server children on ports 8100
 and 8101. The configuration requires GGUF paths `asr`, `encoder`, `llm` and
 an integer `threads` from 1 to 32. Relative paths resolve beside the JSON file.
-Readiness checks the expected model IDs. The owner must close both workers
-when either exits or startup fails.
+Readiness checks the expected model IDs over loopback with environment proxies
+disabled. A failed `start()` reaps any children it already spawned. After a
+successful start, the caller must await `close()` in a `finally` block around
+readiness and supervision, including on failure or cancellation.
+Call `start()` and `close()` sequentially, never concurrently.
+Both workers append stdout and stderr to `workers.log`, including across restarts,
+at the existing error-only verbosity (`--log-verbosity 1`).

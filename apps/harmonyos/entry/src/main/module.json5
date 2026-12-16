@@ -3,15 +3,15 @@
     "name": "entry",
     "type": "entry",
     "description": "$string:module_desc",
-    "mainElement": "EntryAbility",
+    "mainElement": "BootstrapAbility",
     "deviceTypes": ["2in1"],
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
     "abilities": [
       {
-        "name": "EntryAbility",
-        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "name": "BootstrapAbility",
+        "srcEntry": "./ets/entryability/BootstrapAbility.ets",
         "description": "$string:module_desc",
         "icon": "$media:app_icon",
         "label": "$string:app_name",
@@ -22,6 +22,17 @@
           "entities": ["entity.system.home"],
           "actions": ["ohos.want.action.home"]
         }]
+      },
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "description": "$string:module_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:app_name",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": true,
+        "launchType": "singleton"
       }
     ]
   }

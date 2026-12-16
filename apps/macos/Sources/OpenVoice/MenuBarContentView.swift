@@ -8,8 +8,12 @@ struct MenuBarContentView: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var history = History.shared
     @ObservedObject private var supervisor = HostSupervisor.shared
-    @ObservedObject private var scrim = OnboardingScrim.shared
     @Environment(\.openWindow) private var openWindow
+
+    // Rebuilt fresh each time the dropdown opens (see OpenVoiceApp's
+    // MenuBarIcon), so a plain read here is always current — no need to
+    // observe it.
+    private var onboardingOpen: Bool { KnownWindows.shared.onboarding?.isVisible == true }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -82,16 +86,16 @@ struct MenuBarContentView: View {
                 MenuRow(title: tr("Translate Window", "翻译窗口")) {
                     TranslateLog.shared.show()
                 }
-                .disabled(scrim.isActive)
+                .disabled(onboardingOpen)
                 MenuRow(title: tr("Agent Window", "Agent 窗口")) {
                     AgentChat.shared.open()
                 }
-                .disabled(scrim.isActive)
+                .disabled(onboardingOpen)
                 MenuRow(title: tr("Settings…", "设置…")) {
                     openWindow(id: "settings")
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                .disabled(scrim.isActive)
+                .disabled(onboardingOpen)
                 MenuRow(title: tr("About OpenVoice", "关于 OpenVoice")) {
                     // CFBundleVersion is the same number as the short version's "N"
                     // (both come from the commit count), so the panel's usual "(N)"

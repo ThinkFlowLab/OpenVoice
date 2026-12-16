@@ -58,7 +58,7 @@ final class AgentChat: ObservableObject {
     private var window: NSWindow?
     private var asking: Task<Void, Never>?
 
-    /// The Agent window, if it's open — for OnboardingScrim to dim.
+    /// The Agent window, if it's open — for OnboardingView's focus-guarding.
     var visibleWindow: NSWindow? { window?.isVisible == true ? window : nil }
 
     private init() {}

@@ -10,15 +10,15 @@ import SwiftUI
 /// back updates the dots; Input Monitoring only after OpenVoice reopens,
 /// which it offers.
 ///
-/// Modal: while this window is open, Settings dims and stops taking clicks
-/// (OnboardingScrim) — Agent and Translate do too, but only before the Demo
-/// stage, which invites trying their hotkeys — and this window floats above
-/// all of them (.modalPanel, via WindowAccessor) — like the onboarding
-/// walkthrough in most other apps. That level drops back to .normal whenever
-/// OpenVoice isn't the active app, so System Settings (opened from the
-/// Permissions step) can come to the front instead of staying stuck behind
-/// it. Skip (on any stage) ends onboarding immediately, same as Done on the
-/// last one.
+/// Keeps attention on the walkthrough without an elevated window level or
+/// dimming overlays — both fought System Settings and other Spaces (see the
+/// history of #253). Settings, and Agent/Translate before the Demo stage
+/// (which invites trying their hotkeys), are this app's own windows a click
+/// could stray to; if one of them becomes key, this window immediately
+/// retakes focus. System Settings, opened from the Permissions step, is a
+/// different app: its windows becoming key never reaches this process, so it
+/// isn't fought for the front. Skip (on any stage) ends onboarding
+/// immediately, same as Done on the last one.
 ///
 /// Chrome (the dividers, step dots, Back/Skip/primary) is shared in one
 /// place here; each stage below is content only.
@@ -92,52 +92,35 @@ struct OnboardingView: View {
             if OnboardingRules.closingCompletesOnboarding(isTerminating: AppDelegate.isTerminating) {
                 settings.hasCompletedOnboarding = true
             }
-            OnboardingScrim.shared.hide()
+            KnownWindows.shared.onboarding = nil
         }
-        .background(WindowAccessor { window in
-            hostWindow = window
-            window.level = .modalPanel
-            OnboardingScrim.shared.show(dimming: dimTargets)
-        })
+        .background(WindowAccessor { hostWindow = $0; KnownWindows.shared.onboarding = $0 })
         .onChange(of: settings.appLanguage) {
             hostWindow?.title = tr("OpenVoice — Getting Started", "OpenVoice — 新手指南")
         }
-        // .modalPanel is a system-wide level, not scoped to OpenVoice's own
-        // windows: left in place while System Settings is in front (opened
-        // from the Permissions step's Enable buttons), it also floats above
-        // System Settings' own window, which is the bug this works around.
-        // Dropping to .normal whenever OpenVoice isn't the active app lets
-        // System Settings (or anything else) come forward normally; coming
-        // back restores the above-our-own-windows modal behavior.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            hostWindow?.level = .normal
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            hostWindow?.level = .modalPanel
+        // The guarded windows are this app's own; System Settings (a
+        // different process) never posts this notification to us, so it's
+        // never fought for the front. Checked by identity, not isVisible: a
+        // window can only become key while actually visible.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            guard let window = note.object as? NSWindow, window !== hostWindow, isGuarded(window) else { return }
+            hostWindow?.makeKeyAndOrderFront(nil)
         }
         .task {
             while !Task.isCancelled {
                 permissions.refresh()
-                OnboardingScrim.shared.show(dimming: dimTargets)
                 try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
-    // Recomputed on every refresh tick (not just once at window-attach) so a
-    // window opened later — Settings, from outside onboarding — gets dimmed
-    // too, and one that closed drops out. Agent and Translate are left out
-    // from the Demo stage onward: Demo invites trying their hotkeys, and
-    // re-dimming the window right after — the moment the user switches to
-    // Personalize — would take away what trying it just opened. Before Demo
-    // they're still dimmed, so a window left over from outside onboarding
-    // doesn't distract from Welcome/Permissions/AI Setup/Shortcuts.
-    private var dimTargets: [NSWindow] {
-        var targets = [KnownWindows.shared.settings].compactMap { $0 }
-        if stage.rawValue < OnboardingStage.demo.rawValue {
-            targets += [AgentChat.shared.visibleWindow, TranslateLog.shared.visibleWindow].compactMap { $0 }
-        }
-        return targets
+    // Settings is guarded on every stage; Agent and Translate only before
+    // Demo, which invites trying their hotkeys — guarding them there too
+    // would take away what trying one just opened.
+    private func isGuarded(_ window: NSWindow) -> Bool {
+        if window === KnownWindows.shared.settings { return true }
+        guard stage.rawValue < OnboardingStage.demo.rawValue else { return false }
+        return window === AgentChat.shared.visibleWindow || window === TranslateLog.shared.visibleWindow
     }
 
     @ViewBuilder private var stageContent: some View {
@@ -177,7 +160,6 @@ struct OnboardingView: View {
 
     private func finish() {
         settings.hasCompletedOnboarding = true
-        OnboardingScrim.shared.hide()
         dismissWindow(id: "onboarding")
     }
 }

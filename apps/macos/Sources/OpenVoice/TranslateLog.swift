@@ -32,7 +32,7 @@ final class TranslateLog: ObservableObject {
 
     private var window: NSWindow?
 
-    /// The Translate window, if it's open — for OnboardingScrim to dim.
+    /// The Translate window, if it's open — for OnboardingView's focus-guarding.
     var visibleWindow: NSWindow? { window?.isVisible == true ? window : nil }
 
     private init() {}

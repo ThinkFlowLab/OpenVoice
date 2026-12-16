@@ -123,14 +123,16 @@ struct OnboardingView: View {
     }
 
     // Recomputed on every refresh tick (not just once at window-attach) so a
-    // window opened later — Agent or Translate from the Demo stage's hotkeys
-    // — gets dimmed too, and one that closed (Settings) drops out.
+    // window opened later — Settings, from outside onboarding — gets dimmed
+    // too, and one that closed drops out. Agent and Translate are left out
+    // on the Demo stage itself: it invites trying their hotkeys, and a
+    // window that opens dimmed and click-through would defeat that.
     private var dimTargets: [NSWindow] {
-        [
-            KnownWindows.shared.settings,
-            AgentChat.shared.visibleWindow,
-            TranslateLog.shared.visibleWindow,
-        ].compactMap { $0 }
+        var targets = [KnownWindows.shared.settings].compactMap { $0 }
+        if stage != .demo {
+            targets += [AgentChat.shared.visibleWindow, TranslateLog.shared.visibleWindow].compactMap { $0 }
+        }
+        return targets
     }
 
     @ViewBuilder private var stageContent: some View {

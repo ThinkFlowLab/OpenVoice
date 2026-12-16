@@ -20,6 +20,23 @@ evidence blocks publication. This is an operational rule with zero tolerance. Pr
    Without it publication fails. A failed upload or recheck may leave a draft. Inspect and discard it
    before retrying. Never publish it by hand.
 
+## Decide which measurements count
+
+Before testing, log both DMG digests, the trial order and the fixed sample counts below with the
+reviewer. Use the first scheduled comparison for that pair. Keep every attempt, including aborted
+runs. Never replace a slow trial, add samples after seeing the medians or rebuild to try for a pass.
+A failed comparison still blocks release. Further runs can diagnose the cause but cannot replace it.
+
+If the test setup breaks (for example, the external recorder stops), stop and log the fault and
+partial traces immediately. The reviewer must verify the fault before a fresh full comparison of
+both builds. A timeout, incorrect paste or slower median is not a setup fault. Withhold approval
+if the attempt history is incomplete. The verifier sees only the submitted receipt.
+
+To estimate noise, run the same DMG on both sides separately and report the spread across sessions.
+Keep those results out of the release receipt. The ten warm trials share a launch, so treating all
+50 as independent can understate uncertainty. A statistically inconclusive result cannot waive a
+measured slowdown.
+
 ## Measure the first baseline without publishing
 
 Use the current public DMG on a designated 16 GB Apple Silicon Mac. From the repository root run

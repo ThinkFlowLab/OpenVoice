@@ -21,3 +21,16 @@ The macOS app runs both speech servers on `mlx_asr.py` (mlx-audio) by default in
 - **Fast ASR:** the community `mlx-community/Qwen3-ASR-1.7B-4bit` build does not load on vllm-metal (its audio-encoder weights are in a different layout). `quantize_asr.py` quantizes only the decoder of the official checkpoint and keeps the layout the server expects; the start script runs it once.
 - **Memory matters more than any single optimisation:** with other large models loaded, requests after idle took 6–10 s while macOS paged weights back in. The Listen setup alone peaks near 11 GB.
 - **Warm-up:** a server's first real request is slow even after vllm-metal's own start-up warm-up (+1.2 s on a fresh fast speech server), and so is the first after a pause once macOS has swapped the weights out (2.5–5 s). The host sends each model one tiny request (a 1 s clip, or a one-token chat) when it starts, retrying for 10 minutes while a server starts. It also warms the models a listening session will use when it opens, so they page back in while the user starts to speak; a model warmed in the last 30 s is skipped. `OPENVOICE_WARM_UP=0` turns this off. Code: `warm` in `host/sessions/app.py`.
+
+## HarmonyOS CPU workers
+
+`host/harmonyos/service.py` owns two local llama-server children on ports 8100
+and 8101. The configuration requires GGUF paths `asr`, `encoder`, `llm` and
+an integer `threads` from 1 to 32. Relative paths resolve beside the JSON file.
+Readiness checks the expected model IDs over loopback with environment proxies
+disabled. A failed `start()` reaps any children it already spawned. After a
+successful start, the caller must await `close()` in a `finally` block around
+readiness and supervision, including on failure or cancellation.
+Call `start()` and `close()` sequentially, never concurrently.
+Both workers append stdout and stderr to `workers.log`, including across restarts,
+at the existing error-only verbosity (`--log-verbosity 1`).

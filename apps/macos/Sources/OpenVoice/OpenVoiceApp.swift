@@ -55,12 +55,23 @@ private struct MenuBarIcon: View {
                 // (run as soon as the menu bar icon itself appears) can lose
                 // on a fast relaunch, e.g. right after reopen(). Retry until
                 // the window actually shows up.
+                var onboardingWindow: NSWindow?
                 for _ in 0..<20 {
                     openWindow(id: "onboarding")
-                    if NSApp.windows.contains(where: { $0.identifier?.rawValue == "onboarding" }) { break }
+                    onboardingWindow = NSApp.windows.first(where: { $0.identifier?.rawValue == "onboarding" })
+                    if onboardingWindow != nil { break }
                     try? await Task.sleep(for: .milliseconds(100))
                 }
                 NSApp.activate(ignoringOtherApps: true)
+                // Existing in NSApp.windows isn't the same as being on screen:
+                // for this accessory-policy (no Dock icon) app, activate()
+                // doesn't take effect synchronously, and makeKeyAndOrderFront
+                // silently no-ops while the app isn't active yet — the window
+                // is created but never actually composited, invisible with no
+                // error. orderFrontRegardless() is the AppKit call documented
+                // to show a window regardless of the app's active state.
+                onboardingWindow?.orderFrontRegardless()
+                onboardingWindow?.makeKey()
             }
     }
 }

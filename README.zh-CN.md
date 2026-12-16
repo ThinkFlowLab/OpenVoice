@@ -125,7 +125,7 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 
 | 渠道 | 内容 | 面向 |
 | --- | --- | --- |
-| `daily` | 最新的版本，通常一天好几个 | 贡献者和尝鲜用户 |
+| `daily` | 最新发布的版本 | 贡献者和尝鲜用户 |
 | `stable` | 每周更新一次，取本周开始时已发布满 3 天的最新版本 | 所有用户 |
 
 发布说明以 **Urgent release** 开头的版本（修复安全漏洞或数据丢失）会立即进入 `stable`。

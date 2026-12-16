@@ -126,3 +126,58 @@ esac
                VERSION="0.1.2", SHA=SHA, GITHUB_SHA=SHA, CASE=case, NEW=NEW, NAME=NAME)
     result = subprocess.run(["bash", ".github/release/publish.sh"], env=env)
     assert (result.returncode == 0) == Path("published").exists() == (case == "equal")
+
+
+def git(*args, cwd):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                          cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def history(tmp_path):
+    """main at D1; dev moves on to D2 (another file), then D3 (the build workflow); X is off dev."""
+    repo = tmp_path / "repo"
+    workflow = repo / ".github/workflows/macos-candidate.yml"
+    workflow.parent.mkdir(parents=True)
+    git("init", "-q", "-b", "dev", cwd=repo)
+    shas = {}
+    for name, path, text in [("D1", workflow, "build v1"), ("D2", repo / "notes.md", "docs"),
+                             ("D3", workflow, "build v2")]:
+        path.write_text(text)
+        git("add", "-A", cwd=repo)
+        git("commit", "-q", "-m", name, cwd=repo)
+        shas[name] = git("rev-parse", "HEAD", cwd=repo)
+    git("checkout", "-q", "-b", "side", shas["D1"], cwd=repo)
+    (repo / "notes.md").write_text("elsewhere")
+    git("add", "-A", cwd=repo)
+    git("commit", "-q", "-m", "X", cwd=repo)
+    shas["X"] = git("rev-parse", "HEAD", cwd=repo)
+    return repo, shas
+
+
+@pytest.mark.parametrize("event,branch,built,dev,change,passes", [
+    ("workflow_run", "dev", "D1", "D1", None, True),
+    ("workflow_run", "dev", "D1", "D2", None, True),  # dev moved on, the build workflow didn't
+    ("workflow_run", "dev", "D1", "D3", None, False),  # the build workflow changed: rebuild and remeasure
+    ("workflow_run", "dev", "X", "D2", None, False),  # built from a commit dev doesn't contain
+    ("workflow_dispatch", "main", "D1", "D2", None, True),
+    ("workflow_dispatch", "main", "D1", "D3", None, False),
+    ("workflow_dispatch", "feature", "D1", "D1", None, False),
+    ("workflow_run", "feature", "D1", "D1", None, False),
+    ("workflow_run", "dev", "D1", "D1", dict(run_attempt=2), False),
+    ("workflow_run", "dev", "D1", "D1", dict(conclusion="failure"), False),
+    ("workflow_run", "dev", "D1", "D1", dict(path=".github/workflows/ci.yml"), False),
+    ("workflow_run", "dev", "D1", "D1", dict(head_repository=dict(full_name="fork/test")), False),
+])
+def test_candidate_run(history, event, branch, built, dev, change, passes):
+    repo, shas = history
+    run = dict(path=".github/workflows/macos-candidate.yml", head_repository=dict(full_name="test/test"),
+               conclusion="success", status="completed", run_attempt=1, event=event, head_branch=branch,
+               head_sha=shas[built])
+    run.update(change or {})
+    (repo.parent / "run.json").write_text(json.dumps(run))
+    env = dict(PATH="/usr/bin:/bin", GITHUB_REPOSITORY="test/test", SHA=shas["D1"], ATTEMPT="1",
+               GITHUB_SHA=shas[dev])
+    result = subprocess.run(["bash", str(ROOT / ".github/release/candidate.sh"), str(repo.parent / "run.json")],
+                            cwd=repo, env=env)
+    assert (result.returncode == 0) == passes

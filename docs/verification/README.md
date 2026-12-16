@@ -11,7 +11,8 @@ evidence blocks publication. This is an operational rule with zero tolerance. Pr
 2. Create the **macos-public** environment for the **dev branch only**, require a designated
    maintainer reviewer, prevent self-review and disable admin bypass. Store MACOS_RELEASE_TOKEN
    **only there**, a fine-grained token for the dedicated release identity scoped to this repo with
-   Contents read/write. Leave it unset until protections are in place. Never use a repo-wide fallback.
+   Contents read/write and Workflows read/write. GitHub refuses to create the release tag at a main
+   commit whose `.github/workflows/` files differ from dev's without the Workflows permission. Leave it unset until protections are in place. Never use a repo-wide fallback.
 3. Keep that workflow the sole release writer. No parallel API/UI edits, draft publication, manual
    tagging, legacy reruns or other writers. GitHub has no conditional publish against Latest. The shared
    concurrency group serializes promotions through the final check and publish. It cannot lock out
@@ -98,6 +99,8 @@ gh workflow run macos-promote.yml -R "$repo" --ref dev -f receipt="$receipt"
 ~~~
 
 Approval attests to the matching receipt fingerprint in the run summary, actual machine, traces,
-settings, correctness and exact DMGs. JSON alone cannot prove physical testing. If the dev workflow
-commit changed since the automatic build, use a new main dispatch and remeasure. If site deployment
+settings, correctness and exact DMGs. JSON alone cannot prove physical testing. The promote job accepts an
+automatic candidate after dev has moved on, as long as `macos-candidate.yml` is the same on dev as
+at the run's commit. If it changed, fast-forward main to dev, let CI build a new candidate and
+remeasure. If site deployment
 fails after publication, rerun only the site workflow on main.

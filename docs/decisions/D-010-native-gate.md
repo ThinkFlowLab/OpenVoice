@@ -1,6 +1,6 @@
-# D-010 — Verify dictation before publication
+# D-010: Verify dictation before publication
 
-**Status** Proposed to replace D-005's automatic publication rule.
+**Status:** Accepted, 2026-12-16. Replaces D-005's rule that every green commit on `main` is published.
 
 ## Context
 

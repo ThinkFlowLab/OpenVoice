@@ -1,6 +1,6 @@
 # D-005: PRs go to `dev`; every green commit on `main` is a release
 
-**Status:** Release policy replaced by D-010
+**Status:** Accepted, 2026-12-11. Its release rule is replaced by D-010; PRs still go to `dev`.
 
 ## Context
 

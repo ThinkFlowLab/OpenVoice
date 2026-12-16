@@ -149,7 +149,7 @@ Version numbers (`0.1.N`) count commits.
 
 | Channel | What it is | For |
 | --- | --- | --- |
-| `daily` | The newest release, often several a day | Contributors and early adopters |
+| `daily` | The newest published release | Contributors and early adopters |
 | `stable` | Moves once a week, to the newest release that had been out for at least 3 days when the week began | Everyone |
 
 A release whose notes start with **Urgent release** (a security hole or

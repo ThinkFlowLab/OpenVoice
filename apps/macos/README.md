@@ -275,7 +275,7 @@ cd apps/macos
 ```
 
 builds a release into `.build/OpenVoice-0.1.N-arm64.dmg`, N the number of
-commits up to HEAD (every commit on `main` is release `0.1.N`), and checks it
+commits up to HEAD (a candidate built from `main` gets the same number), and checks it
 with `scripts/release-verify.sh`: the app and an Applications link, the
 version, Apple silicon, a valid signature, a host inside that starts and
 a runtime that finds vllm-metal.

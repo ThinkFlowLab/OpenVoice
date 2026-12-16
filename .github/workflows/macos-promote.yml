@@ -52,7 +52,8 @@ jobs:
           VERSION="0.1.$(git rev-list --count "$SHA")"
           git merge-base --is-ancestor "$SHA" "$GITHUB_SHA"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$RUNNER_TEMP/run.json"
-          SHA="$SHA" ATTEMPT="$ATTEMPT" bash .github/release/candidate.sh "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100" > "$RUNNER_TEMP/artifacts.json"
+          SHA="$SHA" ATTEMPT="$ATTEMPT" bash .github/release/candidate.sh "$RUNNER_TEMP/run.json" "$RUNNER_TEMP/artifacts.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&head_sha=$SHA&event=push" |
             jq -e '.workflow_runs[0] | .status == "completed" and .conclusion == "success"'
           printf 'RUN=%s\nATTEMPT=%s\nSHA=%s\nVERSION=%s\n' "$RUN" "$ATTEMPT" "$SHA" "$VERSION" >> "$GITHUB_ENV"

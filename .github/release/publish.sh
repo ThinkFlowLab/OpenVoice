@@ -4,6 +4,14 @@ repo="repos/$GITHUB_REPOSITORY"
 name="OpenVoice-$VERSION-arm64.dmg"
 tag="macos-v$VERSION"
 previous=$(jq -er .tag_name "$RUNNER_TEMP/latest.json")
+# Remove unpublished drafts for this tag: from an earlier failed attempt, and this one's if it fails.
+# Publication is serialized, so they are ours; a release once public is never a draft again.
+drop_drafts() {
+  gh api --paginate "$repo/releases?per_page=100" -q ".[] | select(.draft and .tag_name == \"$tag\") | .id" |
+    while read -r old; do gh api --method DELETE "$repo/releases/$old" > /dev/null; done
+}
+drop_drafts
+trap '[[ $? == 0 ]] || drop_drafts' EXIT
 (cd artifacts && sha256sum "$name" > "$name.sha256")
 gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$SHA" \
   --generate-notes --notes-start-tag "$previous" --title "OpenVoice for macOS $VERSION" \

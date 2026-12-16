@@ -11,6 +11,8 @@ SHA = "a" * 40
 OLD = hashlib.sha256(b"old").hexdigest()
 NEW = hashlib.sha256(b"new").hexdigest()
 NAME = "OpenVoice-0.1.2-arm64.dmg"
+# macOS keeps sha256sum in /sbin; Linux in /usr/bin.
+SYSTEM = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 
 def samples(identity):
@@ -95,7 +97,8 @@ def test_evidence(pair):
     assert verify(pair) != 0
 
 
-@pytest.mark.parametrize("case", ["equal", "changed-latest", "changed-upload", "no-secret", "slow"])
+@pytest.mark.parametrize("case", ["equal", "stale-draft", "changed-latest", "changed-upload", "no-secret", "slow",
+                                  "unclear-publish"])
 def test_publish(pair, case, tmp_path):
     if case == "slow":
         pair["candidate"]["cold"][0][0] += 1
@@ -108,9 +111,18 @@ case "$*" in
   *commits/main*) echo "$SHA";;
   *matching-refs*) echo '[]';;
   *releases/latest*) cat public;;
-  'release create'*) if [[ "$CASE" == changed-latest ]]; then echo '{}' > public; fi;;
+  *'releases?per_page=100'*)
+    list='[{"id":8,"draft":false,"tag_name":"macos-v0.1.1"},{"id":9,"draft":true,"tag_name":"macos-v0.1.3"}]'
+    [[ "$CASE" != stale-draft || -e created ]] || list='[{"id":7,"draft":true,"tag_name":"macos-v0.1.2"}]'
+    if [[ -e created ]]; then
+      draft=$([[ -e published ]] && echo false || echo true)
+      list=$(jq -c --argjson d "$draft" '. + [{id:123,draft:$d,tag_name:"macos-v0.1.2"}]' <<< "$list")
+    fi
+    jq -r "${@: -1}" <<< "$list";;
+  *'DELETE '*) echo "${@: -1}" >> deleted;;
+  'release create'*) touch created; if [[ "$CASE" == changed-latest ]]; then echo '{}' > public; fi;;
   'release view'*) echo 123;;
-  *'PATCH '*) touch published; echo '{"draft":false,"prerelease":false}';;
+  *'PATCH '*) touch published; [[ "$CASE" == unclear-publish ]] && echo '{}' || echo '{"draft":false,"prerelease":false}';;
   *releases/123)
     [[ "$CASE" != changed-upload ]] || NEW=bad
     sum=$(sha256sum "artifacts/$NAME.sha256" | cut -d' ' -f1)
@@ -121,11 +133,18 @@ case "$*" in
 esac
 """)
     Path("gh").chmod(0o700)
-    env = dict(PATH=f"{tmp_path}:/usr/bin:/bin", GH_TOKEN="" if case == "no-secret" else "test",
+    env = dict(PATH=f"{tmp_path}:{SYSTEM}", GH_TOKEN="" if case == "no-secret" else "test",
                GITHUB_REPOSITORY="test/test", RUNNER_TEMP=str(tmp_path), RUN="42", ATTEMPT="1",
                VERSION="0.1.2", SHA=SHA, GITHUB_SHA=SHA, CASE=case, NEW=NEW, NAME=NAME)
     result = subprocess.run(["bash", ".github/release/publish.sh"], env=env)
-    assert (result.returncode == 0) == Path("published").exists() == (case == "equal")
+    ok = case in ("equal", "stale-draft")
+    assert (result.returncode == 0) == ok
+    assert Path("published").exists() == (ok or case == "unclear-publish")
+    # A failed attempt removes its draft; a published release (even one whose reply was unclear) stays.
+    deleted = Path("deleted").read_text().split() if Path("deleted").exists() else []
+    assert deleted == {"stale-draft": ["repos/test/test/releases/7"], "changed-latest": ["repos/test/test/releases/123"],
+                       "changed-upload": ["repos/test/test/releases/123"], "slow": ["repos/test/test/releases/123"]
+                       }.get(case, [])
 
 
 def git(*args, cwd):
@@ -175,9 +194,31 @@ def test_candidate_run(history, event, branch, built, dev, change, passes):
                conclusion="success", status="completed", run_attempt=1, event=event, head_branch=branch,
                head_sha=shas[built])
     run.update(change or {})
+    result = candidate(repo, run, artifacts(f"OpenVoice-macos-{shas['D1']}-1"), shas["D1"], shas[dev])
+    assert result.returncode == (0 if passes else 1)
+
+
+def artifacts(*names, expired=False):
+    return dict(total_count=len(names), artifacts=[dict(name=name, expired=expired) for name in names])
+
+
+def candidate(repo, run, listing, main, dev):
     (repo.parent / "run.json").write_text(json.dumps(run))
-    env = dict(PATH="/usr/bin:/bin", GITHUB_REPOSITORY="test/test", SHA=shas["D1"], ATTEMPT="1",
-               GITHUB_SHA=shas[dev])
-    result = subprocess.run(["bash", str(ROOT / ".github/release/candidate.sh"), str(repo.parent / "run.json")],
-                            cwd=repo, env=env)
-    assert (result.returncode == 0) == passes
+    (repo.parent / "artifacts.json").write_text(json.dumps(listing))
+    env = dict(PATH=SYSTEM, GITHUB_REPOSITORY="test/test", SHA=main, ATTEMPT="1", GITHUB_SHA=dev)
+    return subprocess.run(["bash", str(ROOT / ".github/release/candidate.sh"), str(repo.parent / "run.json"),
+                           str(repo.parent / "artifacts.json")], cwd=repo, env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("built,expired,passes", [("D1", False, True), ("X", False, False), ("D1", True, False)])
+def test_candidate_artifact(history, built, expired, passes):
+    """main moved on (the run built another commit), or the artifact expired: say so, not "Artifact not found"."""
+    repo, shas = history
+    run = dict(path=".github/workflows/macos-candidate.yml", head_repository=dict(full_name="test/test"),
+               conclusion="success", status="completed", run_attempt=1, event="workflow_run", head_branch="dev",
+               head_sha=shas["D1"])
+    result = candidate(repo, run, artifacts(f"OpenVoice-macos-{shas[built]}-1", expired=expired), shas["D1"],
+                       shas["D1"])
+    assert result.returncode == (0 if passes else 1)
+    if not passes:
+        assert f"OpenVoice-macos-{shas[built]}-1" in result.stderr and "main has moved" in result.stderr

@@ -78,7 +78,8 @@ CI success on main builds an artifact using dev's workflow. Alternatively run ma
 main. Other branches are for build checks. Download the named artifact within 14 days. Use the main
 commit in its name, even if the Actions run shows dev. Record the run ID and attempt from Actions.
 Verify and install this exact DMG. A rebuild requires new evidence. Record both builds under baseline
-and candidate in pair.json. Set SHA, VERSION, RUN and ATTEMPT to the candidate values.
+and candidate in pair.json. Set SHA, VERSION, RUN and ATTEMPT to the candidate values. If main moves
+before promotion, the promote job stops and names the commit the run built: build main again and measure.
 
 ~~~sh
 gh run download "$RUN" -R "$repo" -n "OpenVoice-macos-$SHA-$ATTEMPT" -D candidate

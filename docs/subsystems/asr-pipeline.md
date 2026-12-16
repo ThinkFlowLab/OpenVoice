@@ -48,3 +48,10 @@ The macOS app runs Qwen3-ASR on that worker too (mlx-audio), unless Model tab â†
 - Synthetic voices are not real speakers; real Chinese speech may change these numbers.
 
 Quality checks for the gate, prompt and guard: [host/eval](../../host/eval/README.md). Tried without gain on this hardware: n-gram speculative decoding for clean-up (drafts were accepted but not faster to verify). Prompt prefix caching is already on.
+
+## HarmonyOS input injection
+
+The [native bridge](../../apps/harmonyos/entry/src/main/cpp/napi_init.cpp)
+exposes user authorization, authorization status and Ctrl+V to ArkTS.
+It is independent of recognition and is not yet connected to the PC shell UI.
+See the [client instructions](../../apps/harmonyos/README.md#native-input-injection-bridge).

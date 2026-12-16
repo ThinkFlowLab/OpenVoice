@@ -2,5 +2,7 @@
   "name": "entry",
   "version": "1.0.0",
   "description": "OpenVoice PC window",
-  "dependencies": {}
+  "dependencies": {
+    "libtextinject.so": "file:./src/main/cpp/types/libtextinject"
+  }
 }

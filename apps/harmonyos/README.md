@@ -25,6 +25,23 @@ from Studio on an authorized PC and check the OpenVoice icon and name.
 The bundle ID is `dev.openvoice.pc`. Installing it replaces another build
 with that ID on the same device.
 
-`versionName` and `versionCode` in `AppScope/app.json5` identify local debug
-previews. Increase `versionCode` for a new preview upgrade. The repository's
-`0.1.N` release numbering will apply when HarmonyOS ships.
+`AppScope/app.json5` starts at `versionName` 0.1.0 and `versionCode` 1.
+The repository's `0.1.N` release numbering will apply when HarmonyOS ships.
+A PC with an older internal preview may already have a higher versionCode.
+For an overwrite test, build a disposable local copy with a code higher than
+that installed build. Keep that device-only override out of commits; the
+tracked version is not the local deployment counter.
+
+## Native input injection bridge
+
+`libtextinject.so` exposes `requestInjectionAuthorization(callback)`,
+`getInjectionStatus()` and `injectCtrlV()` with the declarations in
+[its type package](entry/src/main/cpp/types/libtextinject/index.d.ts).
+The bridge uses the public user-authorized NDK input APIs. Query results include
+both the API result and the current authorization status. Authorization changes
+reach ArkTS through a thread-safe callback, released when replaced or on exit.
+Ctrl+V releases the created key events and attempts to release Control after V.
+
+The application window does not yet call these interfaces. Calling them requires
+a subsequent client integration; there are no test controls or clipboard writes
+in this shell. API acceptance alone does not confirm a paste in another app.

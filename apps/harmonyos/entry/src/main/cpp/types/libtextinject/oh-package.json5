@@ -1,0 +1,6 @@
+{
+  "name": "libtextinject.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "OpenVoice native input injection interfaces"
+}

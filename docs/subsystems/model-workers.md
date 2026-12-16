@@ -35,6 +35,30 @@ Call `start()` and `close()` sequentially, never concurrently.
 Both workers append stdout and stderr to `workers.log`, including across restarts,
 at the existing error-only verbosity (`--log-verbosity 1`).
 
+The initial CPU build uses llama.cpp commit
+`17f0240b2d22a905f393292cbe6c27a12ac8336b`
+([dependency pinning](https://github.com/ThinkFlowLab/OpenVoice/pull/259));
+the logging level above refers to that revision.
+Before spawning either worker, startup rejects an occupied loopback worker port.
+It does not adopt or terminate a server left by an earlier run.
+As on macOS, startup keeps only the last 5 MiB of an oversized `workers.log`
+before appending new output. This does not cap growth during a running session.
+Calling `watch()` without started workers raises `RuntimeError`.
+
+### Bundled Python Host entry point
+
+`host/harmonyos/bootstrap.py` runs under the signed OHOS CPython executable.
+It accepts `--native-dir`, `--data-dir` and `--lifetime-fd`. Python packages
+come from the payload; `native-extensions.json` maps compiled modules to
+the signed native library directory. Closing the parent lifetime pipe stops
+the Host. The pipe is not inherited by model workers.
+
+The service reads `<data-dir>/config.json`, waits for both workers and serves
+the shared Host on `127.0.0.1:8765` with the native Silero scorer. It disables
+the unused fast ASR route and uses the workers' model aliases. Startup errors,
+worker exits and shutdown all pass through caller-owned worker cleanup.
+Runtime preparation, signed packaging and model provisioning are separate steps.
+
 ## HarmonyOS CPU runtime inputs
 
 The [HarmonyOS input manifest](../../apps/harmonyos/scripts/runtime-inputs.json)

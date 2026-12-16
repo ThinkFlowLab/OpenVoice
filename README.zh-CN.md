@@ -7,6 +7,8 @@
 
 <p align="center"><b>开源语音输入法与语音精灵，Powered by vLLM/vLLM-Omni。</b></p>
 
+<p align="center"><a href="https://thinkflowlab.github.io/OpenVoice/">官网</a></p>
+
 <p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
 
 OpenVoice 从语音输入法做起：在任何应用里开口说话，光标处就得到干净、带标点或已翻译的文字。在此基础上，它逐步成长为能回答问题、跟上会议、读给你听的语音精灵，而语音偏好与知识库始终留在本地。

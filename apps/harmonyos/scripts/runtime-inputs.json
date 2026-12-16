@@ -1,0 +1,120 @@
+{
+  "python": "3.12.14",
+  "platform": "aarch64-linux-ohos",
+  "archives": [
+    {
+      "file": "cpython-3.12.14-ohos.tar.gz",
+      "url": "https://github.com/ohos-python/ohos-python/releases/download/20261126/cpython-3.12.14%2B20261126-aarch64-unknown-linux-ohos-install_only.tar.gz",
+      "sha256": "498249ca89a27e8e4694a7019dbad5613c7510393e48e5ec7a77d3fd5dd3f7d5",
+      "size": 38157506,
+      "provenance": "https://api.github.com/repos/ohos-python/ohos-python/releases/tags/20261126"
+    },
+    {
+      "file": "onnxruntime-ohos-arm64-v8a-1.27.0.zip",
+      "url": "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.27.0/onnxruntime-ohos-arm64-v8a-1.27.0.zip",
+      "sha256": "6891743ed53e370f643a6ae55d7a56dd9f3b22151ec195202c09ee4234466b7c",
+      "size": 8095300,
+      "provenance": "https://api.github.com/repos/csukuangfj/onnxruntime-libs/releases/tags/v1.27.0"
+    },
+    {
+      "file": "llama-source.zip",
+      "sha256": "00428e9882b1dc75a65f02242fefca7a80b6f8b2dd2228c852aa0564ca8fd2f6",
+      "url": "https://codeload.github.com/ggml-org/llama.cpp/zip/17f0240b2d22a905f393292cbe6c27a12ac8336b",
+      "commit": "17f0240b2d22a905f393292cbe6c27a12ac8336b",
+      "source": "https://github.com/ggml-org/llama.cpp/tree/17f0240b2d22a905f393292cbe6c27a12ac8336b",
+      "size": 43808034
+    }
+  ],
+  "wheels": [
+    {
+      "file": "annotated_types-0.8.0-py3-none-any.whl",
+      "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+      "url": "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl"
+    },
+    {
+      "file": "anyio-4.16.0-py3-none-any.whl",
+      "sha256": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
+      "url": "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl"
+    },
+    {
+      "file": "certifi-2026.11.20-py3-none-any.whl",
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+      "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl"
+    },
+    {
+      "file": "click-8.5.1-py3-none-any.whl",
+      "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+      "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl"
+    },
+    {
+      "file": "fastapi-0.115.12-py3-none-any.whl",
+      "sha256": "e94613d6c05e27be7ffebdd6ea5f388112e5e430c8f7d6494a9d1d88d43e814d",
+      "url": "https://files.pythonhosted.org/packages/50/b3/b51f09c2ba432a576fe63758bddc81f78f0c6309d9e5c10d194313bf021e/fastapi-0.115.12-py3-none-any.whl"
+    },
+    {
+      "file": "h11-0.16.0-py3-none-any.whl",
+      "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+      "url": "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl"
+    },
+    {
+      "file": "httpcore-1.0.9-py3-none-any.whl",
+      "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+      "url": "https://files.pythonhosted.org/packages/7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl"
+    },
+    {
+      "file": "httpx-0.28.1-py3-none-any.whl",
+      "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+      "url": "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl"
+    },
+    {
+      "file": "idna-3.22-py3-none-any.whl",
+      "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
+      "url": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+    },
+    {
+      "file": "numpy-2.3.5-cp312-cp312-ohos_aarch64.whl",
+      "sha256": "890dc4fa979987feed7786308842dd4e6e617526b8c0d8ee1120d4ff11b147eb",
+      "url": "https://pypi.cnb.cool/OpenHarmonyPCDeveloper/pypi/-/packages/packages/a8/2b/f126b7bd5f65c51f9c2cea0d0201d25de442962174bd9b368453a13e9048/numpy-2.3.5-cp312-cp312-ohos_aarch64.whl"
+    },
+    {
+      "file": "pydantic-2.12.5-py3-none-any.whl",
+      "sha256": "e561593fccf61e8a20fc46dfc2dfe075b8be7d0188df33f221ad1f0139180f9d",
+      "url": "https://files.pythonhosted.org/packages/5a/87/b70ad306ebb6f9b585f114d0ac2137d792b48be34d732d60e597c2f8465a/pydantic-2.12.5-py3-none-any.whl"
+    },
+    {
+      "file": "pydantic_core-2.41.5-cp312-cp312-ohos_aarch64.whl",
+      "sha256": "e64e5383dbcf7a906f66fe8f580f39897ead876ed3353e903602aaf4c174e977",
+      "url": "https://pypi.cnb.cool/OpenHarmonyPCDeveloper/pypi/-/packages/packages/48/72/c6d58e2fec3712aac598b0d759e13f5e306993b35c88df54783849a643ac/pydantic_core-2.41.5-cp312-cp312-ohos_aarch64.whl"
+    },
+    {
+      "file": "python_multipart-0.0.22-py3-none-any.whl",
+      "sha256": "2b2cd894c83d21bf49d702499531c7bafd057d730c201782048f7945d82de155",
+      "url": "https://files.pythonhosted.org/packages/1b/d0/397f9626e711ff749a95d96b7af99b9c566a9bb5129b8e4c10fc4d100304/python_multipart-0.0.22-py3-none-any.whl"
+    },
+    {
+      "file": "starlette-0.46.2-py3-none-any.whl",
+      "sha256": "595633ce89f8ffa71a015caed34a5b2dc1c0cdb3f0f1fbd1e69339cf2abeec35",
+      "url": "https://files.pythonhosted.org/packages/8b/0c/9d30a4ebeb6db2b25a841afbb80f6ef9a854fc3b41be131d249a977b4959/starlette-0.46.2-py3-none-any.whl"
+    },
+    {
+      "file": "typing_extensions-4.16.0-py3-none-any.whl",
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+    },
+    {
+      "file": "typing_inspection-0.4.5-py3-none-any.whl",
+      "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
+      "url": "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl"
+    },
+    {
+      "file": "uvicorn-0.34.3-py3-none-any.whl",
+      "sha256": "16246631db62bdfbf069b0645177d6e8a77ba950cfedbfd093acef9444e4d885",
+      "url": "https://files.pythonhosted.org/packages/6d/0d/8adfeaa62945f90d19ddc461c55f4a50c258af7662d34b6a3d5d1f8646f6/uvicorn-0.34.3-py3-none-any.whl"
+    },
+    {
+      "file": "websockets-15.0.1-py3-none-any.whl",
+      "sha256": "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f",
+      "url": "https://files.pythonhosted.org/packages/fa/a8/5b41e0da817d64113292ab1f8247140aac61cbf6cfd085d6a0fa77f4984f/websockets-15.0.1-py3-none-any.whl"
+    }
+  ]
+}

@@ -70,3 +70,25 @@ For simulated SDK failure-path checks, run from this directory:
 
 These checks cover ownership, error reporting and cleanup; device lifecycle
 behavior still requires the PC checks above.
+
+## Initial CPU runtime inputs
+
+[scripts/runtime-inputs.json](scripts/runtime-inputs.json) pins the previously
+validated dependencies for HarmonyOS PC's initial CPU inference setup: OHOS
+CPython 3.12.14, ONNX Runtime 1.27.0, llama.cpp commit
+`17f0240b2d22a905f393292cbe6c27a12ac8336b`, and 18 Python wheels.
+This is not a lock for every optional Host feature or a future GPU/NPU backend.
+Keep downloaded inputs outside the repository. From this directory, verify them
+with Python 3.12 or newer:
+
+```powershell
+python scripts/runtime_inputs.py --inputs <archive-directory> --wheels <wheel-directory>
+```
+
+Verification reads local files and fails on the first missing or mismatched
+SHA-256. It does not download, extract or execute the inputs. Runtime building,
+HAP packaging, redistribution notices and model provisioning are separate steps;
+the application shell above does not yet use these dependencies.
+
+Run the offline checker tests with `python -m pytest -q scripts/test_runtime_inputs.py`
+from this directory (requires pytest).

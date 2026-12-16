@@ -34,3 +34,10 @@ readiness and supervision, including on failure or cancellation.
 Call `start()` and `close()` sequentially, never concurrently.
 Both workers append stdout and stderr to `workers.log`, including across restarts,
 at the existing error-only verbosity (`--log-verbosity 1`).
+
+## HarmonyOS CPU runtime inputs
+
+The [HarmonyOS input manifest](../../apps/harmonyos/scripts/runtime-inputs.json)
+pins the archives and Python wheels for the initial CPU inference setup.
+See the [local verification command](../../apps/harmonyos/README.md#initial-cpu-runtime-inputs).
+Input verification is independent of runtime packaging and does not change macOS workers.

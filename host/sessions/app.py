@@ -287,8 +287,9 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
         session_terms[:] = (kept + new)[-notes_module.DICTATION_TERMS:]
 
     async def warm(name, tries=1):
-        """One tiny real request to a model server; failures are ignored (a real request reports them)."""
-        if not warm_on or time.monotonic() - warmed.get(name, -WARM_GAP) < WARM_GAP:
+        """One tiny real request to a model server; failures are ignored (a real request reports them). Only servers on
+        this device: a cloud model has no weights here to page in, and each warm-up would be a billed request."""
+        if not warm_on or not routes[name].local or time.monotonic() - warmed.get(name, -WARM_GAP) < WARM_GAP:
             return
         warmed[name] = time.monotonic()
         for attempt in range(tries):
@@ -398,13 +399,19 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
     @app.get("/v1/health")
     async def health(request: Request):
         auth(request)
-        async def probe(k):
+        async def listed(url):
             try:
-                response = await app.state.client.get(urls[k] + "/v1/models", timeout=3)
+                response = await app.state.client.get(url, timeout=3)
                 response.raise_for_status()
-                return any(row["id"] == models[k] for row in response.json()["data"])
+                return {row["id"] for row in response.json()["data"]}
             except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                return False
+                return set()
+        async def probe(k):
+            if models[k] in await listed(urls[k] + "/v1/models"):
+                return True
+            # Some cloud servers (OpenRouter) list speech models apart from the others.
+            return (k.startswith("asr") and not routes[k].local
+                    and models[k] in await listed(urls[k] + "/v1/audio/transcriptions/models"))
         names = [k for k in ("asr", "llm", "asr_fast") if k in urls] + (["embed"] if index else []) + (["tts"] if speak_on else [])
         if (urls["mt"], models["mt"]) != (urls["llm"], models["llm"]):
             names.append("mt")  # a separate translation model

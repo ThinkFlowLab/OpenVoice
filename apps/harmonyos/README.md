@@ -1,6 +1,6 @@
 # OpenVoice for HarmonyOS PC
 
-This Stage application opens one ArkUI window on a 2in1 PC. It requires
+This Stage application provides a system tray and one ArkUI window on a 2in1 PC. It requires
 no Host, models or device permissions.
 
 On Windows with DevEco Studio and SDK 26.0.1, prepare the local profile
@@ -20,7 +20,7 @@ Set DEVECO_HOME to the Studio installation directory and run:
 powershell -NoProfile -File .\scripts\build.ps1 -DevEcoHome $env:DEVECO_HOME
 ```
 
-The HAP is under `entry/build/default/outputs/default/`. Run EntryAbility
+The HAP is under `entry/build/default/outputs/default/`. Run BootstrapAbility
 from Studio on an authorized PC and check the OpenVoice icon and name.
 The bundle ID is `dev.openvoice.pc`. Installing it replaces another build
 with that ID on the same device.
@@ -45,3 +45,50 @@ Ctrl+V releases the created key events and attempts to release Control after V.
 The application window does not yet call these interfaces. Calling them requires
 a subsequent client integration; there are no test controls or clipboard writes
 in this shell. API acceptance alone does not confirm a paste in another app.
+
+## System tray and window lifecycle
+
+BootstrapAbility registers the native tray, attaches singleton EntryAbility to
+that process, then finishes. Repeated launches restore the existing window.
+X hides the window; tray left-click or Settings restores it. Use the system
+Exit item to quit. No background service or additional permission is required.
+Only BootstrapAbility is exported; EntryAbility is internal to the bundle.
+
+The tray uses existing 24-by-24 black/white PNGs derived from
+[the OpenVoice mark](../../docs/assets/openvoice-mark.svg). HarmonyOS selects
+the variant for its background. Hover text is OpenVoice.
+
+On a PC, verify X/restore repeatedly, launch again without a duplicate tray,
+restore after several minutes in another app, and Exit with the window visible
+and hidden. Check that no window flashes or remains, then launch again.
+
+For simulated SDK failure-path checks, run from this directory:
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-tray.cjs $env:DEVECO_HOME
+```
+
+These checks cover ownership, error reporting and cleanup; device lifecycle
+behavior still requires the PC checks above.
+
+## Initial CPU runtime inputs
+
+[scripts/runtime-inputs.json](scripts/runtime-inputs.json) pins the previously
+validated dependencies for HarmonyOS PC's initial CPU inference setup: OHOS
+CPython 3.12.14, ONNX Runtime 1.27.0, llama.cpp commit
+`17f0240b2d22a905f393292cbe6c27a12ac8336b`, and 18 Python wheels.
+This is not a lock for every optional Host feature or a future GPU/NPU backend.
+Keep downloaded inputs outside the repository. From this directory, verify them
+with Python 3.12 or newer:
+
+```powershell
+python scripts/runtime_inputs.py --inputs <archive-directory> --wheels <wheel-directory>
+```
+
+Verification reads local files and fails on the first missing or mismatched
+SHA-256. It does not download, extract or execute the inputs. Runtime building,
+HAP packaging, redistribution notices and model provisioning are separate steps;
+the application shell above does not yet use these dependencies.
+
+Run the offline checker tests with `python -m pytest -q scripts/test_runtime_inputs.py`
+from this directory (requires pytest).

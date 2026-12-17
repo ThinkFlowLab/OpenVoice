@@ -8,7 +8,12 @@ struct MenuBarContentView: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var history = History.shared
     @ObservedObject private var supervisor = HostSupervisor.shared
+    @ObservedObject private var windows = KnownWindows.shared
     @Environment(\.openWindow) private var openWindow
+
+    private func blocked(_ window: OnboardingRules.OtherWindow) -> Bool {
+        OnboardingRules.blocks(window, during: windows.walkthrough)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -38,6 +43,7 @@ struct MenuBarContentView: View {
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 .foregroundStyle(.orange)
+                .disabled(blocked(.permissionsCheck))
             }
 
             // History can grow long and the popover has a fixed size: without
@@ -81,13 +87,16 @@ struct MenuBarContentView: View {
                 MenuRow(title: tr("Translate Window", "翻译窗口")) {
                     TranslateLog.shared.show()
                 }
+                .disabled(blocked(.translate))
                 MenuRow(title: tr("Agent Window", "Agent 窗口")) {
                     AgentChat.shared.open()
                 }
+                .disabled(blocked(.agent))
                 MenuRow(title: tr("Settings…", "设置…")) {
                     openWindow(id: "settings")
                     NSApp.activate(ignoringOtherApps: true)
                 }
+                .disabled(blocked(.settings))
                 MenuRow(title: tr("About OpenVoice", "关于 OpenVoice")) {
                     // CFBundleVersion is the same number as the short version's "N"
                     // (both come from the commit count), so the panel's usual "(N)"
@@ -230,6 +239,7 @@ private struct MenuRow: View {
     let title: String
     let action: () -> Void
     @State private var isHovering = false
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -241,9 +251,10 @@ private struct MenuRow: View {
                 .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isHovering ? Color.primary.opacity(0.08) : Color.clear)
+                        .fill(isHovering && isEnabled ? Color.primary.opacity(0.08) : Color.clear)
                 )
                 .contentShape(Rectangle())
+                .opacity(isEnabled ? 1 : 0.35)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

@@ -201,6 +201,12 @@ final class DictationController: ObservableObject {
                  : tr("The host isn't running: see Settings → Host.", "主机没有运行：见「设置 → 主机」。"))
             return
         }
+        // Their windows would float over the walkthrough, which frees them from its Try it step on.
+        if let window: OnboardingRules.OtherWindow = mode == .respond ? .agent : mode == .translate ? .translate : nil,
+           OnboardingRules.blocks(window, during: KnownWindows.shared.walkthrough) {
+            refuse(tr("You can try \(mode.label) from the walkthrough's Try it step.", "到新手指南的“试一试”步骤就可以试用\(mode.label)了。"))
+            return
+        }
         // With the Translate window in front (a sentence being edited, say),
         // the translation would be pasted into it, not into the user's app.
         if mode == .translate, translations.windowIsKey {

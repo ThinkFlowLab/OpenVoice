@@ -10,8 +10,16 @@ import SwiftUI
 /// back updates the dots; Input Monitoring only after OpenVoice reopens,
 /// which it offers.
 ///
-/// Skip (on any stage) ends onboarding immediately, same as Done on the
-/// last one.
+/// Keeps attention on the walkthrough without an elevated window level or
+/// dimming overlays — both fought System Settings and other Spaces (see the
+/// history of #253). OnboardingRules.blocks says which of this app's own
+/// windows are off limits at a stage: the menu and the hotkeys don't open
+/// them, and if one becomes key anyway, this window retakes focus. Agent and
+/// Translate float above normal windows, so they are hidden too. System
+/// Settings, opened from the Permissions step, is a different app: its
+/// windows becoming key never reaches this process, so it isn't fought for
+/// the front. Skip (on any stage) ends onboarding
+/// immediately, same as Done on the last one.
 ///
 /// Chrome (the dividers, step dots, Back/Skip/primary) is shared in one
 /// place here; each stage below is content only.
@@ -32,6 +40,20 @@ enum OnboardingRules {
     /// a newly granted Input Monitoring.
     static func firstStage(inputMonitoringRequested: Bool, completed: Bool) -> OnboardingStage {
         inputMonitoringRequested && !completed ? .permissions : .welcome
+    }
+
+    /// OpenVoice's other windows.
+    enum OtherWindow: CaseIterable { case settings, permissionsCheck, agent, translate }
+
+    /// Whether the walkthrough, at `stage` (nil: not open), keeps `window`
+    /// from being used. Agent and Translate are free from the Demo stage on,
+    /// which invites trying their hotkeys.
+    static func blocks(_ window: OtherWindow, during stage: OnboardingStage?) -> Bool {
+        guard let stage else { return false }
+        switch window {
+        case .settings, .permissionsCheck: return true
+        case .agent, .translate: return stage.rawValue < OnboardingStage.demo.rawValue
+        }
     }
 }
 
@@ -85,10 +107,35 @@ struct OnboardingView: View {
             if OnboardingRules.closingCompletesOnboarding(isTerminating: AppDelegate.isTerminating) {
                 settings.hasCompletedOnboarding = true
             }
+            KnownWindows.shared.walkthrough = nil
         }
         .background(WindowAccessor { hostWindow = $0 })
         .onChange(of: settings.appLanguage) {
             hostWindow?.title = tr("OpenVoice — Getting Started", "OpenVoice — 新手指南")
+        }
+        .onAppear {
+            KnownWindows.shared.walkthrough = stage
+            hideBlockedWindows()
+        }
+        .onChange(of: stage) {
+            // Not after finish(): the walkthrough is over.
+            guard KnownWindows.shared.walkthrough != nil else { return }
+            KnownWindows.shared.walkthrough = stage
+            hideBlockedWindows()
+        }
+        // Before macOS makes another window key in its place, which would
+        // otherwise bring the walkthrough straight back.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if let window = note.object as? NSWindow, window === hostWindow { KnownWindows.shared.walkthrough = nil }
+        }
+        // System Settings (a different process) never posts this
+        // notification to us, so it's never fought for the front.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            guard let window = note.object as? NSWindow, let hostWindow, hostWindow.isVisible,
+                  let other = KnownWindows.shared.kind(of: window),
+                  OnboardingRules.blocks(other, during: KnownWindows.shared.walkthrough) else { return }
+            hideBlockedWindows()
+            hostWindow.makeKeyAndOrderFront(nil)
         }
         .task {
             while !Task.isCancelled {
@@ -96,6 +143,14 @@ struct OnboardingView: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+    }
+
+    /// Agent and Translate float, so ordering this window front wouldn't
+    /// uncover it. Hidden, they keep what they show, as when closed.
+    private func hideBlockedWindows() {
+        let stage = KnownWindows.shared.walkthrough
+        if OnboardingRules.blocks(.agent, during: stage) { AgentChat.shared.visibleWindow?.orderOut(nil) }
+        if OnboardingRules.blocks(.translate, during: stage) { TranslateLog.shared.visibleWindow?.orderOut(nil) }
     }
 
     @ViewBuilder private var stageContent: some View {
@@ -135,6 +190,7 @@ struct OnboardingView: View {
 
     private func finish() {
         settings.hasCompletedOnboarding = true
+        KnownWindows.shared.walkthrough = nil
         dismissWindow(id: "onboarding")
     }
 }
@@ -165,7 +221,7 @@ struct PermissionsCheckView: View {
         .id(settings.appLanguage)
         .padding(24)
         .frame(width: 460)
-        .background(WindowAccessor { hostWindow = $0 })
+        .background(WindowAccessor { hostWindow = $0; KnownWindows.shared.permissionsCheck = $0 })
         .onChange(of: settings.appLanguage) {
             hostWindow?.title = tr("OpenVoice — Permissions", "OpenVoice — 权限")
         }

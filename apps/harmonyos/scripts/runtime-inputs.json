@@ -3,7 +3,7 @@
   "platform": "aarch64-linux-ohos",
   "archives": [
     {
-      "file": "cpython-3.12.14-ohos.tar.gz",
+      "file": "cpython-3.12.14+20261126-aarch64-unknown-linux-ohos-install_only.tar.gz",
       "url": "https://github.com/ohos-python/ohos-python/releases/download/20261126/cpython-3.12.14%2B20261126-aarch64-unknown-linux-ohos-install_only.tar.gz",
       "sha256": "498249ca89a27e8e4694a7019dbad5613c7510393e48e5ec7a77d3fd5dd3f7d5",
       "size": 38157506,
@@ -17,7 +17,7 @@
       "provenance": "https://api.github.com/repos/csukuangfj/onnxruntime-libs/releases/tags/v1.27.0"
     },
     {
-      "file": "llama-source.zip",
+      "file": "llama.cpp-17f0240b2d22a905f393292cbe6c27a12ac8336b.zip",
       "sha256": "00428e9882b1dc75a65f02242fefca7a80b6f8b2dd2228c852aa0564ca8fd2f6",
       "url": "https://codeload.github.com/ggml-org/llama.cpp/zip/17f0240b2d22a905f393292cbe6c27a12ac8336b",
       "commit": "17f0240b2d22a905f393292cbe6c27a12ac8336b",

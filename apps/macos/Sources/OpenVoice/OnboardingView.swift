@@ -178,8 +178,9 @@ struct PermissionsCheckView: View {
     }
 }
 
-/// The footer every stage shares: Back (invisible on the first stage, so the
-/// row doesn't shift), step dots centered, Skip and a primary pill on the right.
+/// The footer every stage shares: Back on the left, Skip and a primary pill on
+/// the right. The step dots are a layer of their own, centered in the window,
+/// so they stay put when the primary title's width changes.
 private struct StepFooter: View {
     let back: (() -> Void)?
     let skip: () -> Void
@@ -196,8 +197,6 @@ private struct StepFooter: View {
                 .opacity(back == nil ? 0 : 1)
                 .disabled(back == nil)
             Spacer()
-            StepDots(current: current, total: total)
-            Spacer()
             HStack(spacing: 16) {
                 Button(tr("Skip", "跳过"), action: skip)
                     .buttonStyle(.plain)
@@ -207,6 +206,7 @@ private struct StepFooter: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
+        .overlay { StepDots(current: current, total: total) }
     }
 }
 
@@ -270,10 +270,8 @@ private struct WelcomeStep: View {
 /// Lets the user pick the onboarding's (and app's) language before reading
 /// any of it — same `AppSettings.appLanguage` the Settings picker uses.
 ///
-/// The selected segment used white text on `Color.primary.opacity(0.85)`,
-/// which is near-white in dark mode — white on white. `windowBackgroundColor`
-/// adapts (light in light mode, dark in dark mode), so it reads against the
-/// accent-color fill in both.
+/// The selected language is white on the accent color, as in
+/// PillButtonStyle, so it reads in both light and dark mode.
 private struct LanguageToggle: View {
     @ObservedObject private var settings = AppSettings.shared
 
@@ -285,7 +283,7 @@ private struct LanguageToggle: View {
                     .font(.caption.weight(.medium))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .foregroundStyle(settings.appLanguage == language ? Color(nsColor: .windowBackgroundColor) : .secondary)
+                    .foregroundStyle(settings.appLanguage == language ? Color.white : .secondary)
                     .background(settings.appLanguage == language ? Capsule().fill(Color.accentColor) : nil)
             }
         }

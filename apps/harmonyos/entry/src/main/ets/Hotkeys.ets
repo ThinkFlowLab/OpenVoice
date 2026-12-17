@@ -56,6 +56,7 @@ export class ModeHotkeys {
       });
       return status;
     } catch (error) {
+      if (this.stopped) { return []; }
       this.stopped = true;
       throw new Error('Hotkey registration failed: ' + (error as BusinessError).message);
     } finally {

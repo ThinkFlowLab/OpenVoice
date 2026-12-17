@@ -84,6 +84,18 @@ test('unregister during lookup prevents late registration and allows retry after
   assert.equal(h.removed.length, 3);
 });
 
+test('unregister during a rejected lookup resolves as cancelled without registering callbacks', async () => {
+  const h = harness();
+  let reject;
+  h.api.getAllSystemHotkeys = () => new Promise((_, r) => { reject = r; });
+  const pending = h.hotkeys.register(() => assert.fail('cancelled shortcut fired'));
+  assert.equal(typeof reject, 'function');
+  h.hotkeys.unregister();
+  reject(new Error('service unavailable'));
+  assert.equal((await pending).length, 0);
+  assert.equal(h.active.length, 0);
+});
+
 test('lookup errors allow retry; unsubscribe failures retain callbacks for cleanup retry', async () => {
   const h = harness(), off = h.api.off;
   h.api.getAllSystemHotkeys = async () => { throw new Error('service unavailable'); };

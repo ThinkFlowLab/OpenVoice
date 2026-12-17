@@ -22,3 +22,9 @@ The Qwen3-4B row was measured again after the prompt gained its documented line 
 
 - **Failure:** `text = raw` plus the warning `translate_failed` (speech), or `502 mt_failed` (`/v1/translate`).
 - **Long text:** the output budget grows with the text (about 2 tokens per character), up to the model server's context (`--max-model-len` for vLLM; the host reads it from `/v1/models`). A translation the model cuts off is a failure, never returned in part, so text longer than the server's context allows fails as above. The budget does not subtract the prompt's own tokens yet, so a server that checks prompt plus output against its context may refuse text that would have fit.
+
+## HarmonyOS target language
+
+The configuration window saves the target language locally. A new translation
+session can read the confirmed language from AppStorage when session integration
+lands. See the [client settings](../../apps/harmonyos/README.md#translation-language-preferences).

@@ -108,6 +108,28 @@ Run the simulated-platform checks with the Studio-supplied Node and compiler
 ```
 
 These checks do not verify actual cross-app delivery or platform repeat handling.
+## Translation language preferences
+
+The settings window lets you pick the translation target language from the 34
+supported languages (default `en` / `English`). Selection is stored locally in
+ArkData Preferences (`translation` store, `targetLanguage` key) and synced to
+`AppStorage` (`targetLanguage`) on startup and after each successful save.
+Missing or unsupported stored values fall back to `en`, and storage failures
+leave the previous confirmed value intact and display an error notice.
+
+Translate Session integration is not yet connected in this shell: changing the
+target language does not trigger audio capture, Host startup, or translation
+requests. Once Translate Session integration lands, saved changes will apply to
+the next translation session without affecting an in-progress session.
+
+For simulated ArkData/AppStorage preference checks, run from this directory:
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-translation-preferences.cjs $env:DEVECO_HOME
+```
+
+Actual persistence across hide/reopen and full app restarts still requires
+verification on a HarmonyOS PC.
 
 ## Desktop navigation
 

@@ -365,7 +365,7 @@ The host reads these environment variables at start-up. The others are described
 | `OPENVOICE_MAX_AUDIO_SECONDS` | `600` | `max_audio_seconds`: the longest recording accepted (see [Audio](#audio)). |
 | `OPENVOICE_JOBS` | unset | `1` turns on [long recordings](#long-recordings-v1jobs), stored in `OPENVOICE_DATA_DIR/jobs`; unset, that folder is deleted at start-up. |
 | `OPENVOICE_MAX_JOB_SECONDS` | `14400` | `jobs.max_seconds`: the longest recording a job accepts. |
-| `OPENVOICE_WARM_UP` | `1` | `0` stops the host warming the models at start-up and when a listening session opens ([model-workers](subsystems/model-workers.md)). |
+| `OPENVOICE_WARM_UP` | `1` | `0` stops the host warming the models at start-up and when a listening session opens ([model-workers](subsystems/model-workers.md)). Models on another server are never warmed. |
 
 For the model servers that `host/workers/start_local.sh` starts:
 

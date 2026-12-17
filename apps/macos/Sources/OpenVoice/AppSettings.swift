@@ -263,4 +263,12 @@ final class AppSettings: ObservableObject {
         guard taken.contains(wanted) else { return wanted }
         return HotkeyOption.allCases.first { !taken.contains($0) } ?? wanted
     }
+
+    /// The other modes' hotkeys, by mode name: HotkeyField uses this so one
+    /// key can't be recorded for two modes. Shared by Settings and Onboarding.
+    func otherHotkeys(than mode: DictationMode) -> [String: HotkeyOption] {
+        let all: [DictationMode: HotkeyOption] = [.transcribe: transcribeHotkey, .translate: translateHotkey,
+                                                  .respond: respondHotkey, .summarize: summaryHotkey]
+        return Dictionary(uniqueKeysWithValues: all.filter { $0.key != mode }.map { ($0.key.label, $0.value) })
+    }
 }

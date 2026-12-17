@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// What the onboarding window does, apart from the view so it can be tested.
+enum OnboardingRules {
+    /// Closing the window ends onboarding, unless it closes because the app
+    /// is quitting: Reopen OpenVoice, or macOS's own "Quit & Reopen" after
+    /// granting Input Monitoring. Then it isn't done yet.
+    static func closingCompletesOnboarding(isTerminating: Bool) -> Bool { !isTerminating }
+}
+
 /// Shown automatically on first launch (see OpenVoiceApp's MenuBarIcon),
 /// and again from Settings → Permissions in case one is revoked later.
 /// Checks every second while open, so granting a permission in System
@@ -24,7 +32,13 @@ struct OnboardingView: View {
         .frame(width: 460)
         // Closing the window counts as Continue: it doesn't open again at
         // every launch. The menu warns about a missing permission instead.
-        .onDisappear { settings.hasCompletedOnboarding = true }
+        // Not when the app quits with the window open: onboarding isn't done,
+        // and the window opens again at the next launch.
+        .onDisappear {
+            if OnboardingRules.closingCompletesOnboarding(isTerminating: AppDelegate.isTerminating) {
+                settings.hasCompletedOnboarding = true
+            }
+        }
         .task {
             while !Task.isCancelled {
                 permissions.refresh()

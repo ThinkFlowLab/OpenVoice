@@ -67,6 +67,15 @@ struct OnboardingView: View {
                 granted: permissions.microphone,
                 action: permissions.requestMicrophone
             )
+            // Accessibility applies right away; Input Monitoring only after
+            // a reopen, so it comes last, with Reopen OpenVoice right below it.
+            PermissionRow(
+                title: tr("Accessibility", "辅助功能"),
+                detail: tr("Lets the app paste the result at your cursor.", "让应用能把结果粘贴到光标所在位置。"),
+                granted: permissions.accessibility,
+                action: permissions.requestAccessibility,
+                draggable: true
+            )
             PermissionRow(
                 title: tr("Input Monitoring", "输入监控"),
                 detail: tr("Lets the app notice when the hotkey is pressed, system-wide.", "让应用能在系统范围内检测到热键被按下。"),
@@ -85,13 +94,6 @@ struct OnboardingView: View {
                 }
                 .padding(.leading, 22)
             }
-            PermissionRow(
-                title: tr("Accessibility", "辅助功能"),
-                detail: tr("Lets the app paste the result at your cursor.", "让应用能把结果粘贴到光标所在位置。"),
-                granted: permissions.accessibility,
-                action: permissions.requestAccessibility,
-                draggable: true
-            )
 
             HStack {
                 Spacer()

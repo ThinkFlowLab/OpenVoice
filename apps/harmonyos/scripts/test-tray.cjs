@@ -10,7 +10,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const failure = message => Object.assign(new Error(message), { code: 501 });
 
 function harness(failAt, releaseFails = false) {
-  const events = [], logs = [], cache = new Map();
+  const events = [], logs = [], cache = new Map(), listeners = new Map();
+  const storage = new Map();
   const context = {
     resourceManager: {
       async getRawFd(name) { return { name }; },
@@ -20,9 +21,11 @@ function harness(failAt, releaseFails = false) {
       events.push('attach');
       if (failAt === 'attach' || failAt === 'remove') throw failure('attach rejected');
     },
-    async terminateSelf() { events.push('terminate'); }
+    async terminateSelf() { events.push('terminate'); },
+    async showAbility() { events.push('show'); }
   };
   const kits = {
+    '@kit.ArkUI': { window: {} },
     '@kit.AbilityKit': { UIAbility: class {}, contextConstant: {
       ProcessMode: { ATTACH_TO_STATUS_BAR_ITEM: 1 }, StartupVisibility: { STARTUP_SHOW: 1 }
     } },
@@ -30,6 +33,7 @@ function harness(failAt, releaseFails = false) {
       info() {}, error(...args) { logs.push(args.join(' ')); }
     } },
     '@kit.DeskTopExtensionKit': { statusBarManager: {
+      on(event, callback) { listeners.set(event, callback); },
       addToStatusBar(_context, _item, callback) {
         events.push('register');
         callback(failAt === 'register' ? failure('registration rejected') : undefined);
@@ -60,7 +64,9 @@ function harness(failAt, releaseFails = false) {
     const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
     }).outputText;
-    vm.runInNewContext(`(function(require, module, exports) { ${js}\n})`)(name => {
+    vm.runInNewContext(`(function(require, module, exports) { ${js}\n})`, {
+      AppStorage: { setOrCreate: (key, value) => storage.set(key, value) }
+    })(name => {
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ets'));
       assert.ok(name in kits, name);
       return kits[name];
@@ -71,7 +77,9 @@ function harness(failAt, releaseFails = false) {
   const Bootstrap = load(path.join(source, 'entryability/BootstrapAbility.ets')).default;
   const ability = new Bootstrap();
   ability.context = context;
-  return { ability, events, logs, state: load(path.join(source, 'TrayState.ets')).trayState };
+  return { ability, events, logs, listeners, storage, context,
+    EntryAbility: load(path.join(source, 'entryability/EntryAbility.ets')).default,
+    state: load(path.join(source, 'TrayState.ets')).trayState };
 }
 
 test('only the launcher is exported', () => {
@@ -80,6 +88,18 @@ test('only the launcher is exported', () => {
   assert.equal(config.module.mainElement, 'BootstrapAbility');
   assert.equal(config.module.abilities.find(item => item.name === 'BootstrapAbility').exported, true);
   assert.equal(config.module.abilities.find(item => item.name === 'EntryAbility').exported, false);
+});
+
+test('tray Settings switches to the Settings tab while a normal restore keeps the selected tab', () => {
+  const h = harness(), entry = new h.EntryAbility();
+  entry.context = h.context;
+  entry.onCreate();
+  h.storage.set('clientTab', 1);
+  h.listeners.get('statusBarIconClick')();
+  assert.equal(h.storage.get('clientTab'), 1);
+  h.listeners.get('rightMenuClick')({ data: { menuCode: 'settings' } });
+  assert.equal(h.storage.get('clientTab'), 4);
+  assert.deepEqual(h.events, ['show', 'show']);
 });
 
 test('successful attachment retains tray icons and reuses the existing tray', async () => {

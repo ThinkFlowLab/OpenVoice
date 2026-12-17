@@ -8,7 +8,10 @@ export default class EntryAbility extends UIAbility {
   onCreate(): void {
     statusBarManager.on('statusBarIconClick', () => { void this.showConfiguration(); });
     statusBarManager.on('rightMenuClick', (event) => {
-      if (event.data?.['menuCode'] === 'settings') { void this.showConfiguration(); }
+      if (event.data?.['menuCode'] === 'settings') {
+        AppStorage.setOrCreate('clientTab', 4);
+        void this.showConfiguration();
+      }
     });
   }
 

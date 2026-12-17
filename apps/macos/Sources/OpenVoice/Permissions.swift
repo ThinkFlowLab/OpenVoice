@@ -21,11 +21,6 @@ final class Permissions: ObservableObject {
 
     var allGranted: Bool { microphone && inputMonitoring && accessibility }
 
-    /// Set just before reopen() quits the app, so OnboardingView's onDisappear
-    /// (closing the window normally counts as done) doesn't mistake this
-    /// quit-and-relaunch for the user finishing or closing onboarding.
-    private(set) var isReopening = false
-
     /// The missing ones' names, for the menu's warning.
     var missing: [String] {
         [(microphone, tr("Microphone", "麦克风")), (inputMonitoring, tr("Input Monitoring", "输入监控")),
@@ -87,7 +82,6 @@ final class Permissions: ObservableObject {
     /// Quits and opens OpenVoice again, so a newly granted Input Monitoring
     /// applies. The new instance opens once this one has exited.
     func reopen() {
-        isReopening = true
         let script = "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; open \"$0\""
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")

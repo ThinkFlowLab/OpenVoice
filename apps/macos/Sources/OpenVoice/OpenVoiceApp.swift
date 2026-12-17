@@ -4,6 +4,7 @@ import SwiftUI
 /// (LSUIElement); run with `swift run`, macOS still shows one.
 @main
 struct OpenVoiceApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var controller = DictationController()
     @ObservedObject private var supervisor = HostSupervisor.shared
 
@@ -36,6 +37,16 @@ struct OpenVoiceApp: App {
         case .finishing: return "waveform"
         case .error: return "exclamationmark.triangle"
         }
+    }
+}
+
+/// Knows when the app is quitting, before its windows close.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor private(set) static var isTerminating = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Self.isTerminating = true
+        return .terminateNow
     }
 }
 

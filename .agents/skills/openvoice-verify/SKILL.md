@@ -48,6 +48,11 @@ Report the steps and what appeared. A screen recording is the best evidence.
   Both medians must be at or below Latest. Ties pass. Any slowdown, missing evidence or incorrect
   paste blocks promotion. Separate retained relaunch and record memory and service logs.
 - Test the verifier offline with `python -m pytest -q .github/release/test_gate.py`.
+- A PR that touches startup, without a full release comparison: run
+  [`measure-cold-start.sh`](../../../apps/macos/scripts/measure-cold-start.sh)
+  against `dev` and the branch, five runs each, and report the before-and-after
+  medians. See [`docs/verification/cold-start-baseline.md`](../../../docs/verification/cold-start-baseline.md)
+  for the current baseline and what it doesn't cover yet (real mic+paste, memory).
 - DMG size (#200): bytes against the latest published release, and which
   files or packages explain the difference.
 

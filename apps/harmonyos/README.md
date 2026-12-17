@@ -130,3 +130,29 @@ the application shell above does not yet use these dependencies.
 
 Run the offline checker tests with `python -m pytest -q scripts/test_runtime_inputs.py`
 from this directory (requires pytest).
+
+## Clipboard text insertion
+
+[TextInsertion](entry/src/main/ets/TextInsertion.ets) provides authorization query,
+request and refresh functions plus `insertTextToCurrentField(text, canInsert)`.
+It uses the existing native bridge and writes Unicode plain text with local-device
+clipboard sharing before sending Ctrl+V to the currently focused application.
+
+Authorization is checked before writing. Empty text, overlapping insertions and
+cancellation fail explicitly; cancellation is checked again after the asynchronous
+clipboard write. A failed or cancelled injection can leave the clipboard updated.
+The previous contents are overwritten and are not restored; the inserted text
+remains on the clipboard. The module does not read or clear clipboard contents
+and does not request READ_PASTEBOARD. Its owner must disclose replacement to users.
+
+The shell does not invoke this module yet. Later client integration supplies
+permission controls, status display and the session cancellation predicate.
+No fixed-text controls or automatic paste are added to this shell.
+
+Run the simulated-platform checks from this directory:
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-text-insertion.cjs $env:DEVECO_HOME
+```
+
+These tests do not establish actual authorization, caret insertion or focus behavior.

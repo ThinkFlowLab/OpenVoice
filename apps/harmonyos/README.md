@@ -41,6 +41,22 @@ The bridge uses the public user-authorized NDK input APIs. Query results include
 both the API result and the current authorization status. Authorization changes
 reach ArkTS through a thread-safe callback, released when replaced or on exit.
 Ctrl+V releases the created key events and attempts to release Control after V.
+The current authorization callback records its owning N-API environment. Cleanup
+from another environment leaves it intact; replacement releases the old callback
+and transfers ownership under the same mutex.
+
+For the native ownership regression, use Linux (or WSL), a C++17 compiler and the
+installed OHOS SDK headers. From the repository root:
+
+```bash
+c++ -std=c++17 -pthread -Wno-attributes -idirafter "$OHOS_NATIVE_INCLUDE" \
+  apps/harmonyos/scripts/test-native-input.cpp -o /tmp/openvoice-test-native-input
+/tmp/openvoice-test-native-input
+```
+
+Set `OHOS_NATIVE_INCLUDE` to the SDK's `native/sysroot/usr/include` directory.
+The harness includes the production C++ file and simulates only N-API/InputKit;
+it verifies cleanup and replacement across two environments, not device behavior.
 
 The application window does not yet call these interfaces. Calling them requires
 a subsequent client integration; there are no test controls or clipboard writes

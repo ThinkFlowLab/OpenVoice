@@ -4,6 +4,7 @@ import SwiftUI
 /// (LSUIElement); run with `swift run`, macOS still shows one.
 @main
 struct OpenVoiceApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var controller = DictationController()
     @ObservedObject private var supervisor = HostSupervisor.shared
 
@@ -39,6 +40,16 @@ struct OpenVoiceApp: App {
     }
 }
 
+/// Knows when the app is quitting, before its windows close.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor private(set) static var isTerminating = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Self.isTerminating = true
+        return .terminateNow
+    }
+}
+
 /// The menu bar icon. Unlike the dropdown's content, which is built only
 /// when clicked, it is drawn at launch: the one reliable place to open the
 /// permissions walkthrough on first launch.
@@ -49,10 +60,29 @@ private struct MenuBarIcon: View {
     var body: some View {
         Image(systemName: symbol)
             .task {
-                if !AppSettings.shared.hasCompletedOnboarding {
+                guard !AppSettings.shared.hasCompletedOnboarding else { return }
+                // openWindow can silently no-op if the other Window scenes
+                // haven't finished registering yet, a race this view's .task
+                // (run as soon as the menu bar icon itself appears) can lose
+                // on a fast relaunch, e.g. right after reopen(). Retry until
+                // the window actually shows up.
+                var onboardingWindow: NSWindow?
+                for _ in 0..<20 {
                     openWindow(id: "onboarding")
-                    NSApp.activate(ignoringOtherApps: true)
+                    onboardingWindow = NSApp.windows.first(where: { $0.identifier?.rawValue == "onboarding" })
+                    if onboardingWindow != nil { break }
+                    try? await Task.sleep(for: .milliseconds(100))
                 }
+                NSApp.activate(ignoringOtherApps: true)
+                // Existing in NSApp.windows isn't the same as being on screen:
+                // for this accessory-policy (no Dock icon) app, activate()
+                // doesn't take effect synchronously, and makeKeyAndOrderFront
+                // silently no-ops while the app isn't active yet — the window
+                // is created but never actually composited, invisible with no
+                // error. orderFrontRegardless() is the AppKit call documented
+                // to show a window regardless of the app's active state.
+                onboardingWindow?.orderFrontRegardless()
+                onboardingWindow?.makeKey()
             }
     }
 }

@@ -20,7 +20,7 @@ The macOS app runs both speech servers on `mlx_asr.py` (mlx-audio) by default in
 - **ASR memory cap:** `mlx_cache_profile/sitecustomize.py` limits MLX's reusable-buffer cache to 128 MiB in the ASR processes only. Peak memory fell from 12 GB to 5.9 GB, with identical transcripts on 320 clips.
 - **Fast ASR:** the community `mlx-community/Qwen3-ASR-1.7B-4bit` build does not load on vllm-metal (its audio-encoder weights are in a different layout). `quantize_asr.py` quantizes only the decoder of the official checkpoint and keeps the layout the server expects; the start script runs it once.
 - **Memory matters more than any single optimisation:** with other large models loaded, requests after idle took 6–10 s while macOS paged weights back in. The Listen setup alone peaks near 11 GB.
-- **Warm-up:** a server's first real request is slow even after vllm-metal's own start-up warm-up (+1.2 s on a fresh fast speech server), and so is the first after a pause once macOS has swapped the weights out (2.5–5 s). The host sends each model one tiny request (a 1 s clip, or a one-token chat) when it starts, retrying for 10 minutes while a server starts. It also warms the models a listening session will use when it opens, so they page back in while the user starts to speak; a model warmed in the last 30 s is skipped. `OPENVOICE_WARM_UP=0` turns this off. Code: `warm` in `host/sessions/app.py`.
+- **Warm-up:** a server's first real request is slow even after vllm-metal's own start-up warm-up (+1.2 s on a fresh fast speech server), and so is the first after a pause once macOS has swapped the weights out (2.5–5 s). The host sends each model on this device one tiny request (a 1 s clip, or a one-token chat) when it starts, retrying for 10 minutes while a server starts. It also warms the models a listening session will use when it opens, so they page back in while the user starts to speak; a model warmed in the last 30 s is skipped. `OPENVOICE_WARM_UP=0` turns this off. Code: `warm` in `host/sessions/app.py`.
 
 ## HarmonyOS CPU workers
 
@@ -34,6 +34,34 @@ readiness and supervision, including on failure or cancellation.
 Call `start()` and `close()` sequentially, never concurrently.
 Both workers append stdout and stderr to `workers.log`, including across restarts,
 at the existing error-only verbosity (`--log-verbosity 1`).
+
+The initial CPU build uses llama.cpp commit
+`17f0240b2d22a905f393292cbe6c27a12ac8336b`
+([dependency pinning](https://github.com/ThinkFlowLab/OpenVoice/pull/259));
+the logging level above refers to that revision.
+Before spawning either worker, startup rejects an occupied loopback worker port.
+On POSIX, the probe permits reuse after a closed connection's TIME_WAIT state.
+It does not adopt or terminate a server left by an earlier run.
+As on macOS, startup keeps only the last 5 MiB of an oversized `workers.log`
+before appending new output. This does not cap growth during a running session.
+Calling `watch()` without started workers raises `RuntimeError`.
+
+### Bundled Python Host entry point
+
+`host/harmonyos/bootstrap.py` runs under the signed OHOS CPython executable.
+It accepts `--native-dir`, `--data-dir` and `--lifetime-fd`. Python packages
+come from the payload; `native-extensions.json` maps compiled modules to
+the signed native library directory. Before starting Python, the launcher must
+set `PYTHONPATH` to `--native-dir` so stdlib extensions are importable under their
+original filenames. The JSON map covers renamed third-party extensions; it is
+not the stdlib bootstrap mechanism. Closing the parent lifetime pipe stops
+the Host. The pipe is not inherited by model workers.
+
+The service reads `<data-dir>/config.json`, waits for both workers and serves
+the shared Host on `127.0.0.1:8765` with the native Silero scorer. It disables
+the unused fast ASR route and uses the workers' model aliases. Startup errors,
+worker exits and shutdown all pass through caller-owned worker cleanup.
+Runtime preparation, signed packaging and model provisioning are separate steps.
 
 ## HarmonyOS CPU runtime inputs
 

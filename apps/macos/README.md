@@ -230,8 +230,10 @@ reopening, so close it yourself). Open the walkthrough again from
 Settings → Permissions.
 Permissions granted later, even after **Continue without granting**, work
 without a relaunch, except Input Monitoring: macOS applies it only once
-OpenVoice reopens, so the walkthrough offers **Reopen OpenVoice**. While one is missing, the menu says which and opens the
-walkthrough.
+OpenVoice reopens, so the walkthrough offers **Reopen OpenVoice**. On first
+launch, quitting before the walkthrough is finished, that way or any other,
+doesn't end it: it opens again at the next launch. While one is missing, the
+menu says which and opens the walkthrough.
 
 **Continue** then shows **Get started**: Download beside the speech and
 text models, with their progress and Ready once loaded; what the three

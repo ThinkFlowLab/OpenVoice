@@ -228,9 +228,11 @@ the clipboard, so what it held before is not put back, and the card says so.
 ## Permissions
 
 On first launch OpenVoice opens a walkthrough: each permission, what it is
-for, and a dot that turns green once it is granted. **Allow** shows the
-system prompt or opens its page in System Settings → Privacy & Security; the
-window updates when you come back. If OpenVoice isn't in the list there,
+for, and a dot that turns green once it is granted. **Allow** opens the
+permission's page in System Settings → Privacy & Security; the microphone
+asks with its own prompt first and opens its page after that. On the first
+click macOS may also show its own prompt for the other two. The window
+updates when you come back. If OpenVoice isn't in the list there,
 drag its icon into the list: for Input Monitoring and Accessibility,
 **Allow** shows the icon in a small window in front of System Settings, with
 an arrow, and the walkthrough shows it next to **Allow**. macOS asks for
@@ -240,8 +242,10 @@ reopening, so close it yourself). Open the walkthrough again from
 Settings → Permissions.
 Permissions granted later, even after **Continue without granting**, work
 without a relaunch, except Input Monitoring: macOS applies it only once
-OpenVoice reopens, so the walkthrough offers **Reopen OpenVoice**. While one is missing, the menu says which and opens the
-walkthrough.
+OpenVoice reopens, so the walkthrough offers **Reopen OpenVoice**. On first
+launch, quitting before the walkthrough is finished, that way or any other,
+doesn't end it: it opens again at the next launch. While one is missing, the
+menu says which and opens the walkthrough.
 
 **Continue** then shows **Get started**: Download beside the speech and
 text models, with their progress and Ready once loaded; what the three

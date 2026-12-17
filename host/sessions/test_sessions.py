@@ -28,6 +28,8 @@ def backend(monkeypatch):
         body = req.read()
         if req.url.path == "/v1/models":
             return httpx.Response(200, json={"data": [{"id": "Qwen/Qwen3-ASR-1.7B"}, {"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit"}]})
+        if req.url.path == "/v1/audio/transcriptions/models":  # vLLM has no separate speech-model list
+            return httpx.Response(404)
         if req.url.path == "/v1/chat/completions":
             if b"fail-llm" in body:
                 return httpx.Response(200, json={"choices": []})
@@ -112,6 +114,25 @@ def test_a_key_is_never_sent_off_the_device_without_https(monkeypatch):
         app_module.router.load()
     monkeypatch.setenv("OPENVOICE_ASR_URL", "http://127.0.0.1:9000")  # a local server with a key is fine
     assert app_module.router.load()["asr"].local
+
+
+def test_health_finds_a_cloud_speech_model_in_its_server_s_speech_list(monkeypatch):
+    """OpenRouter lists speech models at /v1/audio/transcriptions/models, not in /v1/models."""
+    monkeypatch.delenv("OPENVOICE_TOKEN", raising=False)
+    monkeypatch.setenv("OPENVOICE_ASR_URL", "https://openrouter.ai/api")
+    monkeypatch.setenv("OPENVOICE_ASR_MODEL", "cohere/transcribe-2")
+    monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "none")
+    lists = {"/api/v1/models": ["qwen/qwen3-14b"], "/api/v1/audio/transcriptions/models": ["cohere/transcribe-2"],
+             "/v1/models": ["mlx-community/Qwen3-4B-Instruct-2507-4bit"]}
+    def serve(req):
+        return httpx.Response(200, json={"data": [{"id": i} for i in lists[req.url.path]]})
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        health = c.get("/v1/health").json()
+    assert health["status"] == "ok" and health["backends"]["asr"] == dict(
+        ok=True, model="cohere/transcribe-2", local=False, host="openrouter.ai")
+    lists["/api/v1/audio/transcriptions/models"] = ["another/model"]  # a model the server doesn't have is still down
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        assert c.get("/v1/health").json()["status"] == "down"
 
 
 def test_health_degraded_without_the_text_model(backend, monkeypatch):
@@ -2068,6 +2089,24 @@ def test_a_model_warmed_recently_is_not_warmed_again(backend, monkeypatch):
             ws.send_json({"type": "stop"})
             listen_events(ws, "done")
         assert len(seen) == 2
+
+
+def test_a_cloud_model_is_never_warmed(backend, monkeypatch):
+    """Warming pages local weights back in; on a cloud server it would only be a billed request."""
+    monkeypatch.setenv("OPENVOICE_WARM_UP", "1")
+    monkeypatch.setenv("OPENVOICE_LLM_URL", "https://api.example.com")
+    monkeypatch.setenv("OPENVOICE_LLM_MODEL", "cloud-model")
+    monkeypatch.setattr(app_module, "WARM_GAP", 0)
+    seen = []
+    with TestClient(create_app(warm_backend(seen), vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        assert wait_for(seen, 1) == [("/v1/audio/transcriptions", "Qwen/Qwen3-ASR-1.7B")]
+        with c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+            ws.send_json({**START, "options": {"mode": "polish"}})
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_json({"type": "stop"})
+            listen_events(ws, "done")
+        time.sleep(0.2)
+    assert "cloud-model" not in [m for _, m in seen]
 
 
 def test_stutter_keeps_the_word_reached_without_the_model():

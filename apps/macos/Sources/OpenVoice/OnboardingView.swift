@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// What the onboarding window does, apart from the view so it can be tested.
+enum OnboardingRules {
+    /// Closing the window ends onboarding, unless it closes because the app
+    /// is quitting: Reopen OpenVoice, or macOS's own "Quit & Reopen" after
+    /// granting Input Monitoring. Then it isn't done yet.
+    static func closingCompletesOnboarding(isTerminating: Bool) -> Bool { !isTerminating }
+}
+
 /// Shown automatically on first launch (see OpenVoiceApp's MenuBarIcon),
 /// and again from Settings → Permissions in case one is revoked later.
 /// Checks every second while open, so granting a permission in System
@@ -24,7 +32,13 @@ struct OnboardingView: View {
         .frame(width: 460)
         // Closing the window counts as Continue: it doesn't open again at
         // every launch. The menu warns about a missing permission instead.
-        .onDisappear { settings.hasCompletedOnboarding = true }
+        // Not when the app quits with the window open: onboarding isn't done,
+        // and the window opens again at the next launch.
+        .onDisappear {
+            if OnboardingRules.closingCompletesOnboarding(isTerminating: AppDelegate.isTerminating) {
+                settings.hasCompletedOnboarding = true
+            }
+        }
         .task {
             while !Task.isCancelled {
                 permissions.refresh()
@@ -53,6 +67,15 @@ struct OnboardingView: View {
                 granted: permissions.microphone,
                 action: permissions.requestMicrophone
             )
+            // Accessibility applies right away; Input Monitoring only after
+            // a reopen, so it comes last, with Reopen OpenVoice right below it.
+            PermissionRow(
+                title: tr("Accessibility", "辅助功能"),
+                detail: tr("Lets the app paste the result at your cursor.", "让应用能把结果粘贴到光标所在位置。"),
+                granted: permissions.accessibility,
+                action: permissions.requestAccessibility,
+                draggable: true
+            )
             PermissionRow(
                 title: tr("Input Monitoring", "输入监控"),
                 detail: tr("Lets the app notice when the hotkey is pressed, system-wide.", "让应用能在系统范围内检测到热键被按下。"),
@@ -71,13 +94,6 @@ struct OnboardingView: View {
                 }
                 .padding(.leading, 22)
             }
-            PermissionRow(
-                title: tr("Accessibility", "辅助功能"),
-                detail: tr("Lets the app paste the result at your cursor.", "让应用能把结果粘贴到光标所在位置。"),
-                granted: permissions.accessibility,
-                action: permissions.requestAccessibility,
-                draggable: true
-            )
 
             HStack {
                 Spacer()

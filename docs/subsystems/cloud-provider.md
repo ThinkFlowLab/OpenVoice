@@ -23,6 +23,8 @@ Three settings per stage, read when the host starts:
 - **The key** goes as `Authorization: Bearer <key>` to that stage's server and to no other. It is never logged and never returned by any route.
 - **No key without https.** A key for a server off this device needs an `https` URL; otherwise the host refuses to start. A server on this device (`127.0.0.1`, `localhost`, `::1`) may use `http`.
 - **Health.** `GET /v1/health` reports each stage's `local` (on this device or not) and `host` (the server's host name; never its path or key), so a client can show where each stage runs.
+  A stage counts as answering when its model is in the server's `/v1/models` list. For a speech stage off this device, the host also checks `/v1/audio/transcriptions/models`, where some servers (OpenRouter) list their speech models.
+- **No warm-up off this device.** The host warms only the models on this device ([model-workers](model-workers.md)): a cloud model has nothing to page in, and each warm-up would be a billed request.
 
 ## What each stage sends
 

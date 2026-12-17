@@ -1,30 +1,59 @@
 import { pasteboard } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import textInput from 'libtextinject.so';
+import textInput, { InjectionStatus } from 'libtextinject.so';
 
 let inserting: boolean = false;
+let authorizationPending: boolean = false;
+const INPUT_INJECTION_AUTHORIZING: number = 3900005;
+
+function updateInjectionStatus(status: number): void {
+  AppStorage.setOrCreate('inputInjectionStatus', status === 2 ? 'granted' :
+    authorizationPending || status === 1 ? 'requesting' : 'not-granted');
+}
+
+function queryInjectionAuthorization(): InjectionStatus {
+  try {
+    const result = textInput.getInjectionStatus();
+    if (result.result === 0) { updateInjectionStatus(result.status); }
+    else { AppStorage.setOrCreate('inputInjectionStatus', 'query-failed'); }
+    return result;
+  } catch (error) {
+    AppStorage.setOrCreate('inputInjectionStatus', 'query-failed');
+    throw error as Error;
+  }
+}
 
 export function requestTextInjectionAuthorization(onChanged?: () => void): number {
-  if (hasTextInjectionAuthorization()) { onChanged?.(); return 0; }
-  if (AppStorage.get<string>('inputInjectionStatus') === 'requesting') { return 0; }
+  if (authorizationPending) { return INPUT_INJECTION_AUTHORIZING; }
+  const state = queryInjectionAuthorization();
+  if (state.result !== 0) { return state.result; }
+  if (state.status === 2) { onChanged?.(); return 0; }
+  if (state.status === 1) { return INPUT_INJECTION_AUTHORIZING; }
+  authorizationPending = true;
   AppStorage.setOrCreate('inputInjectionStatus', 'requesting');
-  const result = textInput.requestInjectionAuthorization((_status: number) => {
-    refreshTextInjectionAuthorization();
-    onChanged?.();
-  });
-  if (result !== 0) {
-    refreshTextInjectionAuthorization();
-    onChanged?.();
-    AppStorage.setOrCreate('clientNotice', 'Input injection request returned ' + result.toString() + '. Check Permissions.');
+  try {
+    const result = textInput.requestInjectionAuthorization((status: number) => {
+      authorizationPending = status === 1;
+      updateInjectionStatus(status);
+      onChanged?.();
+    });
+    if (result !== 0) {
+      authorizationPending = false;
+      AppStorage.setOrCreate('inputInjectionStatus', 'request-failed');
+      AppStorage.setOrCreate('clientNotice', 'Input injection request returned ' + result.toString() + '. Check Permissions.');
+      onChanged?.();
+    }
+    hilog.info(0, 'OpenVoice', 'Input injection request result=%{public}d', result);
+    return result;
+  } catch (error) {
+    authorizationPending = false;
+    AppStorage.setOrCreate('inputInjectionStatus', 'request-failed');
+    throw error as Error;
   }
-  hilog.info(0, 'OpenVoice', 'Input injection request result=%{public}d', result);
-  return result;
 }
 
 export function hasTextInjectionAuthorization(): boolean {
-  const result = textInput.getInjectionStatus();
-  AppStorage.setOrCreate('inputInjectionStatus', result.result !== 0 ? 'query-failed' :
-    result.status === 2 ? 'granted' : result.status === 1 ? 'requesting' : 'not-granted');
+  const result = queryInjectionAuthorization();
   return result.result === 0 && result.status === 2;
 }
 

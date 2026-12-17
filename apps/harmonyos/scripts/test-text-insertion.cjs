@@ -112,3 +112,81 @@ test('write failure prevents injection; injection failure preserves written text
   await h.api.insertTextToCurrentField('third');
   assert.equal(h.writes[1].text, 'third');
 });
+
+
+test('a pending native request keeps its original callback despite stale query/UI state', () => {
+  const h = harness();
+  let callback, requests = 0, first = 0, second = 0;
+  h.native.getInjectionStatus = () => ({ result: 0, status: 0 });
+  h.native.requestInjectionAuthorization = fn => { requests++; callback = fn; return 0; };
+  assert.equal(h.api.requestTextInjectionAuthorization(() => first++), 0);
+  h.storage.set('inputInjectionStatus', 'not-granted');
+  assert.equal(h.api.requestTextInjectionAuthorization(() => second++), 3900005);
+  assert.equal(requests, 1); assert.equal(first, 0); assert.equal(second, 0);
+  callback(2);
+  assert.equal(first, 1); assert.equal(second, 0);
+  assert.equal(h.storage.get('inputInjectionStatus'), 'granted');
+  assert.equal(h.writes.length, 0);
+});
+
+test('native AUTHORIZING without a local callback reports busy instead of false success', () => {
+  const h = harness();
+  let requests = 0, changed = 0;
+  h.native.getInjectionStatus = () => ({ result: 0, status: 1 });
+  h.native.requestInjectionAuthorization = () => { requests++; return 0; };
+  assert.equal(h.api.requestTextInjectionAuthorization(() => changed++), 3900005);
+  assert.equal(h.storage.get('inputInjectionStatus'), 'requesting');
+  assert.equal(requests, 0); assert.equal(changed, 0);
+});
+
+for (const failure of ['return-code', 'throw']) {
+  test(`native request ${failure} clears pending state and allows retry`, () => {
+    const h = harness();
+    h.native.getInjectionStatus = () => ({ result: 0, status: 0 });
+    h.native.requestInjectionAuthorization = () => {
+      if (failure === 'throw') throw new Error('native request failed');
+      return 3800001;
+    };
+    if (failure === 'throw') assert.throws(() => h.api.requestTextInjectionAuthorization(), /native request failed/);
+    else assert.equal(h.api.requestTextInjectionAuthorization(), 3800001);
+    assert.equal(h.storage.get('inputInjectionStatus'), 'request-failed');
+    let callback;
+    h.native.requestInjectionAuthorization = fn => { callback = fn; return 0; };
+    assert.equal(h.api.requestTextInjectionAuthorization(), 0);
+    callback(0);
+    assert.equal(h.storage.get('inputInjectionStatus'), 'not-granted');
+    assert.equal(h.api.requestTextInjectionAuthorization(), 0);
+    callback(2);
+    assert.equal(h.writes.length, 0);
+  });
+
+  test(`native query ${failure} does not arm a request or block the next attempt`, () => {
+    const h = harness();
+    let requests = 0;
+    h.native.getInjectionStatus = () => {
+      if (failure === 'throw') throw new Error('native query failed');
+      return { result: 3800001, status: 0 };
+    };
+    h.native.requestInjectionAuthorization = () => { requests++; return 0; };
+    if (failure === 'throw') assert.throws(() => h.api.requestTextInjectionAuthorization(), /native query failed/);
+    else assert.equal(h.api.requestTextInjectionAuthorization(), 3800001);
+    assert.equal(requests, 0); assert.equal(h.storage.get('inputInjectionStatus'), 'query-failed');
+    h.native.getInjectionStatus = () => ({ result: 0, status: 0 });
+    assert.equal(h.api.requestTextInjectionAuthorization(), 0);
+    assert.equal(requests, 1); assert.equal(h.writes.length, 0);
+  });
+}
+
+test('callback status is authoritative; intermediate AUTHORIZING keeps the request pending', () => {
+  const h = harness();
+  let callback, changed = 0;
+  h.native.getInjectionStatus = () => ({ result: 0, status: 0 });
+  h.native.requestInjectionAuthorization = fn => { callback = fn; return 0; };
+  assert.equal(h.api.requestTextInjectionAuthorization(() => changed++), 0);
+  h.native.getInjectionStatus = () => { throw new Error('query must not replace callback status'); };
+  callback(1);
+  assert.equal(h.api.requestTextInjectionAuthorization(), 3900005);
+  callback(2);
+  assert.equal(h.storage.get('inputInjectionStatus'), 'granted');
+  assert.equal(changed, 2);
+});

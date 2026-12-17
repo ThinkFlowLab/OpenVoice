@@ -135,6 +135,12 @@ from this directory (requires pytest).
 
 [TextInsertion](entry/src/main/ets/TextInsertion.ets) provides authorization query,
 request and refresh functions plus `insertTextToCurrentField(text, canInsert)`.
+Authorization requests keep a module-local pending flag, independent of UI storage.
+A second call or native AUTHORIZING state returns 3900005 without replacing a
+pending callback or reporting false success. Zero means an existing grant was
+reported immediately or a new native request was accepted. Callback status updates
+the UI directly; final status, request errors and exceptions release the pending
+request so the caller can retry. Query failures do not start a native request.
 It uses the existing native bridge and writes Unicode plain text with local-device
 clipboard sharing before sending Ctrl+V to the currently focused application.
 

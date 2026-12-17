@@ -1,10 +1,26 @@
+import { common } from '@kit.AbilityKit';
+import { requestMicrophonePermission } from '../MicrophonePermission';
 import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
 
 @Entry
 @Component
 struct Index {
+  @StorageLink('microphonePermissionStatus') private microphoneStatus: string = 'unknown';
+  @StorageLink('microphonePermissionError') private microphoneError: string = '';
+
   @StorageLink('clientTab') tab: number = SETTINGS_TAB_INDEX;
 
+  private microphoneStatusLabel(): string {
+    switch (this.microphoneStatus) {
+      case 'granted': return 'Allowed';
+      case 'denied':
+      case 'not-granted': return 'Not allowed';
+      case 'query-failed': return "Couldn't check microphone access";
+      case 'request-failed': return "Couldn't request microphone access";
+      case 'requesting': return 'Requesting microphone access';
+      default: return 'Not checked';
+    }
+  }
   @Builder private unavailable(title: string, detail: string) {
     Column({ space: 14 }) {
       Text(title).fontSize(22).fontWeight(FontWeight.Medium)
@@ -38,8 +54,15 @@ struct Index {
         this.section('Translation', 'Translation and target language selection are not available yet.')
         this.section('Pause Detection', 'Pause and silence controls are not available yet.')
         Divider()
-        this.section('Permissions', 'Microphone access and input injection are not available yet.')
-        Text('Microphone access lets OpenVoice capture your voice for local speech recognition.').fontSize(13)
+        this.section('Permissions', 'Microphone access is managed here. Input injection is not integrated yet.')
+        Text('Microphone access: ' + this.microphoneStatusLabel()).fontSize(14)
+        Button('Enable microphone').enabled(this.microphoneStatus !== 'requesting' &&
+          this.microphoneStatus !== 'granted').onClick(() => {
+          void requestMicrophonePermission(this.getUIContext().getHostContext() as common.UIAbilityContext);
+        })
+        if (this.microphoneError.length > 0) {
+          Text(this.microphoneError).fontSize(13)
+        }
         Text('Input injection pastes transcribed or translated text into the active app. OpenVoice does not capture or record your screen.').fontSize(13)
         this.section('Language', 'Application language selection is not available yet.')
       }.padding(24).width('100%').alignItems(HorizontalAlign.Start)

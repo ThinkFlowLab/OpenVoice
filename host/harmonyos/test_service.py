@@ -1,10 +1,13 @@
 """Offline lifecycle and boundary checks; no device or model inference is claimed."""
 import asyncio
+import errno
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -211,6 +214,73 @@ def test_signed_extension_mapping_loads_a_real_desktop_extension(tmp_path):
     spec.loader.exec_module(loaded)
     assert loaded.__version__ == _ctypes.__version__
     assert finder.find_spec("unrelated") is None
+
+
+def test_bootstrap_main_with_signed_native_path_and_mapped_extension(tmp_path):
+    import sysconfig
+
+    native, payload = tmp_path / "native", tmp_path / "app"
+    native.mkdir()
+    package = payload / "host" / "harmonyos"
+    package.mkdir(parents=True)
+    extension = Path(importlib.machinery.PathFinder.find_spec("_ctypes").origin)
+    for file in extension.parent.iterdir():
+        if file.suffix in (".pyd", ".so", ".dll") and file != extension:
+            shutil.copyfile(file, native / file.name)
+    mapped = native / ("mapped" + extension.suffix)
+    shutil.copyfile(extension, mapped)
+    (payload / "native-extensions.json").write_text(json.dumps({"_ctypes": mapped.name}))
+    bootstrap = package / "bootstrap.py"
+    shutil.copyfile(Path(service.__file__).with_name("bootstrap.py"), bootstrap)
+    # Exercise the actual stdlib/import setup; model/web packages are outside this test.
+    for name in ("httpx", "websockets", "numpy", "pydantic_core", "fastapi"):
+        (payload / (name + ".py")).write_text("__version__ = 'test'\n")
+    (package / "service.py").write_text(
+        "async def serve(native_dir, data_dir):\n"
+        "    import _ctypes\n"
+        "    assert _ctypes.__file__ == str(native_dir / '" + mapped.name + "')\n"
+        "    print('bootstrap main reached serve')\n")
+    script = (
+        "import os, sys\n"
+        f"sys.path[:] = [{sysconfig.get_path('stdlib')!r}, {str(native)!r}]\n"
+        "read_fd, write_fd = os.pipe()\n"
+        f"sys.argv = [{str(bootstrap)!r}, '--native-dir', {str(native)!r}, "
+        f"'--data-dir', {str(tmp_path)!r}, '--lifetime-fd', str(read_fd)]\n"
+        f"exec(compile(open({str(bootstrap)!r}, encoding='utf-8').read(), {str(bootstrap)!r}, 'exec'), "
+        f"{{'__name__': '__main__', '__file__': {str(bootstrap)!r}}})\n")
+    result = subprocess.run([sys.executable, "-S", "-c", script],
+                            env=dict(os.environ, PYTHONPATH=str(native)),
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert "bootstrap main reached serve" in result.stdout
+
+
+@pytest.mark.skipif(os.name != "posix", reason="TIME_WAIT reuse has POSIX socket semantics")
+def test_worker_start_after_closed_connection(tmp_path, worker_ports):
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        listener.listen()
+        with socket.create_connection(listener.getsockname(), timeout=2) as client:
+            connection, _ = listener.accept()
+            connection.close()  # Server closes first, leaving its port in TIME_WAIT.
+            assert client.recv(1) == b""
+    with socket.socket() as probe:
+        with pytest.raises(OSError) as caught:
+            probe.bind(("127.0.0.1", port))
+        assert caught.value.errno == errno.EADDRINUSE
+    worker_ports["asr"] = port
+
+    async def run():
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        workers = Workers({"asr": sleeper, "llm": sleeper}, tmp_path)
+        try:
+            await workers.start()
+            assert len(workers.processes) == 2
+        finally:
+            await workers.close()
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("mode", ["ready_error", "server_error", "stop_loading", "stop_serving", "worker_exit"])

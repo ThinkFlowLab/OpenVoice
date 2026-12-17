@@ -1,4 +1,7 @@
-"""File entry point used by the signed CPython executable, before third-party imports."""
+"""Entry point for signed CPython; the launcher must set PYTHONPATH to native-dir.
+
+Stdlib extensions keep their original names there; the finder maps renamed third-party modules.
+"""
 import argparse
 import asyncio
 import faulthandler
@@ -15,7 +18,7 @@ import threading
 
 
 class SignedExtensions(importlib.abc.MetaPathFinder):
-    """Pure Python packages live in app data; executable extensions stay in signed native libs."""
+    """Map renamed extensions from app-data packages to signed native libraries."""
     def __init__(self, native_dir, modules):
         self.native_dir, self.modules = native_dir, modules
 

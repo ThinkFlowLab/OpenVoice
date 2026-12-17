@@ -74,6 +74,8 @@ class Workers:
             # Check both ports before spawning either child; never adopt a previous run's server.
             for name, port in WORKER_PORTS.items():
                 with socket.socket() as probe:
+                    if os.name == "posix":
+                        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     try:
                         probe.bind(("127.0.0.1", port))
                     except OSError as error:

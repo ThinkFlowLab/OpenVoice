@@ -40,6 +40,7 @@ The initial CPU build uses llama.cpp commit
 ([dependency pinning](https://github.com/ThinkFlowLab/OpenVoice/pull/259));
 the logging level above refers to that revision.
 Before spawning either worker, startup rejects an occupied loopback worker port.
+On POSIX, the probe permits reuse after a closed connection's TIME_WAIT state.
 It does not adopt or terminate a server left by an earlier run.
 As on macOS, startup keeps only the last 5 MiB of an oversized `workers.log`
 before appending new output. This does not cap growth during a running session.
@@ -50,7 +51,10 @@ Calling `watch()` without started workers raises `RuntimeError`.
 `host/harmonyos/bootstrap.py` runs under the signed OHOS CPython executable.
 It accepts `--native-dir`, `--data-dir` and `--lifetime-fd`. Python packages
 come from the payload; `native-extensions.json` maps compiled modules to
-the signed native library directory. Closing the parent lifetime pipe stops
+the signed native library directory. Before starting Python, the launcher must
+set `PYTHONPATH` to `--native-dir` so stdlib extensions are importable under their
+original filenames. The JSON map covers renamed third-party extensions; it is
+not the stdlib bootstrap mechanism. Closing the parent lifetime pipe stops
 the Host. The pipe is not inherited by model workers.
 
 The service reads `<data-dir>/config.json`, waits for both workers and serves

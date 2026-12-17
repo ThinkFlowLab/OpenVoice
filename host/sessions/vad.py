@@ -98,3 +98,20 @@ class Segmenter:
     def audio(self) -> bytes:
         """Audio of the utterance so far (for live partial transcripts)."""
         return b"".join(self._audio)
+
+
+def pieces(pcm: bytes, vad, longest_s=15) -> list:
+    """A long recording as pieces of speech of up to about `longest_s` each, cut only where `vad` hears a pause;
+    the quiet between utterances is left out. The whole recording when the VAD hears no speech."""
+    seg, out, piece = Segmenter(), [], b""
+    for i in range(0, len(pcm) - CHUNK_BYTES + 1, CHUNK_BYTES):
+        chunk = pcm[i:i + CHUNK_BYTES]
+        event = seg.feed(chunk, vad(chunk))
+        if event and event[0] == "end":
+            if piece and len(piece) + len(event[1]) > longest_s * 32000:
+                out.append(piece)
+                piece = b""
+            piece += event[1]
+    event = seg.flush()
+    piece += event[1] if event and event[0] == "end" else b""
+    return [*out, piece] if piece else out or [pcm]

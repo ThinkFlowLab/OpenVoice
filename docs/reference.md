@@ -238,6 +238,10 @@ For recordings longer than `max_audio_seconds`, when the host runs with `OPENVOI
 
 A job: `{"id", "status": "queued" | "running" | "done" | "failed" | "cancelled", "created", "mode", "progress": {"done_ms", "total_ms"}, "raw", "text", "error"}`. `raw` and `text` hold the pieces done so far, joined; `error` says why a job failed.
 
+### `POST /v1/audio/transcriptions`
+
+Dictation in the OpenAI speech-to-text shape, for apps that can only call that (for example a chat app's microphone button pointed at `http://127.0.0.1:<port>/v1`). Multipart form with `file` (any recording ffmpeg can read) and `model`; returns `{"text": "..."}`, or the bare text with `response_format=text`. The text is what `/v1/dictate` gives in polish mode with default options; a `model` of `transcribe` returns the plain transcript. A recording over 20 s is cut at pauses by the voice activity detector, the pieces are recognized at once, and fillers (um, uh, 呃, 嗯) are removed by rule; only a piece with a spoken correction ("3 pm, no, 4 pm") goes to the clean-up model, which is slow on long speech. Other OpenAI fields are ignored. Errors use the host's usual error body, whose `error.message` OpenAI clients read.
+
 ### `POST /v1/summarize`
 
 Summarize typed, pasted or selected text with the same model, prompt and checks as summarize mode. JSON body `{"text": "...", "form": "paragraph" | "bullets", "dictionary": [DictTerm], "request_id": "..."}` (text ≤ 8000 characters). Returns `{"request_id", "source", "text", "form", "warnings", "timings_ms", "models"}`. The text is summarized as typed (no hesitations to drop). Unlike `/v1/translate`, a failure is not an error: `text` is the source with `summarize_failed`, or `summary_not_needed` when it is under 40 words or 80 Chinese characters. Text longer than the model's context fails this way too.

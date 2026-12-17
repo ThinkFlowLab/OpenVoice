@@ -25,6 +25,9 @@ from .options import Options, RespondRequest, SpeakRequest, SummarizeRequest, Te
 MODES = ("transcribe", "polish", "translate", "respond", "summarize")
 
 
+LONG_S = 20  # /v1/audio/transcriptions: a recording longer than this is cut at pauses and cleaned by rule
+
+
 class Fault(Exception):
     def __init__(self, status, code, message):
         self.status = status
@@ -934,6 +937,40 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                     return await finish(opts, audio, start)
             except (ValueError, TypeError, HTTPException):
                 raise invalid() from None
+
+    @app.post("/v1/audio/transcriptions")
+    async def openai_transcriptions(request: Request):
+        """The OpenAI speech-to-text shape, for apps that only speak that (a chat app's mic button): dictation's
+        clean-up (polish), or the plain transcript when the model asked for is "transcribe"."""
+        auth(request)
+        start = time.monotonic()
+        with slot():
+            try:
+                async with request.form(max_files=1, max_fields=8) as form:
+                    audio = form.get("file")
+                    if not isinstance(audio, UploadFile):
+                        raise invalid()
+                    mode = "transcribe" if form.get("model") == "transcribe" else "polish"
+                    t = time.monotonic()
+                    pcm = b"" if audio.size == 0 else await decode(audio, limit)
+                    decode_ms = round((time.monotonic() - t) * 1000)
+                    if mode == "polish" and len(pcm) > LONG_S * 32000:
+                        # Long: cut at the VAD's pauses, recognize the pieces at once, take fillers out by rule. The
+                        # clean-up model took ~4 s on 46 s of speech, and its guard then threw the answer away; it
+                        # now sees only a piece with a spoken correction ("3 pm, no, 4 pm"), as dictation would.
+                        cut = await asyncio.to_thread(vad_module.pieces, pcm, vad_factory())
+                        plain, polish = options({"mode": "transcribe"}), options({})
+
+                        async def piece(p):
+                            said = prompts.unfill((await process(plain, p, start, decode_ms))["text"])
+                            return (await clean(said, polish) or said) if prompts.corrected(said) else said
+                        text = jobs_module.joined(await asyncio.gather(*map(piece, cut)))
+                    else:
+                        text = (await process(options({"mode": mode}), pcm, start, decode_ms))["text"]
+                    as_text = form.get("response_format") == "text"
+            except (ValueError, TypeError, HTTPException):
+                raise invalid() from None
+        return Response(text, media_type="text/plain") if as_text else {"text": text}
 
     JOB_MODES = ("transcribe", "polish", "translate")
 

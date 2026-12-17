@@ -239,6 +239,45 @@ paths:
         "500": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/audio/transcriptions:
+    post:
+      summary: Dictation in the OpenAI speech-to-text shape, for apps that only speak that
+      description: >
+        The same recognition and clean-up as /v1/dictate in polish mode, with no other options. A model of
+        "transcribe" returns the plain transcript instead. Other fields an OpenAI client sends are ignored.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Any ffmpeg-decodable recording (webm, m4a, wav, mp3).
+                model: { type: string, description: '"transcribe" for the plain transcript; anything else cleans up.' }
+                response_format: { type: string, enum: [json, text], default: json }
+      responses:
+        "200":
+          description: The text (empty for silence)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text: { type: string }
+            text/plain:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "408": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/jobs:
     post:
       summary: Work through a long recording in the background (durable job; OPENVOICE_JOBS=1)

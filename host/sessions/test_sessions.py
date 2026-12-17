@@ -164,6 +164,46 @@ def test_dictate(backend):
         assert post(c).json()["request_id"] != post(c).json()["request_id"]
 
 
+def test_openai_style_transcription_gives_the_clean_text(backend):
+    """Apps that only speak the OpenAI speech-to-text shape (a chat app's mic button) get dictation's clean-up."""
+    with connect(backend) as c:
+        clip = {"file": ("task-recording.wav", wav(b"\1\0"*1600))}
+        assert c.post("/v1/audio/transcriptions", files=clip, data={"model": "any"}).json() == {"text": "Hi there."}
+        assert c.post("/v1/audio/transcriptions", files=clip, data={"model": "transcribe"}).json() == {"text": "um hi there"}
+        plain = c.post("/v1/audio/transcriptions", files=clip, data={"model": "any", "response_format": "text"})
+        assert plain.text == "Hi there." and plain.headers["content-type"].startswith("text/plain")
+        missing = c.post("/v1/audio/transcriptions", data={"model": "any"})
+        assert missing.status_code == 400 and missing.json()["error"]["message"]
+
+
+def test_openai_style_long_recording_is_cut_at_pauses_and_cleaned_without_the_model(backend, monkeypatch):
+    """Over 20 s: the VAD's pauses cut it, the pieces are recognized at once, and fillers go by rule. The clean-up
+    model was slow on these, and its guard then threw its answer away."""
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "60")
+    talk = (b"\1\0" * 16000 * 8 + b"\0\0" * 16000) * 3  # three 8 s stretches of speech, a second of quiet after each
+    with TestClient(create_app(backend[0], vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        r = c.post("/v1/audio/transcriptions", files={"file": ("long.wav", wav(talk))}, data={"model": "any"})
+    paths = [q.url.path for q in backend[1]]
+    assert r.json() == {"text": "hi there hi there hi there"}
+    assert paths.count("/v1/audio/transcriptions") == 3 and "/v1/chat/completions" not in paths
+
+
+def test_openai_style_long_recording_still_resolves_spoken_corrections(monkeypatch):
+    """A piece with a self-correction ("3 pm, no, 4 pm") goes to the clean-up model, as in dictation."""
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "60")
+    sent = []
+    def serve(req):
+        sent.append(req.url.path)
+        if req.url.path == "/v1/chat/completions":
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Meet at 4 pm."}}]})
+        return httpx.Response(200, json={"text": "language English<asr_text>um meet at 3 pm, no, 4 pm"})
+    talk = (b"\1\0" * 16000 * 8 + b"\0\0" * 16000) * 3
+    with TestClient(create_app(httpx.MockTransport(serve), vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        r = c.post("/v1/audio/transcriptions", files={"file": ("long.wav", wav(talk))}, data={"model": "any"})
+    assert r.json() == {"text": "Meet at 4 pm. Meet at 4 pm. Meet at 4 pm."}
+    assert sent.count("/v1/chat/completions") == 3
+
+
 # --- clean-up (polish, the default mode) ---
 
 

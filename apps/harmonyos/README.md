@@ -221,3 +221,32 @@ Run local simulated-platform checks from this directory:
 Device follow-up: deny, retry/allow, reopen the window with an existing grant,
 revoke access in system Settings, and restore the window to confirm status refresh.
 Actual system prompt/retry behavior must be checked on the target PC.
+
+## Foreground PCM capture
+
+[AudioCapture](entry/src/main/ets/AudioCapture.ets) exposes `audioCapture.start(onPCM,
+onFailure)`, `stop()`, `shutdown()` and `isRecording`. It uses AudioKit to capture
+16 kHz mono raw PCM16 little-endian samples. Concurrent starts share the pending
+start and keep its original callbacks; concurrent stops share cleanup. Shutdown
+prevents future starts and releases a capturer still being created.
+
+State/interrupt events notify the owner and stop capture. A failed release stays
+owned for another `stop()` attempt; a subsequent start cannot silently reuse it.
+The owner handles rejected operations, displays UI state and calls shutdown on
+exit. PCM callbacks run directly from readData: consume the buffer synchronously
+or copy it before asynchronous use. Do not log audio or throw from callbacks.
+
+The caller must arrange the MICROPHONE declaration and user grant before using
+the module. This shell does not start capture, request microphone access or add
+recording controls. Permission UI and background-recording tasks are separate
+integration changes. This PR does not establish capture while another app has focus.
+
+Run simulated AudioKit lifecycle checks from this directory:
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-audio-capture.cjs $env:DEVECO_HOME
+```
+
+Device follow-up requires a carrier with microphone access: verify actual PCM
+format/volume, repeated start/stop, interruption and microphone release. Offline
+checks cannot establish device audio quality or OS interruption behavior.

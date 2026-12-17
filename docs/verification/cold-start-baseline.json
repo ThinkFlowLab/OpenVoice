@@ -1,0 +1,16 @@
+{
+  "machine": {"mac": "MacBook Air (Mac14,2)", "chip": "Apple M2", "ram_gib": 16, "os_build": "26B131"},
+  "date": "2026-12-17",
+  "fixture": "say -o fixture.wav --data-format=LEI16@16000 \"The quick brown fox jumps over the lazy dog.\"",
+  "method": "apps/macos/scripts/measure-cold-start.sh; quit, launch, time /v1/capabilities and asr /v1/models, then one /v1/dictate",
+  "runs": {
+    "release": {
+      "identity": {"tag": "macos-v0.1.219", "sha256": "b93dbc1b212bdd6280db65602c06873ce3f931ba71a55b66db250235c64a4855"},
+      "total_to_first_dictation_ms": [32497, 47357, 34303, 42916, 49352]
+    },
+    "candidate": {
+      "identity": {"ref": "dev", "sha": "8841a96"},
+      "total_to_first_dictation_ms": [6562, 5364, 4094, 4103, 4163]
+    }
+  }
+}

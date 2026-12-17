@@ -27,17 +27,24 @@ struct WindowAccessor: NSViewRepresentable {
     }
 }
 
-/// OpenVoice's own windows that aren't otherwise reachable by name: the
-/// "settings" and "onboarding" scenes (MainWindowView, OnboardingView)
-/// register themselves here via WindowAccessor — settings for
-/// OnboardingView's focus-guarding, and both for the menu's disabled state
-/// while onboarding is open. Agent and Translate already expose theirs
-/// directly (AgentChat.visibleWindow, TranslateLog.visibleWindow) since those
-/// controllers create their NSWindow themselves.
+/// What the walkthrough needs to know about OpenVoice's other windows, and
+/// they about it. The "settings" and "permissions" scenes register their
+/// windows here via WindowAccessor; AgentChat and TranslateLog create theirs
+/// themselves and expose them.
 @MainActor
-final class KnownWindows {
+final class KnownWindows: ObservableObject {
     static let shared = KnownWindows()
+    /// The walkthrough's stage while it is open, else nil.
+    @Published var walkthrough: OnboardingStage?
     weak var settings: NSWindow?
-    weak var onboarding: NSWindow?
+    weak var permissionsCheck: NSWindow?
     private init() {}
+
+    func kind(of window: NSWindow) -> OnboardingRules.OtherWindow? {
+        if window === settings { return .settings }
+        if window === permissionsCheck { return .permissionsCheck }
+        if window === AgentChat.shared.visibleWindow { return .agent }
+        if window === TranslateLog.shared.visibleWindow { return .translate }
+        return nil
+    }
 }

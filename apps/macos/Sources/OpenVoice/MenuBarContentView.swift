@@ -8,12 +8,12 @@ struct MenuBarContentView: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var history = History.shared
     @ObservedObject private var supervisor = HostSupervisor.shared
+    @ObservedObject private var windows = KnownWindows.shared
     @Environment(\.openWindow) private var openWindow
 
-    // Rebuilt fresh each time the dropdown opens (see OpenVoiceApp's
-    // MenuBarIcon), so a plain read here is always current — no need to
-    // observe it.
-    private var onboardingOpen: Bool { KnownWindows.shared.onboarding?.isVisible == true }
+    private func blocked(_ window: OnboardingRules.OtherWindow) -> Bool {
+        OnboardingRules.blocks(window, during: windows.walkthrough)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -43,6 +43,7 @@ struct MenuBarContentView: View {
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 .foregroundStyle(.orange)
+                .disabled(blocked(.permissionsCheck))
             }
 
             // History can grow long and the popover has a fixed size: without
@@ -86,16 +87,16 @@ struct MenuBarContentView: View {
                 MenuRow(title: tr("Translate Window", "翻译窗口")) {
                     TranslateLog.shared.show()
                 }
-                .disabled(onboardingOpen)
+                .disabled(blocked(.translate))
                 MenuRow(title: tr("Agent Window", "Agent 窗口")) {
                     AgentChat.shared.open()
                 }
-                .disabled(onboardingOpen)
+                .disabled(blocked(.agent))
                 MenuRow(title: tr("Settings…", "设置…")) {
                     openWindow(id: "settings")
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                .disabled(onboardingOpen)
+                .disabled(blocked(.settings))
                 MenuRow(title: tr("About OpenVoice", "关于 OpenVoice")) {
                     // CFBundleVersion is the same number as the short version's "N"
                     // (both come from the commit count), so the panel's usual "(N)"

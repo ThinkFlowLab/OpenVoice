@@ -92,7 +92,8 @@ comparison against Latest for every promotion.
 ## Promote the measured image
 
 CI success on main builds an artifact using dev's workflow. Alternatively run macos-candidate.yml on
-main. Other branches are for build checks. Download the named artifact within 14 days. Use the main
+main. Other branches are for build checks. The run's `sign` job waits for a maintainer's approval in
+the `release-signing` environment; the artifact exists only after it. Download the named artifact within 14 days. Use the main
 commit in its name, even if the Actions run shows dev. Record the run ID and attempt from Actions.
 Verify and install this exact DMG. A rebuild requires new evidence. Record both builds under baseline
 and candidate in pair.json. Set SHA, VERSION, RUN and ATTEMPT to the candidate values. If main moves
@@ -101,7 +102,8 @@ before promotion, the promote job stops and names the commit the run built: buil
 ~~~sh
 gh run download "$RUN" -R "$repo" -n "OpenVoice-macos-$SHA-$ATTEMPT" -D candidate
 shasum -a 256 candidate/*.dmg
-apps/macos/scripts/release-verify.sh candidate/*.dmg "$VERSION"
+OPENVOICE_SIGN_CERT_SHA256=$(cat apps/macos/signing/release-cert.sha256) \
+  apps/macos/scripts/release-verify.sh candidate/*.dmg "$VERSION"
 gh api "repos/$repo/releases/latest" > latest.json
 python3 .github/release/gate.py compare pair.json latest.json candidate/*.dmg \
   --sha "$SHA" --version "$VERSION" --run "$RUN" --attempt "$ATTEMPT"

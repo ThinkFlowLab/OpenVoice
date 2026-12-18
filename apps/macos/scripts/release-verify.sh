@@ -5,6 +5,10 @@
 # Apple silicon, a menu bar app that asks for the microphone, at the version
 # given; its signature is valid; a Developer ID build has the hardened
 # runtime, and its disk image is notarized.
+#
+# OPENVOICE_SIGN_CERT_SHA256: the SHA-256 of the certificate the app must be
+# signed with (signing/release-cert.sha256 for a release). The designated
+# requirement must then name that certificate, not a hash of the binary.
 set -euo pipefail
 
 DMG="$1"
@@ -41,6 +45,18 @@ from transformers.models import auto, qwen2, qwen3, qwen3_asr, whisper; import m
 codesign --verify --deep --strict "$APP" || fail "the signature is not valid"
 INFO="$(codesign -dvv "$APP" 2>&1)"
 grep -q "^Identifier=dev.openvoice.app$" <<<"$INFO" || fail "the signature's identifier is not dev.openvoice.app"
+if [ -n "${OPENVOICE_SIGN_CERT_SHA256:-}" ]; then
+    CERTS="$(mktemp -d)"
+    codesign -d --extract-certificates="$CERTS/cert" "$APP" 2>/dev/null || true
+    [ -f "$CERTS/cert0" ] || fail "the app is not signed with a certificate (ad hoc?)"
+    LEAF="$(shasum -a 256 < "$CERTS/cert0" | cut -d' ' -f1)"
+    rm -rf "$CERTS"
+    [ "$LEAF" = "$(tr 'A-F' 'a-f' <<<"$OPENVOICE_SIGN_CERT_SHA256")" ] \
+        || fail "signed with certificate $LEAF, expected $OPENVOICE_SIGN_CERT_SHA256"
+    REQ="$(codesign -d -r- "$APP" 2>&1)"
+    grep -q "^designated => identifier \"dev.openvoice.app\" and certificate " <<<"$REQ" \
+        || fail "the designated requirement doesn't name the certificate: $REQ"
+fi
 if grep -q "^Authority=Developer ID Application" <<<"$INFO"; then
     grep -q "flags=.*runtime" <<<"$INFO" || fail "a Developer ID build without the hardened runtime"
     xcrun stapler validate -q "$DMG" || fail "the disk image is not notarized"

@@ -23,7 +23,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      dmg_bytes: ${{ steps.collect.outputs.dmg_bytes }}
+      commit: ${{ steps.version.outputs.commit }}
     defaults:
       run:
         working-directory: apps/macos
@@ -50,6 +50,7 @@ jobs:
           set -euo pipefail
           version="0.1.$(git rev-list --count HEAD)"
           echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
@@ -65,31 +66,131 @@ jobs:
       - name: Build and check the disk image
         run: ./scripts/release.sh
 
-      - name: Collect the disk image
+      # Signed ad hoc here: the release key never reaches a job that runs third-party code (#299).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenVoice-macos-unsigned-${{ env.COMMIT }}-${{ github.run_attempt }}
+          path: apps/macos/.build/OpenVoice-${{ env.VERSION }}-arm64.dmg
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  # A fresh runner that runs only our scripts and Apple's tools, never code from the app, signs it with
+  # the release certificate. The key is in the release-signing environment, which needs a maintainer's
+  # approval. One certificate for every release keeps macOS's permission grants across updates.
+  sign:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30
+    environment: release-signing
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+    outputs:
+      dmg_bytes: ${{ steps.collect.outputs.dmg_bytes }}
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/release
+            apps/macos/scripts
+            apps/macos/signing
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenVoice-macos-unsigned-${{ env.COMMIT }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Copy the app off the disk image
+        run: |
+          set -euo pipefail
+          mnt="$RUNNER_TEMP/mnt"
+          mkdir -p "$mnt"
+          hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$mnt" "$RUNNER_TEMP/unsigned/OpenVoice-$VERSION-arm64.dmg"
+          ditto "$mnt/OpenVoice.app" "$RUNNER_TEMP/OpenVoice.app"
+          hdiutil detach -quiet "$mnt"
+
+      - name: Sign with the release certificate
+        id: sign
+        env:
+          P12_BASE64: ${{ secrets.OPENVOICE_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.OPENVOICE_SIGN_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # A fork has no key: its build stays ad hoc. This repository's release must be signed.
+          if [ -z "$P12_BASE64" ] && [ "$GITHUB_REPOSITORY" != ThinkFlowLab/OpenVoice ]; then
+            echo "::warning::No signing key in this repository; the app stays signed ad hoc."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          .github/release/sign.sh "$RUNNER_TEMP/OpenVoice.app"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Make the disk image
         id: collect
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/artifacts"
           name="OpenVoice-$VERSION-arm64.dmg"
           mkdir -p "$out"
-          cp ".build/$name" "$out/"
+          apps/macos/scripts/make-dmg.sh "$RUNNER_TEMP/OpenVoice.app" "$out/$name" "$VERSION"
           # The SHA-256 file names the disk image, not a local path, so shasum -c works after a download.
           (cd "$out" && shasum -a 256 "$name" > "$name.sha256")
-          echo "ARTIFACTS_DIR=$out" >> "$GITHUB_ENV"
           echo "dmg_bytes=$(stat -f %z "$out/$name")" >> "$GITHUB_OUTPUT"
           ls -l "$out"
 
       - uses: actions/upload-artifact@v4
         with:
           name: OpenVoice-macos-${{ env.COMMIT }}-${{ github.run_attempt }}
-          path: ${{ env.ARTIFACTS_DIR }}/*
+          path: ${{ runner.temp }}/artifacts/*
           if-no-files-found: error
           retention-days: 14
           # The disk image is already compressed.
           compression-level: 0
 
+  # The checks run the bundled Python, so they run here, without the key. A failure fails the run,
+  # and promotion takes only a successful run.
+  verify:
+    needs: [build, sign]
+    runs-on: xcode-27
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+      SIGNED: ${{ needs.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: |
+            apps/macos/scripts
+            apps/macos/signing
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenVoice-macos-${{ env.COMMIT }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/artifacts
+
+      - name: Check the signed disk image
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/artifacts"
+          shasum -a 256 -c "OpenVoice-$VERSION-arm64.dmg.sha256"
+          if [ "$SIGNED" = true ]; then
+            export OPENVOICE_SIGN_CERT_SHA256="$(cat "$GITHUB_WORKSPACE/apps/macos/signing/release-cert.sha256")"
+          fi
+          "$GITHUB_WORKSPACE/apps/macos/scripts/release-verify.sh" "OpenVoice-$VERSION-arm64.dmg" "$VERSION"
+
   size:
-    needs: build
+    needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true
@@ -97,7 +198,7 @@ jobs:
       contents: read
     env:
       GH_TOKEN: ${{ github.token }}
-      BYTES: ${{ needs.build.outputs.dmg_bytes }}
+      BYTES: ${{ needs.sign.outputs.dmg_bytes }}
     outputs:
       line: ${{ steps.size.outputs.line }}
     steps:

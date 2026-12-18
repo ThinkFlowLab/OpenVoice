@@ -29,6 +29,13 @@ export async function requestMicrophonePermission(context: common.UIAbilityConte
       AppStorage.setOrCreate('microphonePermissionStatus', 'granted');
       return true;
     }
+  } catch (error) {
+    AppStorage.setOrCreate('microphonePermissionStatus', 'query-failed');
+    AppStorage.setOrCreate('microphonePermissionError', 'Unable to check microphone access: ' + String(error));
+    return false;
+  }
+
+  try {
     const result = await (abilityAccessCtrl.createAtManager().requestPermissionsFromUser(
       context, [MICROPHONE_PERMISSION]) as Promise<PermissionRequestResult>);
     const granted = result.authResults[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;

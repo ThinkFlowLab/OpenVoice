@@ -74,6 +74,8 @@ test('query and request errors stay distinct and are not reported as permission 
   await assert.rejects(h.api.refreshMicrophonePermission(h.context), /token query failed/);
   assert.equal(h.storage.get('microphonePermissionStatus'), 'query-failed');
   assert.equal(await h.api.requestMicrophonePermission(h.context), false);
+  assert.equal(h.storage.get('microphonePermissionStatus'), 'query-failed');
+  assert.match(h.storage.get('microphonePermissionError'), /^Unable to check microphone access: .*token query failed$/);
   assert.equal(h.calls.length, 0);
   h.manager.checkAccessToken = async () => -1;
   h.manager.requestPermissionsFromUser = async () => { throw new Error('dialog unavailable'); };

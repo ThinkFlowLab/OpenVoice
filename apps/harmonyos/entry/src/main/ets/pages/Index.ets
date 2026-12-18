@@ -1,13 +1,74 @@
+import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
+
 @Entry
 @Component
 struct Index {
-  build() {
+  @StorageLink('clientTab') tab: number = SETTINGS_TAB_INDEX;
+
+  @Builder private unavailable(title: string, detail: string) {
+    Column({ space: 14 }) {
+      Text(title).fontSize(22).fontWeight(FontWeight.Medium)
+      Text(detail).fontSize(14)
+      Text('Not available in this release.').fontSize(13).fontColor('#667085')
+    }.padding(32).width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder private section(title: string, detail: string) {
+    Column({ space: 8 }) {
+      Text(title).fontSize(18).fontWeight(FontWeight.Medium)
+      Text(detail).fontSize(14)
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder private modelTab() {
     Column({ space: 16 }) {
-      Image($r('app.media.app_icon')).width(80).height(80)
-      Text($r('app.string.app_name')).fontSize(32).fontWeight(FontWeight.Medium)
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
+      this.section('Model', 'Planned local CPU models')
+      Text('Speech · Qwen3-ASR-1.7B').fontSize(16)
+      Text('Text · Qwen3-4B-Instruct-2507').fontSize(16)
+      Text('Download, removal and provider configuration are not available yet.').fontSize(13)
+    }.padding(24).width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder private settings() {
+    Scroll() {
+      Column({ space: 24 }) {
+        this.section('Hotkeys', 'Global hotkeys are not available yet.')
+        this.section('Transcribe', 'Speech transcription is not available yet.')
+        this.section('Agent', 'Agent conversation is not available yet.')
+        this.section('Translation', 'Translation and target language selection are not available yet.')
+        this.section('Pause Detection', 'Pause and silence controls are not available yet.')
+        Divider()
+        this.section('Permissions', 'Microphone access and input injection are not available yet.')
+        Text('Microphone access lets OpenVoice capture your voice for local speech recognition.').fontSize(13)
+        Text('Input injection pastes transcribed or translated text into the active app. OpenVoice does not capture or record your screen.').fontSize(13)
+        this.section('Language', 'Application language selection is not available yet.')
+      }.padding(24).width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').height('100%')
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      Row({ space: 10 }) {
+        Image($r('app.media.app_icon')).width(30).height(30)
+        Text($r('app.string.app_name')).fontSize(24).fontWeight(FontWeight.Bold)
+      }.width('100%').padding({ left: 24, right: 24, top: 20 })
+
+      Row({ space: 12 }) {
+        Button('Transcribe').enabled(false)
+        Button('Translate').enabled(false)
+        Button('Agent').enabled(false)
+      }.width('100%').padding({ left: 24, right: 24 })
+
+      Tabs({ barPosition: BarPosition.Start, index: this.tab }) {
+        TabContent() { this.unavailable('Vocabulary', 'Personal words, aliases and shortcuts will appear here. No vocabulary is stored yet.') }
+          .tabBar('Vocabulary')
+        TabContent() { this.unavailable('History', 'Dictation history is not stored. This page will hold optional local history.') }
+          .tabBar('History')
+        TabContent() { this.unavailable('Notes & Tools', 'Notes folders and tools are not connected in this release.') }
+          .tabBar('Notes & Tools')
+        TabContent() { this.modelTab() }.tabBar('Model')
+        TabContent() { this.settings() }.tabBar('Settings')
+      }.barMode(BarMode.Fixed).layoutWeight(1).onChange((index: number) => { this.tab = index; })
+    }.width('100%').height('100%')
   }
 }

@@ -1,3 +1,4 @@
+import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
 import { UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { statusBarManager } from '@kit.DeskTopExtensionKit';
@@ -8,7 +9,10 @@ export default class EntryAbility extends UIAbility {
   onCreate(): void {
     statusBarManager.on('statusBarIconClick', () => { void this.showConfiguration(); });
     statusBarManager.on('rightMenuClick', (event) => {
-      if (event.data?.['menuCode'] === 'settings') { void this.showConfiguration(); }
+      if (event.data?.['menuCode'] === 'settings') {
+        AppStorage.setOrCreate('clientTab', SETTINGS_TAB_INDEX);
+        void this.showConfiguration();
+      }
     });
   }
 

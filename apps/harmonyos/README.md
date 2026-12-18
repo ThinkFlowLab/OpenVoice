@@ -109,6 +109,13 @@ Run the simulated-platform checks with the Studio-supplied Node and compiler
 
 These checks do not verify actual cross-app delivery or platform repeat handling.
 
+## Desktop navigation
+
+The configuration window opens on Settings and includes Vocabulary, History,
+Notes & Tools and Model tabs. Disabled mode buttons and tab descriptions show
+which features are pending. Tray Settings opens the Settings tab. Left-clicking
+the tray icon restores the last selected tab.
+
 ## Initial CPU runtime inputs
 
 [scripts/runtime-inputs.json](scripts/runtime-inputs.json) pins the previously

@@ -16,8 +16,38 @@ final class Permissions: ObservableObject {
     @Published private(set) var microphone = false
     /// Input Monitoring: seeing the hotkey while another app is focused.
     @Published private(set) var inputMonitoring = false
-    /// Accessibility: pasting at the cursor (posting ⌘V into other apps).
+    /// On 27.3 this may mean access to just one app. Never use it to authorize a paste.
     @Published private(set) var accessibility = false
+
+    static var supportsAppChoice: Bool {
+        if #available(macOS 27.3, *) { return true }
+        return false
+    }
+
+    static var accessibilityHelp: String {
+        if supportsAppChoice {
+            return tr("OpenVoice needs control to send ⌘V. Use Choose Apps for just the apps you dictate into. Override System Protections allows control of all apps. You can cancel and paste manually with ⌘V.",
+                      "OpenVoice 需要控制权限才能发送 ⌘V。用“选择应用”只允许你要听写的应用。“覆盖系统保护”允许控制所有应用。也可以取消，自己按 ⌘V 粘贴。")
+        }
+        return tr("Allow OpenVoice to paste at the cursor, or paste manually with ⌘V.",
+                  "允许 OpenVoice 在光标处粘贴，或自己按 ⌘V 粘贴。")
+    }
+
+    /// Check both the destination and the ability to synthesize keys, without prompting.
+    /// A grant can change between sentences. Older systems only have the global check.
+    static func canPaste(into bundleID: String?) -> Bool {
+        canPaste(into: bundleID, scoped: supportsAppChoice, canPost: CGPreflightPostEventAccess(),
+                 trusted: AXIsProcessTrustedWithOptions)
+    }
+
+    nonisolated static func canPaste(into bundleID: String?, scoped: Bool, canPost: Bool,
+                                     trusted: (CFDictionary?) -> Bool) -> Bool {
+        guard canPost else { return false }
+        guard scoped else { return trusted(nil) }
+        guard let bundleID, !bundleID.isEmpty else { return false }
+        // Use the key's value so this also builds with pre-27.3 SDKs.
+        return trusted(["AXTrustedCheckOptionTargetBundleIdentifier": bundleID] as CFDictionary)
+    }
 
     var allGranted: Bool { microphone && inputMonitoring && accessibility }
 
@@ -96,6 +126,7 @@ final class Permissions: ObservableObject {
     /// every call also opens the setting directly and shows the drag
     /// helper, instead of making the user click a second time.
     func requestAccessibility() {
+        if accessibility && Self.supportsAppChoice { return openSettings("Privacy_Accessibility") }
         if firstRequest("accessibility") {
             // kAXTrustedCheckOptionPrompt's value; the C global itself is a
             // mutable var, which Swift 6 won't read from concurrent code.

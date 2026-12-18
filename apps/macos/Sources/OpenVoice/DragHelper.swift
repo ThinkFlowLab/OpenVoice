@@ -80,10 +80,16 @@ private struct DragHelperView: View {
                 .offset(y: up ? -8 : 0)
                 .animation(.easeInOut(duration: 0.6).repeatForever(), value: up)
                 .onAppear { up = true }
-            Text(tr("Drag OpenVoice into the \(title) list, then switch it on. macOS asks for your password and adds it a few seconds later.",
-                    "把 OpenVoice 拖进「\(title)」列表，然后打开开关。macOS 会要求输入密码，几秒后加入。"))
-                .frame(width: 260, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            if Permissions.supportsAppChoice, granted == \.accessibility {
+                Text(Permissions.accessibilityHelp)
+                    .frame(width: 300, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(tr("Drag OpenVoice into the \(title) list, then switch it on. macOS asks for your password and adds it a few seconds later.",
+                        "把 OpenVoice 拖进「\(title)」列表，然后打开开关。macOS 会要求输入密码，几秒后加入。"))
+                    .frame(width: 260, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(16)
         .onChange(of: permissions[keyPath: granted]) { _, now in if now { close() } }

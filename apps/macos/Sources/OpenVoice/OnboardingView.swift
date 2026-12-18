@@ -370,8 +370,8 @@ private struct PermissionsStep: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(tr("Let's enable a few permissions", "开启几项权限"))
                 .font(.title.bold())
-            Text(tr("OpenVoice needs these to work across your Mac. If it isn't in a list in System Settings, drag its icon into the list.",
-                    "OpenVoice 需要这些权限才能在你的 Mac 上工作。如果系统设置的列表里没有它，把它的图标拖进列表即可。"))
+            Text(tr("If OpenVoice is missing from a list in System Settings, drag its icon into the list.",
+                    "如果系统设置的列表里没有 OpenVoice，把它的图标拖进列表即可。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
@@ -389,10 +389,11 @@ private struct PermissionsStep: View {
             PermissionRow(
                 icon: "accessibility",
                 title: tr("Accessibility", "辅助功能"),
-                detail: tr("Insert text into your active app", "把结果插入到你正在使用的应用"),
+                detail: Permissions.accessibilityHelp,
                 granted: permissions.accessibility,
                 action: permissions.requestAccessibility,
-                draggable: true
+                draggable: true,
+                canManage: Permissions.supportsAppChoice
             )
             PermissionRow(
                 icon: "keyboard",
@@ -551,8 +552,8 @@ private struct DemoStep: View {
             Text(tr("Try it", "试一试"))
                 .font(.title.bold())
 
-            if permissions.microphone && permissions.accessibility {
-                if settings.useHotkeys {
+            if permissions.microphone {
+                if settings.useHotkeys && permissions.inputMonitoring {
                     Text(tr("Click in the box, tap \(settings.transcribeHotkey.displayName), say the sentence below, then tap it again:",
                             "点一下下面的框，按一下 \(settings.transcribeHotkey.displayName)，说下面这句话，再按一下："))
                         .font(.callout)
@@ -567,6 +568,9 @@ private struct DemoStep: View {
                     .italic()
                     .foregroundStyle(.secondary)
 
+                Text(tr("If the text was copied, press ⌘V in the box. To test another app’s access, dictate in that app.",
+                        "如果文字已复制，请在框中按 ⌘V。要检查其他应用的权限，请在该应用中听写。"))
+                    .font(.caption)
                 TextEditor(text: $tryIt)
                     .font(.body)
                     .frame(height: 60)
@@ -576,8 +580,8 @@ private struct DemoStep: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text(tr("This needs the Microphone and Accessibility permissions: go Back to the Permissions stage to allow them.",
-                        "这需要“麦克风”和“辅助功能”权限：返回“权限”步骤去允许。"))
+                Text(tr("Go back to Permissions and allow Microphone access to try dictation.",
+                        "请返回“权限”步骤，允许使用麦克风后再试。"))
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
@@ -743,6 +747,7 @@ private struct PermissionRow: View {
     /// Offers the app's icon to drag into the list System Settings shows, which is easier than finding the app
     /// with its + button. Only from a packaged app: `swift run` has no bundle to drag.
     var draggable = false
+    var canManage = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -760,7 +765,10 @@ private struct PermissionRow: View {
 
             Spacer()
 
-            if granted {
+            if granted && canManage {
+                Button(tr("Manage Apps", "管理应用"), action: action)
+                    .buttonStyle(OutlinePillButtonStyle())
+            } else if granted {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             } else {

@@ -415,7 +415,7 @@ final class DictationController: ObservableObject {
             if mode == .translate { translations.add(source: heard, translation: text, language: targetLanguage) }
             guard pasted else {
                 if joined { _ = joiner.finish() }  // nothing to carry on: the next sentence starts afresh
-                overlay.flash(.error(tr("No text field to paste into, so it was copied: ", "没有可粘贴的输入框，已复制：") + text),
+                overlay.flash(.error(manualPasteHint + text),
                               for: 4) { [weak self] in self?.sessionCard }
                 break
             }
@@ -540,6 +540,11 @@ final class DictationController: ObservableObject {
                                              "按一下 \(key.displayName) 插入到开始的位置 · 按 Esc 丢弃（会复制）"))
     }
 
+    private var manualPasteHint: String {
+        tr("Copied locally. Press ⌘V in a text field or check Accessibility for this app. ",
+           "已在本机复制。请在输入框按 ⌘V，或检查此应用的辅助功能权限。")
+    }
+
     /// Pastes the draft where the user started, if that still has focus;
     /// otherwise copies it, so it doesn't land in the wrong place.
     private func insertDraft() {
@@ -549,12 +554,11 @@ final class DictationController: ObservableObject {
             if injector.paste(pending.text) {
                 overlay.flash(.result(pending.text), for: 2) { nil }
             } else {
-                overlay.flash(.error(tr("No text field to paste into, so it was copied: ", "没有可粘贴的输入框，已复制：") + pending.text),
+                overlay.flash(.error(manualPasteHint + pending.text),
                               for: 4) { nil }
             }
         } else {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(pending.text, forType: .string)
+            TextInjector.copyInstead(pending.text, to: .general)
             overlay.flash(.error(tr("Focus moved, so it was copied instead of inserted: ", "焦点已移开，所以改为复制，未插入：")
                                  + pending.text), for: 4) { nil }
         }

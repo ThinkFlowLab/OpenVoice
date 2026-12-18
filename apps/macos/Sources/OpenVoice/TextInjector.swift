@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import os
 
 /// Puts text at the cursor of whatever app is focused: copies it to the
 /// clipboard and posts ⌘V, then puts back what the clipboard held. Posting
@@ -10,7 +9,6 @@ import os
 /// transient, so clipboard-history apps skip them (nspasteboard.org).
 @MainActor
 final class TextInjector {
-    private let log = Logger(subsystem: "dev.openvoice.app", category: "paste")
     /// What the clipboard held before a run of pastes, put back a second
     /// after the last one.
     private var saved: [NSPasteboardItem] = []
@@ -20,17 +18,32 @@ final class TextInjector {
     private var restore: Task<Void, Never>?
     private static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
 
-    /// Pastes `text` at the cursor and returns true. When there is nowhere to
+    /// Returns true when the paste shortcut was sent. When there is nowhere to
     /// paste (see `pastes(into:focusedRole:)`), leaves `fallback` (or `text`)
     /// on the clipboard instead, for the user to paste, and returns false.
     /// `deleting` characters before the cursor are deleted first (Delete key).
     func paste(_ text: String, deleting: Int = 0, fallback: String? = nil) -> Bool {
-        if !AXIsProcessTrusted() {
-            log.warning("Not trusted for Accessibility: macOS will drop the ⌘V")
-        }
-        let pasteboard = NSPasteboard.general
         let front = NSWorkspace.shared.frontmostApplication
-        guard Self.pastes(into: front?.bundleIdentifier, focusedRole: front.flatMap { Self.focused(kAXRoleAttribute, of: $0.processIdentifier) }) else {
+        let role = front?.bundleIdentifier == "com.apple.finder"
+            ? front.flatMap { Self.focused(kAXRoleAttribute, of: $0.processIdentifier) } : nil
+        return paste(text, deleting: deleting, fallback: fallback, to: .general, canSend: {
+            guard let front, NSWorkspace.shared.frontmostApplication == front else { return false }
+            return Self.pastes(into: front.bundleIdentifier, focusedRole: role)
+                && Permissions.canPaste(into: front.bundleIdentifier)
+        }, send: post)
+    }
+
+    /// Keep the permission check ahead of both Delete and ⌘V, including joined sentences.
+    func paste(_ text: String, deleting: Int, fallback: String?, to pasteboard: NSPasteboard,
+               canSend: () -> Bool, send: (CGKeyCode, CGEventFlags) -> Void) -> Bool {
+        // Reading a promised clipboard item can take time. Recheck focus and access
+        // after that read, before writing anything or sending keys.
+        var allowed = canSend()
+        if allowed, pasteboard.changeCount != pastedChangeCount {
+            saved = Self.contents(of: pasteboard)
+            allowed = canSend()
+        }
+        guard allowed else {
             restore?.cancel()  // shortcut: a restore still pending from a paste just before is dropped with it
             restore = nil
             pastedChangeCount = nil
@@ -38,19 +51,14 @@ final class TextInjector {
             Self.copyInstead(fallback ?? text, to: pasteboard)
             return false
         }
-        // A sentence pasted before the last one's restore finds our own text
-        // on the clipboard: keep what was there before the first.
-        if pasteboard.changeCount != pastedChangeCount {
-            saved = Self.contents(of: pasteboard)
-        }
         restore?.cancel()
         pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.setString(text, forType: .string)
         pasteboard.setData(Data(), forType: Self.transient)
         let ours = pasteboard.changeCount
         pastedChangeCount = ours
-        for _ in 0..<deleting { post(CGKeyCode(kVK_Delete)) }
-        post(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
+        for _ in 0..<deleting { send(CGKeyCode(kVK_Delete), []) }
+        send(CGKeyCode(kVK_ANSI_V), .maskCommand)
 
         // Restore after the target app has read the clipboard, unless
         // something else was copied in the meantime.
@@ -135,7 +143,7 @@ final class TextInjector {
         return value as? String
     }
 
-    private func post(_ key: CGKeyCode, flags: CGEventFlags = []) {
+    private func post(_ key: CGKeyCode, flags: CGEventFlags) {
         let source = CGEventSource(stateID: .combinedSessionState)
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)

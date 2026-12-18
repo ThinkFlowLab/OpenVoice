@@ -79,7 +79,8 @@ function harness(failAt, releaseFails = false) {
   ability.context = context;
   return { ability, events, logs, listeners, storage, context,
     EntryAbility: load(path.join(source, 'entryability/EntryAbility.ets')).default,
-    state: load(path.join(source, 'TrayState.ets')).trayState };
+    state: load(path.join(source, 'TrayState.ets')).trayState,
+    settingsTabIndex: load(path.join(source, 'ConfigurationTabs.ets')).SETTINGS_TAB_INDEX };
 }
 
 test('only the launcher is exported', () => {
@@ -98,8 +99,23 @@ test('tray Settings switches to the Settings tab while a normal restore keeps th
   h.listeners.get('statusBarIconClick')();
   assert.equal(h.storage.get('clientTab'), 1);
   h.listeners.get('rightMenuClick')({ data: { menuCode: 'settings' } });
-  assert.equal(h.storage.get('clientTab'), 4);
+  assert.equal(h.storage.get('clientTab'), h.settingsTabIndex);
   assert.deepEqual(h.events, ['show', 'show']);
+});
+
+// This source check pins the mapping; it does not render the ArkUI tabs.
+test('the shared Settings index matches the Index default and tab order', () => {
+  const h = harness();
+  const index = fs.readFileSync(path.join(source, 'pages/Index.ets'), 'utf8');
+  const entry = fs.readFileSync(path.join(source, 'entryability/EntryAbility.ets'), 'utf8');
+  const labels = Array.from(index.matchAll(/\.tabBar\('([^']+)'\)/g), match => match[1]);
+  assert.equal(h.settingsTabIndex, 4);
+  assert.match(entry, /import \{ SETTINGS_TAB_INDEX \} from '\.\.\/ConfigurationTabs';/);
+  assert.match(entry, /AppStorage\.setOrCreate\('clientTab', SETTINGS_TAB_INDEX\);/);
+  assert.match(index, /import \{ SETTINGS_TAB_INDEX \} from '\.\.\/ConfigurationTabs';/);
+  assert.match(index, /@StorageLink\('clientTab'\)\s+tab: number = SETTINGS_TAB_INDEX;/);
+  assert.deepEqual(labels, ['Vocabulary', 'History', 'Notes & Tools', 'Model', 'Settings']);
+  assert.equal(labels[h.settingsTabIndex], 'Settings');
 });
 
 test('successful attachment retains tray icons and reuses the existing tray', async () => {

@@ -1,7 +1,9 @@
+import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
+
 @Entry
 @Component
 struct Index {
-  @StorageLink('clientTab') tab: number = 4;
+  @StorageLink('clientTab') tab: number = SETTINGS_TAB_INDEX;
 
   @Builder private unavailable(title: string, detail: string) {
     Column({ space: 14 }) {

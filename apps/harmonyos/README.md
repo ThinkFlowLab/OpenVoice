@@ -71,6 +71,28 @@ For simulated SDK failure-path checks, run from this directory:
 These checks cover ownership, error reporting and cleanup; device lifecycle
 behavior still requires the PC checks above.
 
+## Mode shortcuts
+
+[ModeHotkeys](entry/src/main/ets/Hotkeys.ets) registers left Alt+Space
+(Transcribe), left Alt+left Shift+Space (Translate) and left Ctrl+left Alt+Space
+(Agent), with repeat disabled. `register(onTrigger)` returns registration and
+conflict messages; `unregister()` cancels pending setup and removes owned
+callbacks, returning any cleanup errors for the caller to report and retry.
+Wait for pending registration to settle before registering again.
+
+The shell does not register these shortcuts yet. Session integration will supply
+the mode callback and call `unregister()` on exit; no keys are intercepted until
+`register()` is called. No additional permissions are required.
+
+Run the simulated-platform checks with the Studio-supplied Node and compiler
+(PowerShell, from this directory):
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-hotkeys.cjs $env:DEVECO_HOME
+```
+
+These checks do not verify actual cross-app delivery or platform repeat handling.
+
 ## Initial CPU runtime inputs
 
 [scripts/runtime-inputs.json](scripts/runtime-inputs.json) pins the previously

@@ -53,3 +53,11 @@ Pass the resulting library path to NativeVAD with ONNX Runtime on the loader pat
 
 Set `OPENVOICE_TEST_VAD_LIB` to a scorer built for the test machine to run
 the optional pytest comparison with the shared Silero implementation.
+
+## HarmonyOS mode shortcuts
+
+The client [ModeHotkeys](../../apps/harmonyos/entry/src/main/ets/Hotkeys.ets)
+provides the three fixed mode combinations, system-conflict reporting and
+callback cleanup. It does not start a voice session or register at app launch;
+the owning client must supply the action and unregister on exit. See the
+[usage and local checks](../../apps/harmonyos/README.md#mode-shortcuts).

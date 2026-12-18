@@ -61,3 +61,10 @@ provides the three fixed mode combinations, system-conflict reporting and
 callback cleanup. It does not start a voice session or register at app launch;
 the owning client must supply the action and unregister on exit. See the
 [usage and local checks](../../apps/harmonyos/README.md#mode-shortcuts).
+
+## HarmonyOS microphone permission
+
+The configuration window queries microphone access on foreground entry and offers
+a manual request through the public AbilityKit permission API. Granting access
+only updates permission state; it does not start audio or a Host session.
+See the [permission module and local checks](../../apps/harmonyos/README.md#microphone-permission).

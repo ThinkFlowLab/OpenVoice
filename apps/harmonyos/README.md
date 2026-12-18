@@ -1,7 +1,7 @@
 # OpenVoice for HarmonyOS PC
 
-This Stage application provides a system tray and one ArkUI window on a 2in1 PC. It requires
-no Host, models or device permissions.
+This Stage application provides a system tray and one ArkUI window on a 2in1 PC. It does not require
+a Host or models. Microphone access is requested only from the configuration window.
 
 On Windows with DevEco Studio and SDK 26.0.1, prepare the local profile
 in this directory before opening the project:
@@ -169,3 +169,26 @@ Run the simulated-platform checks from this directory:
 ```
 
 These tests do not establish actual authorization, caret insertion or focus behavior.
+
+## Microphone permission
+
+Settings > Permissions shows current microphone access and an Enable microphone
+button. Existing grants skip the system prompt. Permission is checked again when
+the window returns to the foreground, including after changes in system Settings.
+Denial, query failure and request failure are shown separately. A grant does not
+start recording; audio capture and background recording are separate changes.
+
+[MicrophonePermission](entry/src/main/ets/MicrophonePermission.ets) reuses the
+validated access-token check and user-request API. The manifest declares only
+MICROPHONE for EntryAbility with an in-use rationale. There is no automatic prompt
+at launch, background-task permission, input-injection request or session action.
+
+Run local simulated-platform checks from this directory:
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-microphone-permission.cjs $env:DEVECO_HOME
+```
+
+Device follow-up: deny, retry/allow, reopen the window with an existing grant,
+revoke access in system Settings, and restore the window to confirm status refresh.
+Actual system prompt/retry behavior must be checked on the target PC.

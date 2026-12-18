@@ -1,6 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { requestMicrophonePermission } from '../MicrophonePermission';
 import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
+import {
+  DEFAULT_TARGET_LANGUAGE,
+  TRANSLATION_OPTIONS,
+  findTargetLanguageIndex,
+  getTargetLanguageLabel,
+  saveTargetLanguage
+} from '../TranslationPreferences';
 
 @Entry
 @Component
@@ -9,6 +16,28 @@ struct Index {
   @StorageLink('microphonePermissionError') private microphoneError: string = '';
 
   @StorageLink('clientTab') tab: number = SETTINGS_TAB_INDEX;
+  @StorageProp('targetLanguage') @Watch('syncSelection') target: string = DEFAULT_TARGET_LANGUAGE;
+  @StorageLink('translationNotice') notice: string = '';
+  @State selectedIndex: number = findTargetLanguageIndex(DEFAULT_TARGET_LANGUAGE);
+  @State selectedLabel: ResourceStr = getTargetLanguageLabel(DEFAULT_TARGET_LANGUAGE);
+
+  aboutToAppear(): void {
+    this.syncSelection();
+  }
+
+  private syncSelection(): void {
+    this.selectedIndex = findTargetLanguageIndex(this.target);
+    this.selectedLabel = getTargetLanguageLabel(this.target);
+  }
+
+  private context(): common.UIAbilityContext {
+    return this.getUIContext().getHostContext() as common.UIAbilityContext;
+  }
+
+  private selectLanguage(index: number): void {
+    this.notice = saveTargetLanguage(this.context(), index);
+    this.syncSelection();
+  }
 
   private microphoneStatusLabel(): string {
     switch (this.microphoneStatus) {
@@ -46,13 +75,35 @@ struct Index {
     }.padding(24).width('100%').alignItems(HorizontalAlign.Start)
   }
 
+  @Builder private translationSettings() {
+    Column({ space: 8 }) {
+      Text('Translation').fontSize(18).fontWeight(FontWeight.Medium)
+      Text('Detect the source language automatically and translate into:')
+        .fontSize(14)
+      Select(TRANSLATION_OPTIONS)
+        .selected($$this.selectedIndex)
+        .value($$this.selectedLabel)
+        .onSelect((index: number) => { this.selectLanguage(index); })
+      Text('Saved for the next translation session. Live translation is not connected in this release yet.')
+        .fontSize(12)
+        .fontColor('#667085')
+      if (this.notice.length > 0) {
+        Text(this.notice)
+          .fontSize(13)
+          .fontColor('#B42318')
+          .width('100%')
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
   @Builder private settings() {
     Scroll() {
       Column({ space: 24 }) {
         this.section('Hotkeys', 'Global hotkeys are not available yet.')
         this.section('Transcribe', 'Speech transcription is not available yet.')
         this.section('Agent', 'Agent conversation is not available yet.')
-        this.section('Translation', 'Translation and target language selection are not available yet.')
+        this.translationSettings()
         this.section('Pause Detection', 'Pause and silence controls are not available yet.')
         Divider()
         this.section('Permissions', 'Microphone access is managed here. Input injection is not integrated yet.')

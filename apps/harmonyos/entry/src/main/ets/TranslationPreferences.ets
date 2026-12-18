@@ -12,6 +12,7 @@ export interface TranslationLanguage {
   label: string;
 }
 
+// Keep in sync with apps/macos/Sources/OpenVoice/LanguagePreset.swift.
 export const TRANSLATION_LANGUAGES: TranslationLanguage[] = [
   { code: 'en', label: 'English' },
   { code: 'zh', label: 'Chinese (Simplified)' },

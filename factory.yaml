@@ -1,0 +1,48 @@
+# Proposed workflow for #293. CI validates it. No executor is configured.
+schemaVersion: "0.2.0"
+name: OpenVoice
+codeForges: [github]
+repositories:
+  - {owner: ThinkFlowLab, name: OpenVoice}
+workerDefaults:
+  model: unconfigured
+  runner: linux
+blueprint:
+  worker: foreman
+  start: {to: triage}
+  stages:
+    triage:
+      worker: foreman
+      prompt: Read the issue and comments. Check ownership, milestone, labels and acceptance criteria.
+      to: spec
+    spec:
+      worker: foreman
+      prompt: Identify the affected subsystems, decisions, required checks and smallest reviewable change.
+      gates:
+        maintainer:
+          when: >-
+            The issue has bot-needs-human, or the proposal changes Local First or cloud egress,
+            the /v1/listen or docs/openapi.yaml contract, cross-host architecture or Labs boundaries.
+          prompt: Present risks and alternatives. Ask a maintainer to approve this exact scope or stop.
+          outputs: Approve or stop
+      to:
+        - {stage: end, when: The gate opened and approval was not explicit.}
+        - {stage: implement, when: Otherwise.}
+    implement:
+      worker: foreman
+      prompt: Branch from dev. Follow AGENTS.md and docs/code-standards.md. Keep later milestones behind Labs.
+      to: verify
+    verify:
+      worker: host-worker
+      prompt: Run applicable Linux checks from openvoice-verify and collect pass, fail and skip counts.
+      to:
+        - {stage: verify-mac, when: The change needs macOS checks.}
+        - {stage: review, when: Otherwise.}
+    verify-mac:
+      worker: macos-worker
+      prompt: Run the macOS checks in openvoice-verify. Separate live evidence from simulated tests.
+      to: review
+    review:
+      worker: reviewer
+      prompt: Review the diff and verification evidence. Report blockers and prepare a PR summary for dev.
+      to: end

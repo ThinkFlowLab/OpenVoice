@@ -1,0 +1,3 @@
+platform:
+  os: linux
+  linux: {dockerImage: "python:3.12-bookworm"}

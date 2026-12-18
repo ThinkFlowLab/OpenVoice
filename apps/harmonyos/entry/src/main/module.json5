@@ -8,6 +8,11 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "requestPermissions": [{
+      "name": "ohos.permission.MICROPHONE",
+      "reason": "$string:microphone_permission_reason",
+      "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+    }],
     "abilities": [
       {
         "name": "BootstrapAbility",

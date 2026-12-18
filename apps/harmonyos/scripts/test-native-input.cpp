@@ -1,4 +1,4 @@
-﻿// Compile on Linux with the public OHOS SDK include directory supplied via -idirafter.
+// Compile on Linux with the public OHOS SDK include directory supplied via -idirafter.
 // Include production code directly; only the N-API/InputKit boundary is simulated.
 #define __availability__(...)
 #include <cassert>

@@ -1,4 +1,5 @@
 import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
+import { refreshMicrophonePermission } from '../MicrophonePermission';
 import { UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { statusBarManager } from '@kit.DeskTopExtensionKit';
@@ -14,6 +15,10 @@ export default class EntryAbility extends UIAbility {
         void this.showConfiguration();
       }
     });
+  }
+
+  onForeground(): void {
+    this.refreshMicrophoneStatus();
   }
 
   onNewWant(want: Want): void {
@@ -43,9 +48,16 @@ export default class EntryAbility extends UIAbility {
   private async showConfiguration(): Promise<void> {
     try {
       await this.context.showAbility();
+      this.refreshMicrophoneStatus();
     } catch (error) {
       hilog.error(0, 'OpenVoice', 'Show configuration failed: %{public}s', describeTrayError(error as Error));
     }
+  }
+
+  private refreshMicrophoneStatus(): void {
+    void refreshMicrophonePermission(this.context).catch((error: Error) => {
+      hilog.error(0, 'OpenVoice', 'Microphone permission check failed: %{public}s', error.message);
+    });
   }
 
   private async hideConfiguration(): Promise<boolean> {

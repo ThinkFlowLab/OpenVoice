@@ -1,1 +1,4 @@
-{"string": [{"name": "module_desc", "value": "OpenVoice HarmonyOS PC"}]}
+{"string": [
+  {"name": "module_desc", "value": "OpenVoice HarmonyOS PC"},
+  {"name": "microphone_permission_reason", "value": "OpenVoice uses the microphone to transcribe your speech locally on this PC."}
+]}

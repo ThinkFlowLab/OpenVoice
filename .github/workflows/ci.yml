@@ -63,6 +63,10 @@ jobs:
           # Raise the limit here only for a reviewed, licensed model file.
           big=$(git ls-files -z | xargs -0 du -k | awk '$1 > 5120 {print $2 " (" $1 " KB)"}')
           if [ -n "$big" ]; then echo "::error::Files over 5 MB:"; echo "$big"; exit 1; fi
+      - name: No UTF-8 BOM in HarmonyOS text files
+        run: python3 apps/harmonyos/scripts/check_bom.py
+      - name: Test the HarmonyOS BOM checker
+        run: python3 apps/harmonyos/scripts/test_check_bom.py
       - name: Each bundled model has its licence and a NOTICE line
         run: |
           bad=0

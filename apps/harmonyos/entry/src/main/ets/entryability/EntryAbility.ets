@@ -59,6 +59,7 @@ export default class EntryAbility extends UIAbility {
       hilog.error(0, 'OpenVoice', 'Microphone permission check failed: %{public}s', error.message);
     });
   }
+
   private async hideConfiguration(): Promise<boolean> {
     try {
       await this.context.hideAbility();

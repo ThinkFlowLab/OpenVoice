@@ -1,4 +1,4 @@
-﻿// Exercise the actual permission module; AbilityKit calls are simulated.
+// Exercise the actual permission module; AbilityKit calls are simulated.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -93,6 +93,7 @@ test('restoring the configuration refreshes changed access without a foreground 
     '@kit.DeskTopExtensionKit': {},
     '@kit.PerformanceAnalysisKit': { hilog: { error: assert.fail } },
     '../MicrophonePermission': h.api,
+    '../ConfigurationTabs': { SETTINGS_TAB_INDEX: 4 },
     '../TrayState': {}
   };
   const entry = compile('entryability/EntryAbility.ets');
@@ -113,6 +114,53 @@ test('restoring the configuration refreshes changed access without a foreground 
     assert.equal(h.storage.get('microphonePermissionStatus'), expected);
   }
   assert.equal(h.calls.length, 0);
+});
+
+test('foreground refresh cannot overwrite an in-flight permission request or start a duplicate', async () => {
+  const h = harness();
+  let resolveStaleCheck, resolvePrompt, checks = 0;
+  const staleCheck = new Promise(resolve => { resolveStaleCheck = resolve; });
+  const prompt = new Promise(resolve => { resolvePrompt = resolve; });
+  h.manager.checkAccessToken = async () => ++checks === 1 ? staleCheck : -1;
+  const refresh = h.api.refreshMicrophonePermission(h.context);
+  await Promise.resolve();
+  h.manager.requestPermissionsFromUser = async (owner, permissions) => {
+    assert.equal(owner, h.context);
+    assert.deepEqual(Array.from(permissions), ['ohos.permission.MICROPHONE']);
+    h.calls.push(owner);
+    return prompt;
+  };
+  const request = h.api.requestMicrophonePermission(h.context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.storage.get('microphonePermissionStatus'), 'requesting');
+  assert.equal(h.calls.length, 1);
+  assert.equal(await h.api.refreshMicrophonePermission(h.context), false);
+  assert.equal(await h.api.requestMicrophonePermission(h.context), false);
+  assert.equal(h.storage.get('microphonePermissionStatus'), 'requesting');
+  assert.equal(h.calls.length, 1);
+  resolveStaleCheck(-1);
+  assert.equal(await refresh, false);
+  assert.equal(h.storage.get('microphonePermissionStatus'), 'requesting');
+  resolvePrompt({ authResults: [0] });
+  assert.equal(await request, true);
+  assert.equal(h.storage.get('microphonePermissionStatus'), 'granted');
+});
+
+// This source check verifies presentation copy; it does not render ArkUI.
+test('Settings Permissions maps internal microphone states to readable labels', () => {
+  const index = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/pages/Index.ets'), 'utf8');
+  const start = index.indexOf("this.section('Permissions'");
+  const end = index.indexOf("this.section('Language'", start);
+  assert.ok(start >= 0 && end > start);
+  const permissions = index.slice(start, end);
+  assert.match(index, /case 'granted': return 'Allowed';/);
+  assert.match(index, /case 'not-granted': return 'Not allowed';/);
+  assert.match(index, /case 'query-failed': return "Couldn't check microphone access";/);
+  assert.match(index, /case 'request-failed': return "Couldn't request microphone access";/);
+  assert.match(permissions, /Microphone access: ' \+ this\.microphoneStatusLabel\(\)/);
+  assert.match(permissions, /Button\('Enable microphone'\)/);
+  assert.match(permissions, /this\.microphoneError/);
+  assert.match(permissions, /Input injection is not integrated yet/);
 });
 
 test('the manifest requests only microphone access with a declared EntryAbility rationale', () => {

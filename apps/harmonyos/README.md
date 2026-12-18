@@ -172,7 +172,7 @@ These tests do not establish actual authorization, caret insertion or focus beha
 
 ## Microphone permission
 
-The configuration window shows current microphone access and an Enable microphone
+Settings > Permissions shows current microphone access and an Enable microphone
 button. Existing grants skip the system prompt. Permission is checked again when
 the window returns to the foreground, including after changes in system Settings.
 Denial, query failure and request failure are shown separately. A grant does not

@@ -21,6 +21,7 @@ struct Index {
       default: return 'Not checked';
     }
   }
+
   @Builder private unavailable(title: string, detail: string) {
     Column({ space: 14 }) {
       Text(title).fontSize(22).fontWeight(FontWeight.Medium)

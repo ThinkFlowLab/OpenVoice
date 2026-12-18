@@ -5,9 +5,11 @@ import { window } from '@kit.ArkUI';
 import { statusBarManager } from '@kit.DeskTopExtensionKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describeTrayError, trayState } from '../TrayState';
+import { initializeTargetLanguage } from '../TranslationPreferences';
 
 export default class EntryAbility extends UIAbility {
   onCreate(): void {
+    AppStorage.setOrCreate('translationNotice', initializeTargetLanguage(this.context));
     statusBarManager.on('statusBarIconClick', () => { void this.showConfiguration(); });
     statusBarManager.on('rightMenuClick', (event) => {
       if (event.data?.['menuCode'] === 'settings') {

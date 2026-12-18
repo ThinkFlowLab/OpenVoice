@@ -67,6 +67,7 @@ function harness(failAt, releaseFails = false) {
     vm.runInNewContext(`(function(require, module, exports) { ${js}\n})`, {
       AppStorage: { setOrCreate: (key, value) => storage.set(key, value) }
     })(name => {
+      if (name === '../TranslationPreferences') return { initializeTargetLanguage: () => '' };
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ets'));
       assert.ok(name in kits, name);
       return kits[name];

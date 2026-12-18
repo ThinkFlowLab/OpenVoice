@@ -4,6 +4,7 @@
 enum LanguagePreset {
     static let defaultCode = "en"
 
+    // Keep in sync with apps/harmonyos/entry/src/main/ets/TranslationPreferences.ets.
     @MainActor static var all: [(label: String, code: String)] {
         [
             (tr("English", "英语"), "en"),

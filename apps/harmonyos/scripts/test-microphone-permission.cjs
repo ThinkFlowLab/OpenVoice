@@ -94,6 +94,7 @@ test('restoring the configuration refreshes changed access without a foreground 
     '@kit.PerformanceAnalysisKit': { hilog: { error: assert.fail } },
     '../MicrophonePermission': h.api,
     '../ConfigurationTabs': { SETTINGS_TAB_INDEX: 4 },
+    '../TranslationPreferences': { initializeTargetLanguage: () => '' },
     '../TrayState': {}
   };
   const entry = compile('entryability/EntryAbility.ets');

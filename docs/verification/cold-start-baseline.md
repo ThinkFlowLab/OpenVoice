@@ -1,56 +1,93 @@
 # Cold-start baseline (#245)
 
-MacBook Air (Mac14,2), Apple M2, 16 GiB, macOS 27.2.1 (26B131), 2026-12-17.
-Models already downloaded (Qwen3-ASR-1.7B, Qwen3-4B-Instruct). Method:
-[`measure-cold-start.sh`](../../apps/macos/scripts/measure-cold-start.sh), five
-process-cold launches each. It quits everything, launches the app, times the
-host's `/v1/capabilities` and the speech server's `/v1/models` against the
-same clock, then sends one fixture utterance to `POST /v1/dictate` on the
-host directly.
+Release **macos-v0.1.256** (public DMG, sha256 `73d3cd66…a84bfa23`, full
+value in the JSON), default settings: Qwen3-ASR-1.7B on MLX, the fast speech
+model and Qwen3-4B-Instruct (4-bit) for clean-up, mode `polish`.
+Mac Studio (Mac15,14), Apple M3 Ultra, 28 cores, 96 GiB, macOS 27.2.1
+(26B131), 2026-12-18. Models already downloaded.
 
-| | identity | host ready (median) | speech model ready (median) | first dictation done: median (min–max) |
-|---|---|---:|---:|---:|
-| release | macos-v0.1.219 (vLLM) | 1.3 s | 38.7 s | **42.9 s** (32.5–49.4 s) |
-| candidate | `dev` @ `8841a96` (mlx-audio, #219+#248) | 0.8 s | 3.0 s | **4.2 s** (4.1–6.6 s) |
+Method: [`measure-cold-start.py`](../../apps/macos/scripts/measure-cold-start.py),
+ten launches per row. Each run stops every OpenVoice process and checks the
+service ports are free, launches the app, polls the host and each model
+server on the same monotonic clock, and sends a fixture utterance to the
+host's `POST /v1/dictate` as soon as the host and the speech server answer.
+A run counts only if the returned text matches the expected sentence;
+failures stay in the JSON in their slots. Memory is `phys_footprint` per
+process, grouped by role, sampled every 200 ms; idle is the median of five
+samples taken 30 s after the dictation.
 
-Median drops from 42.9 s to 4.2 s, a **90% reduction** — well past the 20%
-target in #215's December plan. #212 can close on this number.
+States:
+- **process-cold**: every OpenVoice process stopped; files may still be in
+  the OS cache.
+- **true-cold**: as above, plus `sudo purge` before each launch.
+- **kept-loaded**: the model servers kept running after quit ("keep models
+  loaded"); only the app and host start.
 
-Raw per-run numbers: [`cold-start-baseline.json`](cold-start-baseline.json).
+| | ok | first dictation: median (min–max) | first cleaned result | host ready | speech ready | fast speech ready | clean-up model ready | idle memory | peak memory |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| process-cold | 10/10 | **1.88 s** (1.80–1.95) | — | 0.62 s | 1.68 s | 3.87 s | 11.2 s | 10.3 GiB | 10.6 GiB |
+| true-cold | 9/10 ¹ | **3.77 s** (3.70–3.81) | — | 1.84 s | 3.54 s | 6.04 s | 14.3 s | 10.3 GiB | 10.6 GiB |
+| kept-loaded | 10/10 | **0.87 s** (0.86–0.88) | — | 0.59 s | 0.04 s | 0.04 s | 0.04 s | 10.3 GiB | 11.8 GiB |
+| process-cold, sentence needs clean-up ² | 10/10 | **1.91 s** (1.87–1.94) | 11.95 s (11.91–11.99) | 0.60 s | 1.68 s | 3.84 s | 11.3 s | 10.3 GiB | 11.3 GiB |
+| process-cold, `speed: fast` | 10/10 | **4.35 s** (3.93–5.07) | — | 0.60 s | 1.70 s | 3.85 s | 11.3 s | 10.3 GiB | 10.6 GiB |
 
-## What this does not cover yet
+¹ Run 1 overlapped another measurement on the same Mac and is excluded; its
+row is kept in the JSON, marked.
+² `say "Book me a meeting at 2 p.m. No, 3 p.m."`, expected
+"Book me a meeting at 3 p.m."; the request is repeated every 0.5 s once the
+clean-up model answers, until the text is correct.
 
-- **Real microphone input and OS paste.** This measures the host's
-  `/v1/dictate` endpoint directly, the same shortcut used in #245's earlier
-  comments, not the Swift client's actual audio capture and clipboard paste
-  into a focused app. A signed build with Microphone/Accessibility/Input
-  Monitoring already granted is needed to close that gap; ad hoc signing
-  resets those grants on every rebuild, which blocked it in this pass (see
-  `apps/macos/README.md`, "a stable local certificate").
-- **Memory (#245 item 4.3).** Early per-process RSS samples from this script
-  were inconsistent (post-dictation lower than idle for the app and host
-  processes, which isn't physically plausible for a few seconds of work) and
-  are not reported here. The sampling method needs another pass — likely
-  sampling a few times and taking a median, or checking for a pid-reuse race
-  during the speech servers' own subprocess spawns — before the numbers can
-  be trusted.
-- **The kept-loaded relaunch** (#219's "keep models loaded after quitting"),
-  which #215's plan asks to report separately from a true cold start. A
-  measurement run was started but not completed in this pass.
+Raw per-run numbers, including stage timings, per-role memory and CPU, and
+the returned text: [`cold-start-baseline.json`](cold-start-baseline.json).
+
+## Findings
+
+- **Process-cold to first dictation is 1.9 s; the disk adds 1.9 s more when
+  nothing is cached.** Variation within each state is under ±5%.
+- **Clean-up is silently skipped while its model loads.** The first result at
+  1.9 s is the raw transcript ("Book me a meeting at two p.m. No, three
+  p.m.") with the warning `polish_failed`; a cleaned result first arrives at
+  11.95 s, about 0.7 s after the clean-up model is ready. Nothing in the
+  result tells the user the text was not cleaned.
+- **`speed: fast` is slower at cold start** (4.35 s against 1.88 s), because
+  the first dictation waits for the fast speech model, which is ready at
+  3.85 s. Its speech step is quicker once loaded (median 145 ms of total
+  request time, against 197 ms).
+- **Kept-loaded is bounded by host start-up (0.6 s).** The first dictation
+  takes 278 ms against 197 ms process-cold, and peak memory is 1.2 GiB
+  higher, which suggests the host's own warm-up competes with it.
+- **Idle memory is 10.3 GiB in every state**: speech model 4.1 GiB, clean-up
+  model 4.4 GiB, fast speech model 1.8 GiB, app and host under 0.1 GiB.
+  All three model servers start at launch whatever the mode.
+- **Cold-start CPU is about 15 s** in total, 9.3 s of it the clean-up model.
+
+## What this does not cover
+
+- **Real microphone input and OS paste.** This calls the host's
+  `/v1/dictate` directly, not the Swift client's audio capture and paste
+  into a focused app.
+- **A 16 GiB Mac.** All numbers come from one Mac Studio; a smaller machine
+  will load more slowly and may swap with 10 GiB of models resident.
+- **Whether #212 can close.** This is a single-build baseline. The earlier
+  release-against-`dev` comparison was taken on a different machine with the
+  old shell script and is not repeated here.
+- **The vLLM runtime.**
 
 ## Reproducing
 
 ```sh
-# release: the current public Latest
-gh release download "$(gh api repos/ThinkFlowLab/OpenVoice/releases/latest -q .tag_name)" \
-    -R ThinkFlowLab/OpenVoice -p '*.dmg' -D release
+gh release download macos-v0.1.256 -R ThinkFlowLab/OpenVoice -p '*.dmg' -D release
+shasum -a 256 release/*.dmg
 hdiutil attach -nobrowse -readonly -mountpoint /tmp/ov-release release/*.dmg
 cp -R /tmp/ov-release/OpenVoice.app ./release.app
 hdiutil detach /tmp/ov-release
 
-# candidate: a local build of dev (needs uv: https://docs.astral.sh/uv/)
-OPENVOICE_WITH_HOST=1 OPENVOICE_WITH_RUNTIME=1 apps/macos/scripts/build-app.sh release
-
-apps/macos/scripts/measure-cold-start.sh ./release.app release 5
-apps/macos/scripts/measure-cold-start.sh apps/macos/.build/OpenVoice.app candidate 5
+S=apps/macos/scripts/measure-cold-start.py
+$S --build 0.1.256=./release.app --state process-cold --runs 10 --out out/process-cold
+sudo -v && $S --build 0.1.256=./release.app --state true-cold --runs 10 --out out/true-cold
+$S --build 0.1.256=./release.app --state kept-loaded --runs 10 --out out/kept-loaded
+$S --build 0.1.256=./release.app --state process-cold --runs 10 --until-correct \
+    --say "Book me a meeting at 2 p.m. No, 3 p.m." --expect "Book me a meeting at 3 p.m." \
+    --out out/cleanup
+$S --build 0.1.256=./release.app --state process-cold --runs 10 --speed fast --out out/speed-fast
 ```

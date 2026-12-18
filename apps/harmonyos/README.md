@@ -41,6 +41,22 @@ The bridge uses the public user-authorized NDK input APIs. Query results include
 both the API result and the current authorization status. Authorization changes
 reach ArkTS through a thread-safe callback, released when replaced or on exit.
 Ctrl+V releases the created key events and attempts to release Control after V.
+The current authorization callback records its owning N-API environment. Cleanup
+from another environment leaves it intact; replacement releases the old callback
+and transfers ownership under the same mutex.
+
+For the native ownership regression, use Linux (or WSL), a C++17 compiler and the
+installed OHOS SDK headers. From the repository root:
+
+```bash
+c++ -std=c++17 -pthread -Wno-attributes -idirafter "$OHOS_NATIVE_INCLUDE" \
+  apps/harmonyos/scripts/test-native-input.cpp -o /tmp/openvoice-test-native-input
+/tmp/openvoice-test-native-input
+```
+
+Set `OHOS_NATIVE_INCLUDE` to the SDK's `native/sysroot/usr/include` directory.
+The harness includes the production C++ file and simulates only N-API/InputKit;
+it verifies cleanup and replacement across two environments, not device behavior.
 
 The application window does not yet call these interfaces. Calling them requires
 a subsequent client integration; there are no test controls or clipboard writes
@@ -114,3 +130,35 @@ the application shell above does not yet use these dependencies.
 
 Run the offline checker tests with `python -m pytest -q scripts/test_runtime_inputs.py`
 from this directory (requires pytest).
+
+## Clipboard text insertion
+
+[TextInsertion](entry/src/main/ets/TextInsertion.ets) provides authorization query,
+request and refresh functions plus `insertTextToCurrentField(text, canInsert)`.
+Authorization requests keep a module-local pending flag, independent of UI storage.
+A second call or native AUTHORIZING state returns 3900005 without replacing a
+pending callback or reporting false success. Zero means an existing grant was
+reported immediately or a new native request was accepted. Callback status updates
+the UI directly; final status, request errors and exceptions release the pending
+request so the caller can retry. Query failures do not start a native request.
+It uses the existing native bridge and writes Unicode plain text with local-device
+clipboard sharing before sending Ctrl+V to the currently focused application.
+
+Authorization is checked before writing. Empty text, overlapping insertions and
+cancellation fail explicitly; cancellation is checked again after the asynchronous
+clipboard write. A failed or cancelled injection can leave the clipboard updated.
+The previous contents are overwritten and are not restored; the inserted text
+remains on the clipboard. The module does not read or clear clipboard contents
+and does not request READ_PASTEBOARD. Its owner must disclose replacement to users.
+
+The shell does not invoke this module yet. Later client integration supplies
+permission controls, status display and the session cancellation predicate.
+No fixed-text controls or automatic paste are added to this shell.
+
+Run the simulated-platform checks from this directory:
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-text-insertion.cjs $env:DEVECO_HOME
+```
+
+These tests do not establish actual authorization, caret insertion or focus behavior.

@@ -9,13 +9,15 @@ namespace {
 
 std::mutex authorizationMutex;
 napi_threadsafe_function authorizationCallback = nullptr;
+napi_env authorizationOwner = nullptr;
 
-void ClearAuthorizationCallback(void*)
+void ClearAuthorizationCallback(void* owner)
 {
     std::lock_guard<std::mutex> lock(authorizationMutex);
-    if (authorizationCallback) {
+    if (authorizationCallback && authorizationOwner == owner) {
         napi_release_threadsafe_function(authorizationCallback, napi_tsfn_abort);
         authorizationCallback = nullptr;
+        authorizationOwner = nullptr;
     }
 }
 
@@ -46,11 +48,15 @@ napi_value RequestInjectionAuthorization(napi_env env, napi_callback_info info)
         napi_throw_type_error(env, nullptr, "An authorization callback is required");
         return nullptr;
     }
-    ClearAuthorizationCallback(nullptr);
     napi_value name = nullptr;
     napi_create_string_utf8(env, "InputInjectionAuthorization", NAPI_AUTO_LENGTH, &name);
     {
         std::lock_guard<std::mutex> lock(authorizationMutex);
+        if (authorizationCallback) {
+            napi_release_threadsafe_function(authorizationCallback, napi_tsfn_abort);
+            authorizationCallback = nullptr;
+            authorizationOwner = nullptr;
+        }
         const napi_status result = napi_create_threadsafe_function(env, callback, nullptr, name, 0, 1,
             nullptr, nullptr, nullptr,
             [](napi_env callbackEnv, napi_value function, void*, void* data) {
@@ -67,6 +73,7 @@ napi_value RequestInjectionAuthorization(napi_env env, napi_callback_info info)
             napi_throw_error(env, nullptr, "Unable to create input authorization callback");
             return nullptr;
         }
+        authorizationOwner = env;
         napi_unref_threadsafe_function(env, authorizationCallback);
     }
     return Int32(env, OH_Input_RequestInjection(OnInjectionAuthorization));
@@ -123,7 +130,7 @@ napi_value InjectCtrlV(napi_env env, napi_callback_info info)
 
 napi_value Initialize(napi_env env, napi_value exports)
 {
-    napi_add_env_cleanup_hook(env, ClearAuthorizationCallback, nullptr);
+    napi_add_env_cleanup_hook(env, ClearAuthorizationCallback, env);
     const napi_property_descriptor properties[] = {
         { "requestInjectionAuthorization", nullptr, RequestInjectionAuthorization, nullptr, nullptr, nullptr,
           napi_default, nullptr },

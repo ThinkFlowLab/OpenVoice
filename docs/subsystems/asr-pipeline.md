@@ -55,3 +55,12 @@ The [native bridge](../../apps/harmonyos/entry/src/main/cpp/napi_init.cpp)
 exposes user authorization, authorization status and Ctrl+V to ArkTS.
 It is independent of recognition and is not yet connected to the PC shell UI.
 See the [client instructions](../../apps/harmonyos/README.md#native-input-injection-bridge).
+
+The [text insertion module](../../apps/harmonyos/entry/src/main/ets/TextInsertion.ets)
+queries authorization before replacing the local clipboard and sending Ctrl+V.
+It rejects overlapping requests and checks cancellation before and after writing.
+Clipboard replacement is an accepted initial-port limitation: previous contents
+are not read or restored, and the new text remains available for manual paste.
+The shell does not call this module yet; client integration owns user disclosure,
+permission UI and session cancellation. See the
+[usage and local checks](../../apps/harmonyos/README.md#clipboard-text-insertion).

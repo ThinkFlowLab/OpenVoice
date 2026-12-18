@@ -67,13 +67,15 @@ jobs:
         run: ./scripts/release.sh
 
       # Signed ad hoc here: the release key never reaches a job that runs third-party code (#299).
+      # Named by commit only, so a rerun of a failed sign job still finds it; a full rerun replaces it.
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenVoice-macos-unsigned-${{ env.COMMIT }}-${{ github.run_attempt }}
+          name: OpenVoice-macos-unsigned-${{ env.COMMIT }}
           path: apps/macos/.build/OpenVoice-${{ env.VERSION }}-arm64.dmg
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+          overwrite: true
 
   # A fresh runner that runs only our scripts and Apple's tools, never code from the app, signs it with
   # the release certificate. The key is in the release-signing environment, which needs a maintainer's
@@ -91,6 +93,8 @@ jobs:
     outputs:
       dmg_bytes: ${{ steps.collect.outputs.dmg_bytes }}
       signed: ${{ steps.sign.outputs.signed }}
+      # The name promotion looks for: this attempt's number.
+      artifact: OpenVoice-macos-${{ env.COMMIT }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,7 +107,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: OpenVoice-macos-unsigned-${{ env.COMMIT }}-${{ github.run_attempt }}
+          name: OpenVoice-macos-unsigned-${{ env.COMMIT }}
           path: ${{ runner.temp }}/unsigned
 
       - name: Copy the app off the disk image
@@ -154,7 +158,9 @@ jobs:
           compression-level: 0
 
   # The checks run the bundled Python, so they run here, without the key. A failure fails the run,
-  # and promotion takes only a successful run.
+  # and promotion takes only a successful run. Retry a failed verify with "Re-run all jobs": the
+  # artifact carries the sign job's attempt, and promotion wants the run's latest one. This job
+  # mustn't re-upload it under a new name, since it runs code from the app.
   verify:
     needs: [build, sign]
     runs-on: xcode-27
@@ -176,7 +182,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: OpenVoice-macos-${{ env.COMMIT }}-${{ github.run_attempt }}
+          name: ${{ needs.sign.outputs.artifact }}
           path: ${{ runner.temp }}/artifacts
 
       - name: Check the signed disk image

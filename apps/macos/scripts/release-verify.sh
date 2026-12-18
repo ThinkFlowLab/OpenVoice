@@ -50,12 +50,14 @@ if [ -n "${OPENVOICE_SIGN_CERT_SHA256:-}" ]; then
     codesign -d --extract-certificates="$CERTS/cert" "$APP" 2>/dev/null || true
     [ -f "$CERTS/cert0" ] || fail "the app is not signed with a certificate (ad hoc?)"
     LEAF="$(shasum -a 256 < "$CERTS/cert0" | cut -d' ' -f1)"
+    LEAF1="$(shasum -a 1 < "$CERTS/cert0" | cut -d' ' -f1)"
     rm -rf "$CERTS"
     [ "$LEAF" = "$(tr 'A-F' 'a-f' <<<"$OPENVOICE_SIGN_CERT_SHA256")" ] \
         || fail "signed with certificate $LEAF, expected $OPENVOICE_SIGN_CERT_SHA256"
-    REQ="$(codesign -d -r- "$APP" 2>&1)"
-    grep -q "^designated => identifier \"dev.openvoice.app\" and certificate " <<<"$REQ" \
-        || fail "the designated requirement doesn't name the certificate: $REQ"
+    # Exactly the bundle ID and this certificate: a cdhash term would tie grants to the binary again.
+    REQ="$(codesign -d -r- "$APP" 2>&1 | grep '^designated => ' || true)"
+    [ "$REQ" = "designated => identifier \"dev.openvoice.app\" and certificate leaf = H\"$LEAF1\"" ] \
+        || fail "the designated requirement isn't the bundle ID and the pinned certificate: $REQ"
 fi
 if grep -q "^Authority=Developer ID Application" <<<"$INFO"; then
     grep -q "flags=.*runtime" <<<"$INFO" || fail "a Developer ID build without the hardened runtime"

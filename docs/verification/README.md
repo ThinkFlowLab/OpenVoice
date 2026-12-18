@@ -13,7 +13,13 @@ evidence blocks publication. This is an operational rule with zero tolerance. Pr
    **only there**, a fine-grained token for the dedicated release identity scoped to this repo with
    Contents read/write and Workflows read/write. GitHub refuses to create the release tag at a main
    commit whose `.github/workflows/` files differ from dev's without the Workflows permission. Leave it unset until protections are in place. Never use a repo-wide fallback.
-3. Keep that workflow the sole release writer. No parallel API/UI edits, draft publication, manual
+3. Create the **release-signing** environment for the **dev and main branches only** (the candidate
+   workflow runs from dev on main's commit), require a designated maintainer reviewer and disable
+   admin bypass. Store `OPENVOICE_SIGN_P12` (the base64 of the `.p12`) and
+   `OPENVOICE_SIGN_P12_PASSWORD` **only there**. Its certificate must match
+   `apps/macos/signing/release-cert.sha256`; see the [macOS README](../../apps/macos/README.md#signing).
+   Only the candidate workflow's `sign` job reads them.
+4. Keep that workflow the sole release writer. No parallel API/UI edits, draft publication, manual
    tagging, legacy reruns or other writers. GitHub has no conditional publish against Latest. The shared
    concurrency group serializes promotions through the final check and publish. It cannot lock out
    admins or external credentials. If exclusivity cannot be guaranteed, keep the token unset.

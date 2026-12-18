@@ -102,7 +102,7 @@ jobs:
           ### Build
 
           - Built from $SHA by the macOS release workflow. The SHA-256 checksum is attached.
-          - Signed with the OpenVoice release certificate, SHA-256 $(cat apps/macos/signing/release-cert.sha256).
+          - Signed with the OpenVoice release certificate, SHA-256 $(git show "$SHA:apps/macos/signing/release-cert.sha256").
           - Native latency verified against $PREVIOUS (candidate run $RUN, attempt $ATTEMPT).
           NOTES
 

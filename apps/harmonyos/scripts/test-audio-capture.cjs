@@ -134,3 +134,187 @@ test('a stop error does not skip release and a failed release remains owned for 
   await h.capture.stop();
   assert.equal(resource.releases, 1);
 });
+
+test('stop gates PCM before cleanup, retains failed resources for retry, and gates a pending start', async () => {
+  const h = harness(), delivered = [];
+  await h.capture.start(buffer => delivered.push(buffer));
+  const resource = h.resources[0], readData = resource.listeners.get('readData');
+  const originalOff = resource.off, originalStop = resource.stop, originalRelease = resource.release;
+  const offCalls = [];
+  let failOff = true, failStop = true, failRelease = true;
+  resource.off = function(type, listener) {
+    offCalls.push(type);
+    if (type === 'readData' && failOff) { failOff = false; throw new Error('read listener detach failed'); }
+    return originalOff.call(this, type, listener);
+  };
+  resource.stop = async function() {
+    if (failStop) { failStop = false; throw new Error('stop failed'); }
+    return originalStop.call(this);
+  };
+  resource.release = async function() {
+    if (failRelease) { failRelease = false; throw new Error('release failed'); }
+    return originalRelease.call(this);
+  };
+
+  await assert.rejects(h.capture.shutdown(), /read listener detach failed/);
+  assert.deepEqual(offCalls, ['readData', 'stateChange', 'audioInterrupt']);
+  assert.equal(h.capture.isRecording, false);
+  readData(new ArrayBuffer(64));
+  assert.equal(delivered.length, 0);
+  resource.off = originalOff;
+  await h.capture.stop();
+  assert.equal(resource.releases, 1);
+  assert.equal(resource.listeners.size, 0);
+
+  const idle = harness();
+  await idle.capture.stop();
+  await idle.capture.start(() => {});
+  assert.equal(idle.capture.isRecording, true);
+  await idle.capture.stop();
+
+  const pending = harness(), gate = deferred();
+  let pendingResource;
+  const create = pending.api.createAudioCapturer;
+  pending.api.createAudioCapturer = async options => {
+    pendingResource = await create(options);
+    const start = pendingResource.start;
+    pendingResource.start = async function() { await gate.promise; return start.call(this); };
+    return pendingResource;
+  };
+  const pendingDelivered = [];
+  const starting = pending.capture.start(buffer => pendingDelivered.push(buffer));
+  await flush();
+  assert.ok(pendingResource);
+  const pendingRead = pendingResource.listeners.get('readData');
+  const stopping = pending.capture.stop();
+  assert.equal(pending.capture.isRecording, false);
+  pendingRead(new ArrayBuffer(64));
+  assert.equal(pendingDelivered.length, 0);
+  gate.resolve();
+  await starting;
+  await stopping;
+  assert.equal(pendingDelivered.length, 0);
+  assert.equal(pendingResource.releases, 1);
+});
+
+test('callbacks retained from an old capture cannot deliver PCM or interrupt the next capture', async () => {
+  const h = harness(), nextBuffers = [];
+  await h.capture.start(() => {});
+  const first = h.resources[0];
+  const oldRead = first.listeners.get('readData');
+  const oldState = first.listeners.get('stateChange');
+  const oldInterrupt = first.listeners.get('audioInterrupt');
+  await h.capture.stop();
+
+  await h.capture.start(buffer => nextBuffers.push(buffer));
+  const second = h.resources[1];
+  oldRead(new ArrayBuffer(64));
+  oldState(h.state.paused);
+  oldInterrupt({ eventType: 1, hintType: 2 });
+  await flush();
+
+  assert.equal(nextBuffers.length, 0);
+  assert.equal(second.releases, 0);
+  assert.equal(h.capture.isRecording, true);
+  second.listeners.get('readData')(new ArrayBuffer(32));
+  assert.equal(nextBuffers.length, 1);
+  await h.capture.stop();
+  assert.equal(second.releases, 1);
+});
+
+test('running interruption marks capture stopped before notifying and rejects reentrant start once', async () => {
+  const h = harness(), failures = [];
+  let retry;
+  await h.capture.start(() => {}, message => {
+    failures.push(message);
+    assert.equal(h.capture.isRecording, false);
+    retry = h.capture.start(() => {});
+  });
+  const resource = h.resources[0];
+  const interrupt = resource.listeners.get('audioInterrupt');
+  const stateChange = resource.listeners.get('stateChange');
+  interrupt({ eventType: 1, hintType: 2 });
+  interrupt({ eventType: 1, hintType: 3 });
+  stateChange(h.state.paused);
+
+  assert.ok(retry);
+  await assert.rejects(retry, /already changing state/);
+  await flush();
+  assert.equal(failures.length, 1);
+  assert.equal(h.capture.isRecording, false);
+  assert.equal(resource.releases, 1);
+});
+
+test('late interruption cleanup failure cannot stop the next capture', async () => {
+  const h = harness(), messages = [], retried = deferred();
+  const stop = h.capture.stop.bind(h.capture);
+  let staleStop;
+  await h.capture.start(() => {}, message => {
+    messages.push(message);
+    if (message.includes('cleanup failed')) staleStop = stop();
+  });
+  const first = h.resources[0], off = first.off;
+  first.off = function(type, listener) {
+    if (type === 'readData') throw new Error('detach failed');
+    return off.call(this, type, listener);
+  };
+  h.capture.stop = () => {
+    h.capture.stop = stop;
+    const cleanup = stop();
+    // Queue a retry at the cleanup boundary before the interruption's error handler.
+    void cleanup.catch(() => { retried.resolve(h.capture.start(() => {})); });
+    return cleanup;
+  };
+
+  first.listeners.get('audioInterrupt')({ eventType: 1, hintType: 2 });
+  await retried.promise;
+  await staleStop;
+  assert.equal(first.releases, 1);
+  assert.equal(h.resources[1].releases, 0);
+  assert.equal(h.capture.isRecording, true);
+  assert.equal(messages.length, 1);
+  await stop();
+});
+
+test('shutdown receives the pending interruption cleanup error without notifying the owner again', async () => {
+  const h = harness(), messages = [];
+  await h.capture.start(() => {}, message => messages.push(message));
+  const resource = h.resources[0], release = resource.release;
+  resource.release = async () => { throw new Error('release failed'); };
+
+  resource.listeners.get('audioInterrupt')({ eventType: 1, hintType: 2 });
+  await assert.rejects(h.capture.shutdown(), /release failed/);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /interrupted/);
+  resource.release = release;
+  await h.capture.stop();
+  assert.equal(resource.releases, 1);
+});
+
+test('startup PAUSED and MUTE interruptions reject start without calling onFailure', async () => {
+  for (const kind of ['paused', 'mute']) {
+    const h = harness(), failures = [];
+    const create = h.api.createAudioCapturer;
+    let resource;
+    h.api.createAudioCapturer = async options => {
+      resource = await create(options);
+      resource.start = async function() {
+        this.starts++;
+        if (kind === 'paused') {
+          this.state = h.state.paused;
+          this.listeners.get('stateChange')(h.state.paused);
+        } else {
+          this.state = h.state.running;
+          this.listeners.get('audioInterrupt')({ eventType: 1, hintType: 3 });
+        }
+      };
+      return resource;
+    };
+
+    await assert.rejects(h.capture.start(() => {}, message => failures.push(message)),
+      /Audio capture was interrupted during startup/);
+    assert.equal(failures.length, 0);
+    assert.equal(h.capture.isRecording, false);
+    assert.equal(resource.releases, 1);
+  }
+});

@@ -230,8 +230,12 @@ onFailure)`, `stop()`, `shutdown()` and `isRecording`. It uses AudioKit to captu
 start and keep its original callbacks; concurrent stops share cleanup. Shutdown
 prevents future starts and releases a capturer still being created.
 
-State/interrupt events notify the owner and stop capture. A failed release stays
-owned for another `stop()` attempt; a subsequent start cannot silently reuse it.
+A stop or shutdown request disables PCM delivery immediately, including while
+startup or cleanup is pending. A runtime interruption marks recording stopped
+before notifying the owner and starting cleanup. Startup interruptions are
+reported only by a rejected start() promise. Failed cleanup retains the capturer
+for a later stop() retry; start() cannot reuse it, and stale callbacks cannot
+affect a later capture.
 The owner handles rejected operations, displays UI state and calls shutdown on
 exit. PCM callbacks run directly from readData: consume the buffer synchronously
 or copy it before asynchronous use. Do not log audio or throw from callbacks.

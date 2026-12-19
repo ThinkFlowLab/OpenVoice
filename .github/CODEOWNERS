@@ -2,30 +2,29 @@
 # The last matching rule wins. Keep all owners for a path on the same line.
 * @xiaopyyy
 
+# Shared host, ASR, translation and MCP
+/host/ @TinaZhang66
+/plugins/ @TinaZhang66
+/docs/subsystems/ @TinaZhang66
+
 # Platform apps and platform-specific host code
 /apps/macos/ @TinaZhang66
 /apps/harmonyos/ @YunyiZhuAlex
 /host/harmonyos/ @YunyiZhuAlex
 
-# Shared host, voice sessions, translation and MCP
-/host/sessions/ @xiaopyyy
-/host/mcp_servers/ @xiaopyyy
-/plugins/ @xiaopyyy
-/docs/subsystems/ @xiaopyyy
-
 # Inference, evaluation and performance verification
-/host/workers/ @xiaopyyy
-/host/eval/ @xiaopyyy
-/docs/subsystems/model-workers.md @xiaopyyy
-/docs/verification/ @xiaopyyy
+/host/workers/ @xiaopyyy @TinaZhang66
+/host/eval/ @xiaopyyy @TinaZhang66
+/docs/subsystems/model-workers.md @xiaopyyy @TinaZhang66
+/docs/verification/ @xiaopyyy @TinaZhang66
 
 # Converse (planned). Add full-duplex implementation paths as they land.
-/docs/subsystems/full-duplex.md @xiaopyyy
-/docs/full-duplex-sequence*.svg @xiaopyyy
-/docs/cross-device-handoff.md @xiaopyyy
-/docs/subsystems/device-registry.md @xiaopyyy
-/docs/subsystems/paired-executor.md @xiaopyyy
-/host/devices/ @xiaopyyy
+/docs/subsystems/full-duplex.md @xiaopyyy @YunyiZhuAlex
+/docs/full-duplex-sequence*.svg @xiaopyyy @YunyiZhuAlex
+/docs/cross-device-handoff.md @xiaopyyy @YunyiZhuAlex
+/docs/subsystems/device-registry.md @xiaopyyy @YunyiZhuAlex
+/docs/subsystems/paired-executor.md @xiaopyyy @YunyiZhuAlex
+/host/devices/ @xiaopyyy @YunyiZhuAlex
 
 # Architecture, API and privacy boundaries
 /ARCHITECTURE.md @xiaopyyy
@@ -33,6 +32,8 @@
 /docs/openapi.yaml @xiaopyyy
 /host/router/ @xiaopyyy
 /host/cloud/ @xiaopyyy
+/docs/subsystems/cloud-provider.md @xiaopyyy
+/docs/subsystems/provider-router.md @xiaopyyy
 
 # CI, release tooling, agent instructions and this ownership map
 /.github/ @xiaopyyy

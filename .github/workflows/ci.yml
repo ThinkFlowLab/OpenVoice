@@ -76,21 +76,6 @@ jobs:
           done < <(git ls-files -z -- '*.onnx' '*.safetensors' '*.gguf' '*.bin')
           exit $bad
 
-      - uses: actions/checkout@v4
-        with:
-          repository: warpdotdev/open-factory-spec
-          ref: 131a6e04ef01c287967a0470a55a9cf48b05b907 # 0.2.0
-          path: .factory-spec
-          sparse-checkout: schemas
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Validate Open Factory definitions
-        run: |
-          python -m pip install pytest jsonschema==4.25.1 ruamel.yaml==0.18.16
-          FACTORY_SCHEMAS=.factory-spec/schemas python -m pytest -q .github/test_factory.py
-
   docs:
     runs-on: ubuntu-latest
     steps:
@@ -126,11 +111,12 @@ jobs:
           args: --offline --no-progress --include-fragments './**/*.md'
           fail: true
 
-  # Whether the macOS app changed: its build and tests need a Mac, so they run only then.
+  # Whether the macOS app or the Open Factory files changed; their jobs run only then.
   changes:
     runs-on: ubuntu-latest
     outputs:
       app: ${{ steps.diff.outputs.app }}
+      factory: ${{ steps.diff.outputs.factory }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -152,8 +138,9 @@ jobs:
           esac
           # No base to compare with (a new branch, or history rewritten): build the app.
           if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "No base commit to compare with; the app job runs"
+            echo "No base commit to compare with; the app and factory jobs run"
             echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "factory=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The app's sources, tests and package, and this workflow; not its README.
@@ -165,6 +152,38 @@ jobs:
             echo "The macOS app didn't change; the app job is skipped"
             echo "app=false" >> "$GITHUB_OUTPUT"
           fi
+          changed="$(git diff --name-only "$base" HEAD -- factory.yaml runners workers .github/test_factory.py .github/factory-requirements.txt .github/workflows/ci.yml)"
+          if [[ -n "$changed" ]]; then
+            echo "$changed"
+            echo "factory=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "factory=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Validates the proposed Open Factory files (D-011) against the pinned spec. Not a required check: it needs
+  # GitHub and PyPI, and runs only when those files change.
+  factory:
+    needs: changes
+    if: needs.changes.outputs.factory == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: warpdotdev/open-factory-spec
+          ref: 131a6e04ef01c287967a0470a55a9cf48b05b907 # 0.2.0
+          path: .factory-spec
+          sparse-checkout: schemas
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Open Factory definitions
+        run: |
+          python -m pip install -r .github/factory-requirements.txt
+          FACTORY_SCHEMAS=.factory-spec/schemas python -m pytest -q .github/test_factory.py
 
   # Builds the macOS app and runs its tests (about 2 minutes). The disk image is built only for a release
   # (macos-candidate.yml): it takes about 30 minutes.

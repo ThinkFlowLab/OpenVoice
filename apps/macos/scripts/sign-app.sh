@@ -30,7 +30,10 @@ echo "==> codesign --sign \"$IDENTITY\" --identifier $BUNDLE_ID"
 # covers the files inside it, and codesign --deep doesn't reach Resources.
 find "$APP/Contents/Resources" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) -print0 |
     while IFS= read -r -d '' f; do
-        if file -b "$f" | grep -q Mach-O; then codesign "${SIGN[@]}" "$f" 2>/dev/null; fi
+        if file -b "$f" | grep -q Mach-O; then
+            # Quiet on success ("replacing existing signature" for each file); the reason on failure.
+            out="$(codesign "${SIGN[@]}" "$f" 2>&1)" || { echo "codesign failed on $f: $out" >&2; exit 1; }
+        fi
     done
 if [ "${OPENVOICE_HARDENED:-0}" = 1 ]; then
     SIGN+=(--entitlements "$ENTITLEMENTS")

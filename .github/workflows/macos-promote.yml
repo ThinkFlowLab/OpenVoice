@@ -96,12 +96,13 @@ jobs:
 
           ### Known limits
 
-          - Signed ad hoc: macOS asks for the permissions again after each update.
+          - Updating from 0.1.256 or earlier, which were signed ad hoc, asks for the permissions once more. Later updates keep them.
           $known
 
           ### Build
 
           - Built from $SHA by the macOS release workflow. The SHA-256 checksum is attached.
+          - Signed with the OpenVoice release certificate, SHA-256 $(git show "$SHA:apps/macos/signing/release-cert.sha256").
           - Native latency verified against $PREVIOUS (candidate run $RUN, attempt $ATTEMPT).
           NOTES
 

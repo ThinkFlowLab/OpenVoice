@@ -346,7 +346,10 @@ one. With a Developer ID and `OPENVOICE_NOTARY_PROFILE`, a `notarytool`
 keychain profile, the app gets the hardened runtime and the disk image is
 notarized and stapled.
 
-GitHub builds a candidate after CI passes on main or on manual dispatch. The run summary
+GitHub builds a candidate after CI passes on main or on manual dispatch. The build job signs
+ad hoc; a separate `sign` job, which waits for a maintainer's approval in the `release-signing`
+environment, signs it with the release certificate (below), and a `verify` job checks the result
+without the key. The run summary
 compares DMG size with Latest. Follow the [release procedure](../../docs/verification/README.md)
 to measure the artifact and promote it from dev. Only the protected job can publish.
 Every release lists the open issues labelled `known-limit` under Known
@@ -366,3 +369,15 @@ Create a Certificate…, type Code Signing) and build with it:
 ```bash
 OPENVOICE_SIGN_IDENTITY="OpenVoice Dev" ./scripts/build-app.sh
 ```
+
+Releases are signed with one self-signed certificate, `OpenVoice Release Signing`,
+valid until 2046 (#299). Its SHA-256 is pinned in
+[`signing/release-cert.sha256`](signing/release-cert.sha256), and
+`release-verify.sh` fails a release signed with anything else when
+`OPENVOICE_SIGN_CERT_SHA256` is set. The key and its password are the
+`OPENVOICE_SIGN_P12` and `OPENVOICE_SIGN_P12_PASSWORD` secrets of the
+`release-signing` environment, which only the candidate workflow's `sign` job
+reads. That job runs only `.github/release/sign.sh` and Apple's tools, never
+code from the app, and deletes its temporary keychain when done. A new
+certificate means every user grants the permissions once more, so replace it
+only if the key is lost or leaked. A fork without the secrets still signs ad hoc.

@@ -1,0 +1,42 @@
+# First version. Update this map as modules move and new maintainers take ownership.
+# The last matching rule wins. Keep all owners for a path on the same line.
+* @xiaopyyy
+
+# Shared host, ASR, translation and MCP
+/host/ @TinaZhang66 @YunyiZhuAlex
+/plugins/ @TinaZhang66 @YunyiZhuAlex
+/docs/subsystems/ @TinaZhang66 @YunyiZhuAlex
+
+# Platform apps and platform-specific host code
+/apps/macos/ @TinaZhang66
+/apps/harmonyos/ @YunyiZhuAlex
+/host/harmonyos/ @YunyiZhuAlex
+
+# Inference, evaluation and performance verification
+/host/workers/ @xiaopyyy @TinaZhang66
+/host/eval/ @xiaopyyy @TinaZhang66
+/docs/subsystems/model-workers.md @xiaopyyy @TinaZhang66
+/docs/verification/ @xiaopyyy @TinaZhang66
+
+# Converse (planned). Add full-duplex implementation paths as they land.
+/docs/subsystems/full-duplex.md @xiaopyyy @YunyiZhuAlex
+/docs/full-duplex-sequence*.svg @xiaopyyy @YunyiZhuAlex
+/docs/cross-device-handoff.md @xiaopyyy @YunyiZhuAlex
+/docs/subsystems/device-registry.md @xiaopyyy @YunyiZhuAlex
+/docs/subsystems/paired-executor.md @xiaopyyy @YunyiZhuAlex
+/host/devices/ @xiaopyyy @YunyiZhuAlex
+
+# Architecture, API and privacy boundaries
+/ARCHITECTURE.md @xiaopyyy
+/docs/decisions/ @xiaopyyy
+/docs/openapi.yaml @xiaopyyy
+/host/router/ @xiaopyyy
+/host/cloud/ @xiaopyyy
+/docs/subsystems/cloud-provider.md @xiaopyyy
+/docs/subsystems/provider-router.md @xiaopyyy
+
+# CI, release tooling, agent instructions and this ownership map
+/.github/ @xiaopyyy
+/.agents/ @xiaopyyy
+/AGENTS.md @xiaopyyy
+/apps/macos/scripts/ @TinaZhang66 @xiaopyyy

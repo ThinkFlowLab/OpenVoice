@@ -1,0 +1,5 @@
+# Default reviewer for every path, including this file.
+* @xiaopyyy
+
+# Add platform rules below when their maintainers have write access.
+# The last matching rule wins. List all owners for a path on the same line.

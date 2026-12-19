@@ -1,5 +1,41 @@
-# Default reviewer for every path, including this file.
+# First version. Update this map as modules move and new maintainers take ownership.
+# The last matching rule wins. Keep all owners for a path on the same line.
 * @xiaopyyy
 
-# Add platform rules below when their maintainers have write access.
-# The last matching rule wins. List all owners for a path on the same line.
+# Platform apps and platform-specific host code
+/apps/macos/ @TinaZhang66
+/apps/harmonyos/ @YunyiZhuAlex
+/host/harmonyos/ @YunyiZhuAlex
+
+# Shared host, voice sessions, translation and MCP
+/host/sessions/ @xiaopyyy
+/host/mcp_servers/ @xiaopyyy
+/plugins/ @xiaopyyy
+/docs/subsystems/ @xiaopyyy
+
+# Inference, evaluation and performance verification
+/host/workers/ @xiaopyyy
+/host/eval/ @xiaopyyy
+/docs/subsystems/model-workers.md @xiaopyyy
+/docs/verification/ @xiaopyyy
+
+# Converse (planned). Add full-duplex implementation paths as they land.
+/docs/subsystems/full-duplex.md @xiaopyyy
+/docs/full-duplex-sequence*.svg @xiaopyyy
+/docs/cross-device-handoff.md @xiaopyyy
+/docs/subsystems/device-registry.md @xiaopyyy
+/docs/subsystems/paired-executor.md @xiaopyyy
+/host/devices/ @xiaopyyy
+
+# Architecture, API and privacy boundaries
+/ARCHITECTURE.md @xiaopyyy
+/docs/decisions/ @xiaopyyy
+/docs/openapi.yaml @xiaopyyy
+/host/router/ @xiaopyyy
+/host/cloud/ @xiaopyyy
+
+# CI, release tooling, agent instructions and this ownership map
+/.github/ @xiaopyyy
+/.agents/ @xiaopyyy
+/AGENTS.md @xiaopyyy
+/apps/macos/scripts/ @TinaZhang66 @xiaopyyy

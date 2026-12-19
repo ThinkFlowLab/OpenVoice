@@ -16,6 +16,7 @@ the decision was made (an issue, a PR or a review) so the discussion can be read
 | [D-008](D-008-site-rebuild-after-release.md) | The release workflow starts the site rebuild on `main` | 2026-12-15 |
 | [D-009](D-009-ask-before-acting.md) | A tool that changes anything runs only after the user says yes | 2026-12-07 |
 | [D-010](D-010-native-gate.md) | Measure both dictation medians before publication | 2026-12-16 |
+| [D-011](D-011-open-factory.md) | Proposed Open Factory workflow description | Pending |
 
 ## Adding a record
 

@@ -25,6 +25,7 @@ you don't have is reported as blocked, never as passed.
 | macOS app | `swift build` and `swift test` in `apps/macos`; `scripts/build-app.sh` for a runnable app | pass counts; then the dictation check below |
 | Bundle, runtime, release scripts | `scripts/release.sh`, then `scripts/release-verify.sh <dmg>`, or a by-hand `macos-candidate` run on the branch | `release-verify` line, DMG bytes against the latest release (a `macos-candidate` run gives both) |
 | Site | `node --test site/build.test.mjs` | pass count |
+| Open Factory (`factory.yaml`, `workers/`, `runners/` or validation changes) | Clone the spec at the revision in [CI](../../../.github/workflows/ci.yml), `pip install -r .github/factory-requirements.txt`, then `FACTORY_SCHEMAS=/path/to/open-factory-spec/schemas python -m pytest -q .github/test_factory.py` | spec commit and test counts |
 | Docs, `README.md`, `AGENTS.md`, `openapi.yaml` | `pipx run openapi-spec-validator docs/openapi.yaml`; `README.md` and `README.zh-CN.md` in the same PR; `wc -c < AGENTS.md` at most 4096; links: `lychee --offline --include-fragments './**/*.md'` | each result |
 | New files, models, assets | no audio files, nothing over 5 MB, a `LICENSE` and a `NOTICE` line for each bundled model (the `repo-rules` job in `.github/workflows/ci.yml`) | file list and sizes |
 

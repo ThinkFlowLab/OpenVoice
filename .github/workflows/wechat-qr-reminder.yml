@@ -1,0 +1,55 @@
+# The developer WeChat group QR code (docs/assets/openvoice-dev-group-wechat-qr.png) expires 7 days after it is
+# generated (#309). Once a day this checks when the image last changed on dev. When it is 6 or more days old, it
+# comments on #309 asking a maintainer to replace it. It comments once per image: a reminder newer than the image's
+# last commit is enough.
+name: WeChat QR reminder
+
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  remind:
+    # Forks have neither the issue nor a reason to be reminded.
+    if: github.repository == 'ThinkFlowLab/OpenVoice'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      ISSUE: "309"
+      QR: docs/assets/openvoice-dev-group-wechat-qr.png
+      MAX_AGE_DAYS: "6"
+    steps:
+      - name: Comment on the issue when the QR code is about to expire
+        run: |
+          updated=$(gh api "repos/$REPO/commits?path=$QR&sha=dev&per_page=1" --jq '.[0].commit.committer.date')
+          if [ -z "$updated" ]; then
+            echo "::warning::No commit found for $QR on dev"
+            exit 0
+          fi
+          age=$(( ($(date -u +%s) - $(date -u -d "$updated" +%s)) / 86400 ))
+          echo "$QR last changed $updated, $age days ago"
+          if [ "$age" -lt "$MAX_AGE_DAYS" ]; then
+            exit 0
+          fi
+          last=$(gh api --paginate "repos/$REPO/issues/$ISSUE/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .created_at' | tail -n 1)
+          # Both are UTC ISO 8601 times, so they compare as strings.
+          if [ -n "$last" ] && [[ "$last" > "$updated" ]]; then
+            echo "Already reminded at $last"
+            exit 0
+          fi
+          gh issue comment "$ISSUE" --repo "$REPO" --body-file - <<EOF
+          The developer WeChat group QR code was last updated $age days ago ($updated) and expires 7 days after it was generated.
+
+          To update it:
+          1. Generate a new group QR code in WeChat.
+          2. Replace \`$QR\` with it (PNG, same path).
+          3. Change the "valid until" date under the image in both \`README.md\` and \`README.zh-CN.md\`.
+          4. Open a pull request to \`dev\`.
+          EOF

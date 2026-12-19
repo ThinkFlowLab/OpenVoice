@@ -234,6 +234,9 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
   <img src="docs/assets/openvoice-dev-group-wechat-qr.png" alt="OpenVoice 开发者交流群微信二维码" width="280">
 </p>
 
+<p align="center"><sub>二维码有效期至 2026 年 12 月 25 日。如已过期，请在
+<a href="https://github.com/ThinkFlowLab/OpenVoice/issues">Issues</a> 中索取新的二维码。</sub></p>
+
 如果 OpenVoice 对你有帮助，欢迎在 GitHub 上[点个 Star](https://github.com/ThinkFlowLab/OpenVoice)。
 
 ## 参与贡献

@@ -311,6 +311,9 @@ development. Questions and ideas are also welcome in
   <img src="docs/assets/openvoice-dev-group-wechat-qr.png" alt="QR code for the OpenVoice developer WeChat group" width="280">
 </p>
 
+<p align="center"><sub>The QR code is valid until December 25, 2026. If it has expired, ask in
+<a href="https://github.com/ThinkFlowLab/OpenVoice/issues">Issues</a> for a new one.</sub></p>
+
 If OpenVoice is useful to you, [star it on GitHub](https://github.com/ThinkFlowLab/OpenVoice).
 
 ## Contributing

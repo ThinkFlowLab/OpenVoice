@@ -65,6 +65,7 @@ Agents read `AGENTS.md` in every session and the docs when they need them, so ev
 | Links between repository files resolve | `docs` | `ci.yml` (lychee, offline) |
 | `AGENTS.md` stays under 4 KB | `docs` | `ci.yml` |
 | No recordings, no file over 5 MB, every bundled model licensed and in `NOTICE` | `repo-rules` | `ci.yml` |
+| Open Factory definitions match the pinned 0.2.0 schemas and the blueprint references valid workers, runners and stages (not required; runs when they change) | `factory` | [CI](../.github/workflows/ci.yml), [factory tests](../.github/test_factory.py) |
 | The macOS app builds and its tests pass, when it changed | `app` | `ci.yml` |
 
 A rule that can become a check belongs in this table, not in prose.

@@ -3,9 +3,9 @@
 * @xiaopyyy
 
 # Shared host, ASR, translation and MCP
-/host/ @TinaZhang66
-/plugins/ @TinaZhang66
-/docs/subsystems/ @TinaZhang66
+/host/ @TinaZhang66 @YunyiZhuAlex
+/plugins/ @TinaZhang66 @YunyiZhuAlex
+/docs/subsystems/ @TinaZhang66 @YunyiZhuAlex
 
 # Platform apps and platform-specific host code
 /apps/macos/ @TinaZhang66

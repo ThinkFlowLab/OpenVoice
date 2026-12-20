@@ -35,36 +35,57 @@ struct Conv {
 
 impl Conv {
     // Kernel 3 with one zero on each side, as every encoder layer uses.
+    // Each output step gathers its inputs once, in the weights' [input][tap]
+    // order and zero-padded, so every output channel is one contiguous dot
+    // product the compiler can vectorize.
     fn forward(&self, x: &[f32], len: usize) -> (Vec<f32>, usize) {
         let out_len = (len + 2 - 3) / self.stride + 1;
+        let width = self.inputs * 3;
+        let mut column = vec![0.0; width];
         let mut y = vec![0.0; self.outputs * out_len];
-        for o in 0..self.outputs {
-            for t in 0..out_len {
-                let mut sum = self.bias[o];
-                for i in 0..self.inputs {
-                    let w = &self.weight[(o * self.inputs + i) * 3..][..3];
-                    let row = &x[i * len..][..len];
-                    for (k, &wk) in w.iter().enumerate() {
-                        if let Some(&v) = (t * self.stride + k)
-                            .checked_sub(1)
-                            .and_then(|p| row.get(p))
-                        {
-                            sum += wk * v;
-                        }
-                    }
+        for t in 0..out_len {
+            for (i, taps) in column.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let row = &x[i * len..][..len];
+                for (k, tap) in taps.iter_mut().enumerate() {
+                    *tap = (t * self.stride + k)
+                        .checked_sub(1)
+                        .and_then(|p| row.get(p))
+                        .copied()
+                        .unwrap_or(0.0);
                 }
-                y[o * out_len + t] = sum.max(0.0);
+            }
+            for (o, weights) in self.weight.chunks_exact(width).enumerate() {
+                y[o * out_len + t] = (self.bias[o] + dot(weights, &column)).max(0.0);
             }
         }
         (y, out_len)
     }
 }
 
+/// A dot product in 16 independent lanes. Rust keeps floating-point sums in
+/// order, so a plain `sum()` stays scalar; separate lanes let the compiler
+/// use SIMD (NEON on Apple silicon, SSE on x86-64). The order of additions
+/// differs from onnxruntime's, within the parity tests' 1e-4.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    const LANES: usize = 16;
+    let (a_chunks, a_rest) = a.as_chunks::<LANES>();
+    let (b_chunks, b_rest) = b.as_chunks::<LANES>();
+    let mut lanes = [0.0f32; LANES];
+    for (x, y) in a_chunks.iter().zip(b_chunks) {
+        for l in 0..LANES {
+            lanes[l] += x[l] * y[l];
+        }
+    }
+    let rest: f32 = a_rest.iter().zip(b_rest).map(|(x, y)| x * y).sum();
+    lanes.iter().sum::<f32>() + rest
+}
+
 struct Weights {
     basis: Vec<f32>,
     encoder: [Conv; 4],
-    w_ih: Vec<f32>,
-    w_hh: Vec<f32>,
+    // Each gate row is its input weights then its hidden weights, so one
+    // dot product with [input, h] computes both.
+    w_gates: Vec<f32>,
     bias: Vec<f32>,
     out_weight: Vec<f32>,
     out_bias: f32,
@@ -112,8 +133,13 @@ impl Weights {
         Some(Self {
             basis,
             encoder,
-            w_ih,
-            w_hh,
+            w_gates: w_ih
+                .as_chunks::<HIDDEN>()
+                .0
+                .iter()
+                .zip(w_hh.as_chunks::<HIDDEN>().0)
+                .flat_map(|(ih, hh)| ih.iter().chain(hh).copied())
+                .collect(),
             bias: b_ih.iter().zip(&b_hh).map(|(a, b)| a + b).collect(),
             out_weight,
             out_bias,
@@ -155,12 +181,9 @@ impl Silero {
         let mut spectrum = vec![0.0f32; BINS * FRAMES];
         for f in 0..FRAMES {
             let frame = &x[f * HOP..][..WINDOW];
-            let dot = |row: usize| -> f32 {
-                let basis = &w.basis[row * WINDOW..][..WINDOW];
-                basis.iter().zip(frame).map(|(a, b)| a * b).sum()
-            };
+            let row = |r: usize| dot(&w.basis[r * WINDOW..][..WINDOW], frame);
             for b in 0..BINS {
-                let (re, im) = (dot(b), dot(BINS + b));
+                let (re, im) = (row(b), row(BINS + b));
                 spectrum[b * FRAMES + f] = (re * re + im * im).sqrt();
             }
         }
@@ -169,14 +192,18 @@ impl Silero {
             (features, len) = conv.forward(&features, len);
         }
         // The graph keeps the first time step of the last layer.
-        let input: Vec<f32> = (0..HIDDEN).map(|i| features[i * len]).collect();
+        let mut joined = [0.0f32; 2 * HIDDEN];
+        for (i, v) in joined[..HIDDEN].iter_mut().enumerate() {
+            *v = features[i * len];
+        }
+        joined[HIDDEN..].copy_from_slice(&self.h);
 
         let mut gates = w.bias.clone();
-        for (j, gate) in gates.iter_mut().enumerate() {
-            let ih = &w.w_ih[j * HIDDEN..][..HIDDEN];
-            let hh = &w.w_hh[j * HIDDEN..][..HIDDEN];
-            *gate += ih.iter().zip(&input).map(|(a, b)| a * b).sum::<f32>()
-                + hh.iter().zip(&self.h).map(|(a, b)| a * b).sum::<f32>();
+        for (gate, weights) in gates
+            .iter_mut()
+            .zip(w.w_gates.as_chunks::<{ 2 * HIDDEN }>().0)
+        {
+            *gate += dot(weights, &joined);
         }
         let mut logit = w.out_bias;
         for k in 0..HIDDEN {
@@ -340,6 +367,52 @@ pub(super) mod tests {
         let (mut a, mut b) = (Silero::new(), Silero::new());
         assert_eq!(a.probability(tail), b.probability(&padded));
         assert_eq!((a.h, a.c, a.context), (b.h, b.c, b.context));
+    }
+
+    // Speed in a release build: `cargo test --release --bins -- --ignored
+    // --nocapture silero_speed`. onnxruntime 1.32 on one thread took 54 us
+    // per chunk on an M6 (host/sessions/vad.py's settings).
+    #[test]
+    #[ignore]
+    fn silero_speed() {
+        let input = signal(16);
+        let mut vad = Silero::new();
+        let mut best = f64::MAX;
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            for _ in 0..125 {
+                for chunk in input.chunks(2 * SAMPLES) {
+                    std::hint::black_box(vad.probability(std::hint::black_box(chunk)));
+                }
+            }
+            best = best.min(start.elapsed().as_secs_f64() * 1e6 / 2000.0);
+        }
+        println!("silero: {best:.1} us per chunk (best of 5 x 2,000 chunks)");
+    }
+
+    // Parity with onnxruntime on real speech: SILERO_PCM is 16 kHz PCM16 and
+    // SILERO_REF a JSON list of host/sessions/vad.py's probabilities for it.
+    #[test]
+    #[ignore]
+    fn silero_parity() {
+        let pcm = std::fs::read(std::env::var("SILERO_PCM").unwrap()).unwrap();
+        let reference: Vec<f32> = std::env::var("SILERO_REF")
+            .unwrap()
+            .trim_matches(['[', ']', '\n'])
+            .split(',')
+            .map(|v| v.trim().parse().unwrap())
+            .collect();
+        let mut vad = Silero::new();
+        let worst = pcm
+            .chunks(2 * SAMPLES)
+            .zip(&reference)
+            .map(|(chunk, r)| (vad.probability(chunk) - r).abs())
+            .fold(0.0f32, f32::max);
+        println!(
+            "silero: worst difference {worst:e} over {} chunks",
+            reference.len()
+        );
+        assert!(worst < 1e-4);
     }
 
     #[test]

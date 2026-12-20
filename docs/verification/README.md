@@ -130,3 +130,7 @@ automatic candidate after dev has moved on, as long as `macos-candidate.yml` is 
 at the run's commit. If it changed, fast-forward main to dev, let CI build a new candidate and
 remeasure. If site deployment
 fails after publication, rerun only the site workflow on main.
+
+---
+
+[Non-normative benchmark draft for #266/#265](benchmark-draft-v0.2.1/benchmark-v0.2.1.md) — planning only. No profile is runnable. This draft grants no acceptance or release approval and leaves D-010 unchanged.

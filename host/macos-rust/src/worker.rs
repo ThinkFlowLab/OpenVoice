@@ -123,11 +123,27 @@ impl Worker {
             .text("model", "experimental-stub")
             .part("file", file);
         let data = response_json(self.client.post(&self.endpoint).multipart(form)).await?;
-        let text = data["text"].as_str().ok_or(FAILED)?;
-        let language = data["language"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.len() <= 32)
-            .ok_or(FAILED)?;
+        let mut text = data["text"].as_str().ok_or(FAILED)?;
+        // As Python: real servers (llama-server, vLLM) send no `language`.
+        // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
+        // language is unknown ("auto") rather than a failed recognition.
+        let mut language = "auto";
+        if let Some((prefix, rest)) = text.split_once("<asr_text>")
+            && let Some(name) = prefix.strip_prefix("language ")
+        {
+            text = rest.trim();
+            language = match name.trim() {
+                "English" => "en",
+                "Chinese" => "zh",
+                _ => language,
+            };
+        }
+        if let Some(given) = data["language"].as_str() {
+            if given.is_empty() || given.len() > 32 {
+                return Err(FAILED);
+            }
+            language = given;
+        }
         Ok((text.into(), language.into()))
     }
     pub fn can_polish(&self) -> bool {

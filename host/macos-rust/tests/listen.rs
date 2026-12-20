@@ -440,6 +440,44 @@ fn silence_short_press_pauses_and_exact_span_cap() {
     );
 }
 
+// Real servers (llama-server, vLLM) send no `language`, and Qwen3-ASR may
+// put it in the text as "language English<asr_text>...".
+#[test]
+fn transcripts_without_a_language_field_are_accepted() {
+    let host = Host::launch(false, true);
+    for (body, raw, language) in [
+        (
+            json!({"text":"Schedule the review."}),
+            "Schedule the review.",
+            "auto",
+        ),
+        (
+            json!({"text":"language English<asr_text> Schedule the review."}),
+            "Schedule the review.",
+            "en",
+        ),
+        (
+            json!({"text":"language Chinese<asr_text>你好"}),
+            "你好",
+            "zh",
+        ),
+        (
+            json!({"text":"language German<asr_text>Hallo"}),
+            "Hallo",
+            "auto",
+        ),
+    ] {
+        let mut ws = press(&host, &[vec![1; 640]]);
+        reply(host.upload(&[1; 640]), 200, &body.to_string());
+        let transcript = event(&mut ws, "transcript");
+        assert!(transcript["raw"] == raw && transcript["language"] == language);
+        check_final(&mut ws, raw, raw, language);
+    }
+    let mut ws = press(&host, &[vec![1; 640]]);
+    reply(host.upload(&[1; 640]), 200, r#"{"text":"x","language":""}"#);
+    failure(&mut ws, "asr_failed", true);
+}
+
 #[test]
 fn long_press_splits_at_the_span_cap_with_a_contiguous_tail() {
     let host = Host::launch(false, true);

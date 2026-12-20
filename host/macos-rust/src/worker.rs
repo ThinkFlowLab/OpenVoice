@@ -103,7 +103,13 @@ impl Worker {
             .no_proxy()
             .redirect(Policy::none())
             .timeout(timeout)
-            .pool_max_idle_per_host(0)
+            // Reuse up to 20 idle connections, as Python's httpx. A new
+            // connection per request filled the ephemeral ports with
+            // TIME_WAIT at ~2,000 requests/s. Idle ones are dropped after
+            // 4 s, before llama-server closes them at 5 s, so a request
+            // never goes out on a connection the server is closing.
+            .pool_max_idle_per_host(20)
+            .pool_idle_timeout(Duration::from_secs(4))
             .build()
             .map_err(|_| io::Error::other("Worker client initialization failed"))?;
         Ok(Some(Self {

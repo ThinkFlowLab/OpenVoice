@@ -410,7 +410,7 @@ fn redirect_timeout_and_disconnect_never_route_to_mt() {
     let mut stream = s.pending(&source, false);
     write!(
         stream,
-        "HTTP/1.1 307 Redirect\r\nLocation: http://{}/again\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 307 Redirect\r\nLocation: http://{}/again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         s.trap.local_addr().unwrap()
     )
     .unwrap();

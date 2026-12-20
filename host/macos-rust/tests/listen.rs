@@ -144,6 +144,11 @@ fn worker_request(
     };
     stream.set_nonblocking(false).unwrap();
     deadlines(&stream);
+    read_request(stream, method, path, limit)
+}
+
+/// Reads one worker request from an accepted (or kept-alive) connection.
+fn read_request(stream: TcpStream, method: &str, path: &str, limit: usize) -> (TcpStream, Vec<u8>) {
     let mut reader = BufReader::new(stream);
     let mut lines = (&mut reader).lines().map(|s| s.unwrap());
     assert_eq!(lines.next().unwrap(), format!("{method} {path} HTTP/1.1"));
@@ -631,6 +636,35 @@ fn default_audio_limit_is_600_seconds_as_in_python() {
     let transcript = event(&mut ws, "transcript");
     assert_eq!(transcript["raw"], "one press");
     check_final(&mut ws, "one press", "one press", "en");
+}
+
+// Like Python's httpx client, model requests reuse an idle connection. A new
+// connection per request used up the local ports at ~2,000 requests a second.
+#[test]
+fn worker_connections_are_reused() {
+    let host = Host::launch(false, true);
+    let keep_alive = |stream: &mut TcpStream, text: &str| {
+        let body = json!({"text":text,"language":"en"}).to_string();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    };
+    let mut ws = press(&host, &[vec![1; 640]]);
+    let (mut stream, _) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+    keep_alive(&mut stream, "first");
+    result(&mut ws, "first");
+    let mut ws = press(&host, &[vec![1; 640]]);
+    let (mut stream, body) = read_request(stream, "POST", "/v1/audio/transcriptions", 99_999);
+    assert!(body.windows(4).any(|w| w == b"RIFF"));
+    keep_alive(&mut stream, "second");
+    result(&mut ws, "second");
+    assert_eq!(
+        host.stub.accept().unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
 }
 
 fn capabilities(host: &Host) -> Value {

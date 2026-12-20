@@ -231,10 +231,12 @@ are not a public contract.
   ONNX Runtime and no download. Each session keeps its own LSTM state and
   the last 64 samples, like `SileroVAD`. A unit test compares 16 chunks of
   a synthetic signal with onnxruntime 1.32 within 1e-4. On the padded
-  `hello.pcm` all 66 chunks matched within 1e-6. Scoring takes about
-  0.2 ms per chunk in a release build on Apple silicon. It runs on the
-  session's thread, so this crate builds at `opt-level = 1` in the dev
-  profile (about 0.7 ms per chunk).
+  `hello.pcm` all 66 chunks matched within 1e-6. Measured in the
+  running release host on an M6, a real-time Silero session costs about
+  40 ms of CPU per audio second (about 1.3 ms per 32 ms chunk), 1.5 times
+  Python's onnxruntime (26 ms). An earlier estimate of 0.2 ms per chunk
+  was wrong. Scoring runs on the session's thread, so this crate builds
+  at `opt-level = 1` in the dev profile.
 - A Silero span opens after three consecutive chunks at probability 0.5
   or more. While open, a chunk at 0.35 or more counts as speech and any
   lower one as quiet. Everything below follows the same rules for both

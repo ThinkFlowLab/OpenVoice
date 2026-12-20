@@ -1058,7 +1058,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
         find_job(id)
         await stop_job(id)
         jobs.delete(id)
-        return JSONResponse(None, status_code=204)
+        return Response(status_code=204)
 
     @app.post("/v1/confirm")
     async def confirm(request: Request):

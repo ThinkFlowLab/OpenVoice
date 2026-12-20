@@ -1,0 +1,5 @@
+# Generated audio and host data stay local (no recordings in the repository).
+out/*
+!out/results.json
+!out/tables.md
+__pycache__/

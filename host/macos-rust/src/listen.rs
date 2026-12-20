@@ -1,0 +1,676 @@
+mod segment;
+pub(crate) mod silero;
+use crate::{polish, replacements::Replacements, summary, translate, worker::Worker};
+use axum::{
+    extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
+    response::Response,
+};
+use segment::{Boundary, Model, Press, Segmenter};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::{
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::Semaphore,
+    time::{Instant, timeout, timeout_at},
+};
+
+pub const SECONDS: usize = 3;
+const MAX_PENDING: usize = 8;
+// Input per session, silence included, for every model.
+const MAX_SESSION_BYTES: usize = 60 * 32000;
+const MAX_FRAME: usize = 64000;
+// About 0.6 s of new utterance audio between live partials, as in Python.
+const PARTIAL_BYTES: usize = 19200;
+const BAD: &str = "bad_request";
+const UNSUPPORTED: &str = "unsupported_option";
+const DISCONNECTED: &str = "disconnected";
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Clone)]
+pub struct Sessions {
+    slots: Arc<Semaphore>,
+    worker: Option<Worker>,
+}
+
+impl Sessions {
+    pub fn new(worker: Option<Worker>) -> Self {
+        Self {
+            slots: Arc::new(Semaphore::new(4)),
+            worker,
+        }
+    }
+
+    pub fn upgrade(self, ws: WebSocketUpgrade, denied: Option<&'static str>) -> Response {
+        ws.max_frame_size(MAX_FRAME)
+            .max_message_size(MAX_FRAME)
+            .on_upgrade(move |mut socket| async move {
+                if let Some(code) = denied {
+                    finish(&mut socket, Err(code)).await;
+                    return;
+                }
+                let Ok(_permit) = self.slots.try_acquire() else {
+                    finish(&mut socket, Err("rate_limited")).await;
+                    return;
+                };
+                let result = capture(&mut socket, self.worker.as_ref()).await;
+                finish(&mut socket, result).await;
+            })
+    }
+}
+
+async fn send(ws: &mut WebSocket, message: Message) -> Result<()> {
+    timeout(Duration::from_secs(2), ws.send(message))
+        .await
+        .map_err(|_| DISCONNECTED)?
+        .map_err(|_| DISCONNECTED)
+}
+
+async fn event(ws: &mut WebSocket, value: Value) -> Result<()> {
+    send(ws, Message::Text(value.to_string().into())).await
+}
+
+async fn finish(ws: &mut WebSocket, result: Result<()>) {
+    let (value, code) = match result {
+        Err(DISCONNECTED) => return,
+        Ok(()) => (json!({"type":"done"}), 1000),
+        Err(reason) => (
+            json!({"type":"error","error":{
+                "code":reason,"message":"Listen session rejected.","retryable":reason=="rate_limited"
+            }}),
+            1008,
+        ),
+    };
+    if event(ws, value).await.is_ok() {
+        let _ = send(
+            ws,
+            Message::Close(Some(CloseFrame {
+                code,
+                reason: "".into(),
+            })),
+        )
+        .await;
+    }
+}
+
+async fn receive(ws: &mut WebSocket, deadline: Instant) -> Result<Message> {
+    let until = deadline.min(Instant::now() + Duration::from_secs(30));
+    loop {
+        // A ready socket can win timeout_at even after the deadline.
+        if Instant::now() >= until {
+            return Err(BAD);
+        }
+        match timeout_at(until, ws.recv()).await.map_err(|_| BAD)? {
+            None | Some(Ok(Message::Close(_))) => return Err(DISCONNECTED),
+            Some(Err(_)) => return Err(BAD),
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+            Some(Ok(frame)) => return Ok(frame),
+        }
+    }
+}
+
+fn control(frame: Message) -> Result<Value> {
+    let Message::Text(data) = frame else {
+        return Err(BAD);
+    };
+    if data.len() > 4096 {
+        return Err(BAD);
+    }
+    serde_json::from_str(&data).map_err(|_| BAD)
+}
+
+#[derive(PartialEq)]
+pub(crate) enum Mode {
+    Transcribe,
+    Polish,
+    Translate { clean_up: bool },
+    Summarize(summary::Form),
+    EmptyOnly,
+}
+
+pub(crate) struct Start {
+    vad: Option<(Model, usize)>,
+    partials: bool,
+    options: Options,
+}
+
+pub(crate) struct Options {
+    pub(crate) id: String,
+    pub(crate) mode: Mode,
+    replacements: Replacements,
+}
+
+fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
+    if value["type"] != "start"
+        || value["audio"] != json!({"encoding":"pcm_s16le","channels":1,"sample_rate":16000})
+    {
+        return Err(BAD);
+    }
+    if value.as_object().ok_or(BAD)?.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "type" | "audio" | "options" | "vad" | "speakers"
+        )
+    }) || value.get("speakers").is_some_and(|s| s != false)
+    {
+        return Err(UNSUPPORTED);
+    }
+    let vad = value
+        .get("vad")
+        .ok_or(UNSUPPORTED)?
+        .as_object()
+        .ok_or(BAD)?;
+    if vad
+        .keys()
+        .any(|k| !matches!(k.as_str(), "model" | "partials" | "end_silence_ms"))
+    {
+        return Err(UNSUPPORTED);
+    }
+    // Like Python, partials are on unless turned off.
+    let partials = match vad.get("partials") {
+        None => true,
+        Some(flag) => flag.as_bool().ok_or(BAD)?,
+    };
+    let end_ms = match vad.get("end_silence_ms") {
+        None => 512,
+        Some(ms) => ms
+            .as_u64()
+            .filter(|n| (200..=4000).contains(n))
+            .ok_or(UNSUPPORTED)? as usize,
+    };
+    // Like the Python host, an omitted model means Silero.
+    let vad = match vad.get("model").map(Value::as_str) {
+        None | Some(Some("silero")) => Some((Model::Silero, end_ms)),
+        Some(Some("level")) => Some((Model::Level, end_ms)),
+        Some(Some("off")) => None,
+        _ => return Err(UNSUPPORTED),
+    };
+    let options = options(value.get("options"), worker)?;
+    Ok(Start {
+        vad,
+        partials,
+        options,
+    })
+}
+
+/// `DictateOptions` this host supports, shared by /v1/listen and /v1/dictate.
+pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<Options> {
+    let can_polish = worker.is_some_and(Worker::can_polish);
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let value = given.unwrap_or(&Value::Null);
+    let options = given.map(|v| v.as_object().ok_or(BAD)).transpose()?;
+    let summarizing = value["mode"] == "summarize";
+    let translating = value["mode"] == "translate";
+    if options.is_some_and(|opts| {
+        opts.keys().any(|k| match k.as_str() {
+            "mode" | "request_id" | "replacements" => false,
+            "form" => !summarizing,
+            "output_language" | "clean_up" => !translating,
+            _ => true,
+        })
+    }) {
+        return Err(UNSUPPORTED);
+    }
+    let mode = match value.get("mode") {
+        None if can_polish => Mode::Polish,
+        None => Mode::EmptyOnly,
+        Some(mode) if mode == "polish" && can_polish => Mode::Polish,
+        Some(mode) if mode == "transcribe" => Mode::Transcribe,
+        _ if summarizing && worker.is_some_and(Worker::can_summarize) => {
+            let form = match value.get("form") {
+                None => summary::Form::Paragraph,
+                Some(v) if v == "paragraph" => summary::Form::Paragraph,
+                Some(v) if v == "bullets" => summary::Form::Bullets,
+                _ => return Err(BAD),
+            };
+            Mode::Summarize(form)
+        }
+        _ if translating && worker.is_some_and(Worker::can_translate) => {
+            if value["output_language"] != translate::TARGET {
+                return Err(UNSUPPORTED);
+            }
+            let clean_up = match value.get("clean_up") {
+                None => true,
+                Some(flag) => flag.as_bool().ok_or(BAD)?,
+            };
+            Mode::Translate { clean_up }
+        }
+        _ => return Err(UNSUPPORTED),
+    };
+    let id = match value.get("request_id") {
+        Some(id) => id
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.chars().count() <= 64)
+            .ok_or(BAD)?
+            .to_owned(),
+        None => format!("experimental-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+    };
+    let entries = value.get("replacements");
+    if entries.is_some() && mode != Mode::Transcribe && !summarizing {
+        return Err(UNSUPPORTED);
+    }
+    let replacements = Replacements::parse(entries).ok_or(BAD)?;
+    if summarizing && !replacements.supported_for_summary() {
+        return Err(UNSUPPORTED);
+    }
+    Ok(Options {
+        id,
+        mode,
+        replacements,
+    })
+}
+
+async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let config = start(control(receive(ws, deadline).await?)?, worker)?;
+    if config.options.mode == Mode::Transcribe && worker.is_none() {
+        return Err(UNSUPPORTED);
+    }
+    event(ws, json!({"type":"ready","request_id":config.options.id})).await?;
+    let mut session = Session {
+        ws,
+        deadline,
+        stopped: false,
+        segmenter: config
+            .vad
+            .map(|(model, end_ms)| Segmenter::new(model, end_ms)),
+        pending: VecDeque::new(),
+        total: 0,
+        press: Press::default(),
+        worker,
+        partial: None,
+        partial_from: 0,
+    };
+    loop {
+        if let Some((n, pcm)) = session.pending.pop_front() {
+            recognize(&mut session, worker.ok_or(UNSUPPORTED)?, n, &pcm, &config).await?;
+        } else if session.stopped {
+            return Ok(());
+        } else {
+            session.idle(&config).await?;
+        }
+    }
+}
+
+type Request<'a> = Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+
+// One live partial at most: a recognition of the open utterance so far.
+struct Partial<'a> {
+    n: usize,
+    request: Request<'a>,
+}
+
+// Pends forever without a partial, so a select can always include it.
+async fn partial_done(slot: &mut Option<Partial<'_>>) -> (usize, Option<String>) {
+    match slot {
+        Some(partial) => (partial.n, (&mut partial.request).await),
+        None => std::future::pending().await,
+    }
+}
+
+pub(crate) struct Session<'a> {
+    ws: &'a mut WebSocket,
+    deadline: Instant,
+    stopped: bool,
+    segmenter: Option<Segmenter>,
+    pending: VecDeque<(usize, Vec<u8>)>,
+    total: usize,
+    press: Press,
+    worker: Option<&'a Worker>,
+    partial: Option<Partial<'a>>,
+    // Utterance bytes, pre-roll included, when the last partial started.
+    partial_from: usize,
+}
+
+impl<'a> Session<'a> {
+    // The open utterance and its audio so far, pre-roll included.
+    fn open(&self) -> Option<(usize, &[u8])> {
+        match &self.segmenter {
+            Some(segmenter) => segmenter.open(),
+            None => self.press.open(),
+        }
+    }
+
+    // Python checks after each 32 ms chunk; this checks after each message
+    // and sends everything heard so far.
+    fn schedule(&mut self, config: &Start) {
+        let Some(worker) = self
+            .worker
+            .filter(|_| config.partials && self.partial.is_none())
+        else {
+            return;
+        };
+        let Some((n, audio)) = self.open() else {
+            return;
+        };
+        if audio.len() < self.partial_from + PARTIAL_BYTES {
+            return;
+        }
+        let heard = audio.len();
+        // Silence never reaches the worker, as for final recognition.
+        let pcm = audio.iter().any(|&b| b != 0).then(|| audio.to_vec());
+        self.partial_from = heard;
+        if let Some(pcm) = pcm {
+            self.partial = Some(Partial {
+                n,
+                request: Box::pin(async move { worker.recognize(&pcm).await.ok().map(|r| r.0) }),
+            });
+        }
+    }
+
+    // A missed partial is harmless: the transcript follows.
+    async fn deliver(&mut self, n: usize, text: Option<String>, config: &Start) -> Result<()> {
+        let Some(text) = text.and_then(|raw| config.options.replacements.apply(&raw)) else {
+            return Ok(());
+        };
+        if text.trim().is_empty() || self.open().map(|open| open.0) != Some(n) {
+            return Ok(());
+        }
+        event(self.ws, json!({"type":"partial","utterance":n,"text":text})).await
+    }
+
+    async fn idle(&mut self, config: &Start) -> Result<()> {
+        tokio::select! {
+            incoming = receive(self.ws, self.deadline) => self.input(incoming?, config).await,
+            (n, text) = partial_done(&mut self.partial) => {
+                self.partial = None;
+                self.deliver(n, text, config).await
+            }
+        }
+    }
+
+    async fn input(&mut self, frame: Message, config: &Start) -> Result<()> {
+        self.frame(frame, config).await?;
+        self.schedule(config);
+        Ok(())
+    }
+
+    async fn frame(&mut self, frame: Message, config: &Start) -> Result<()> {
+        let events = match frame {
+            Message::Binary(bytes) => {
+                if bytes.is_empty()
+                    || bytes.len() % 2 != 0
+                    || bytes.len() > MAX_FRAME
+                    || self.total + bytes.len() > MAX_SESSION_BYTES
+                {
+                    return Err(BAD);
+                }
+                if config.options.mode == Mode::EmptyOnly {
+                    return Err(UNSUPPORTED);
+                }
+                self.total += bytes.len();
+                match &mut self.segmenter {
+                    Some(segmenter) => segmenter.feed(&bytes),
+                    None => self.press.feed(&bytes),
+                }
+            }
+            frame => {
+                if control(frame)? != json!({"type":"stop"}) {
+                    return Err(BAD);
+                }
+                self.stopped = true;
+                match &mut self.segmenter {
+                    Some(segmenter) => segmenter.stop(),
+                    None => self.press.stop(),
+                }
+            }
+        };
+        for boundary in events {
+            match boundary {
+                Boundary::Start { n, start_ms } => {
+                    self.partial = None;
+                    self.partial_from = 0;
+                    event(
+                        self.ws,
+                        json!({"type":"speech_start","utterance":n,"start_ms":start_ms}),
+                    )
+                    .await?;
+                }
+                Boundary::Finish {
+                    n,
+                    start_ms,
+                    end_ms,
+                    pcm,
+                } => {
+                    // Cancel a partial still running: none may follow speech_end.
+                    self.partial = None;
+                    let kind = if let Some(audio) = pcm {
+                        // Stop can move one active span into the FIFO. No more audio follows.
+                        let limit = MAX_PENDING + usize::from(self.stopped);
+                        if self.pending.len() >= limit {
+                            return Err("rate_limited");
+                        }
+                        self.pending.push_back((n, audio));
+                        "speech_end"
+                    } else {
+                        "speech_dropped"
+                    };
+                    event(
+                        self.ws,
+                        json!({"type":kind,"utterance":n,"start_ms":start_ms,"end_ms":end_ms}),
+                    )
+                    .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Keep capturing while one request is outstanding. No spawned work
+    // survives a disconnect. After stop only transport controls are valid.
+    async fn wait<T>(&mut self, config: &Start, request: impl Future<Output = T>) -> Result<T> {
+        tokio::pin!(request);
+        while !self.stopped {
+            tokio::select! {
+                incoming = receive(self.ws, self.deadline) => self.input(incoming?,config).await?,
+                (n, text) = partial_done(&mut self.partial) => {
+                    self.partial = None;
+                    self.deliver(n, text, config).await?;
+                }
+                result = &mut request => return Ok(result),
+            }
+        }
+        tokio::select! {
+            biased;
+            incoming = receive(self.ws, Instant::now() + Duration::from_secs(5)) => {
+                incoming?;
+                Err(BAD)
+            }
+            result = &mut request => Ok(result),
+        }
+    }
+}
+
+// A valid rule can exceed this host's limit for just one utterance.
+// Only a failed send should interrupt the queue drain.
+async fn expansion_error(ws: &mut WebSocket, n: usize) -> Result<()> {
+    event(
+        ws,
+        json!({"type":"error","utterance":n,"error":{
+            "code":UNSUPPORTED,"message":"Replacement output exceeds 32 KiB.","retryable":false
+        }}),
+    )
+    .await
+}
+
+/// Where a session's recognition is waited for and its transcript sent.
+pub(crate) enum Waiter<'s, 'a> {
+    /// A /v1/listen session keeps capturing while requests run.
+    Session(&'s mut Session<'a>, &'s Start),
+    /// /v1/dictate awaits each request and sends no events.
+    Direct,
+}
+
+impl Waiter<'_, '_> {
+    async fn wait<T>(&mut self, request: impl Future<Output = T>) -> Result<T> {
+        match self {
+            Self::Session(session, config) => session.wait(config, request).await,
+            Self::Direct => Ok(request.await),
+        }
+    }
+
+    async fn transcript(&mut self, n: usize, raw: &str, language: &str) -> Result<()> {
+        match self {
+            Self::Session(session, _) => {
+                event(
+                    session.ws,
+                    json!({"type":"transcript","utterance":n,"raw":raw,"language":language}),
+                )
+                .await
+            }
+            Self::Direct => Ok(()),
+        }
+    }
+}
+
+/// One utterance's failure, which never ends a session.
+pub(crate) enum Failure {
+    Recognition(&'static str),
+    Expansion,
+}
+
+async fn recognize(
+    session: &mut Session<'_>,
+    worker: &Worker,
+    n: usize,
+    pcm: &[u8],
+    config: &Start,
+) -> Result<()> {
+    let outcome = process(
+        &mut Waiter::Session(session, config),
+        worker,
+        n,
+        pcm,
+        &config.options,
+    )
+    .await?;
+    let value = match outcome {
+        Ok(result) => json!({"type":"final","utterance":n,"result":result}),
+        Err(Failure::Recognition(code)) => json!({"type":"error","utterance":n,
+            "error":{"code":code,"message":"Recognition failed.","retryable":true}}),
+        Err(Failure::Expansion) => return expansion_error(session.ws, n).await,
+    };
+    event(session.ws, value).await
+}
+
+/// Recognition, then the mode's processing: a `DictateResult`, or one
+/// utterance's failure. `Err` only when the session itself must end.
+pub(crate) async fn process(
+    waiter: &mut Waiter<'_, '_>,
+    worker: &Worker,
+    n: usize,
+    pcm: &[u8],
+    options: &Options,
+) -> Result<std::result::Result<Value, Failure>> {
+    let began = Instant::now();
+    let silence = pcm.iter().all(|&b| b == 0);
+    let (raw, language) = if silence {
+        (String::new(), String::from("auto"))
+    } else {
+        match waiter.wait(worker.recognize(pcm)).await? {
+            Ok(pair) => pair,
+            Err(code) => return Ok(Err(Failure::Recognition(code))),
+        }
+    };
+    let elapsed = began.elapsed().as_millis();
+    let raw = if matches!(options.mode, Mode::Summarize(_)) {
+        raw.trim()
+    } else {
+        raw.as_str()
+    };
+    if !silence {
+        waiter.transcript(n, raw, &language).await?;
+    }
+    let mut text = if options.mode == Mode::Transcribe {
+        let Some(expanded) = options.replacements.apply(raw) else {
+            return Ok(Err(Failure::Expansion));
+        };
+        expanded
+    } else {
+        raw.to_owned()
+    };
+    let mut models = if silence {
+        json!({})
+    } else {
+        json!({"asr":"experimental-stub"})
+    };
+    let mut timings = json!({"asr":elapsed});
+    let mut warnings = Vec::new();
+    let mode = if options.mode == Mode::Polish {
+        match polish::action(raw, &language) {
+            polish::Action::Skip(reason) => warnings.push(reason),
+            polish::Action::Clean => {
+                let started = Instant::now();
+                models["llm"] = json!("experimental-polish-stub");
+                let candidate = waiter.wait(worker.clean(raw)).await?;
+                timings["polish"] = json!(started.elapsed().as_millis());
+                match candidate {
+                    Some(edit) => text = edit,
+                    None => warnings.push("polish_failed"),
+                }
+            }
+        }
+        "polish"
+    } else if let Mode::Translate { clean_up } = options.mode {
+        if !raw.is_empty() {
+            // Keep the original fallback intact even when the MT prompt omits a filler.
+            let translated = if let Some(source) = translate::source(raw, &language, clean_up) {
+                let started = Instant::now();
+                models["mt"] = json!(translate::MODEL);
+                let candidate = waiter.wait(worker.translate(source)).await?;
+                timings["translate"] = json!(started.elapsed().as_millis());
+                candidate
+            } else {
+                None
+            };
+            match translated {
+                Some(output) => text = output,
+                None => warnings.push("translate_failed"),
+            }
+        }
+        "translate"
+    } else if let Mode::Summarize(form) = options.mode {
+        if !raw.is_empty() {
+            if let Some(prepared) = summary::prepare(raw, &language) {
+                if prepared.noise_removed {
+                    warnings.push("noise_removed");
+                }
+                text = prepared.text;
+                if summary::worth_summarizing(&text) {
+                    let started = Instant::now();
+                    models["llm"] = json!(summary::MODEL);
+                    let candidate = waiter
+                        .wait(worker.summarize(&text, form, &language))
+                        .await?;
+                    timings["summarize"] = json!(started.elapsed().as_millis());
+                    match candidate {
+                        Some(output) => text = output,
+                        None => warnings.push("summarize_failed"),
+                    }
+                } else if !text.is_empty() {
+                    warnings.push("summary_not_needed");
+                }
+                let Some(expanded) = options.replacements.apply(&text) else {
+                    return Ok(Err(Failure::Expansion));
+                };
+                text = expanded;
+            } else {
+                warnings.push("summarize_failed");
+            }
+        }
+        "summarize"
+    } else {
+        "transcribe"
+    };
+    timings["total"] = json!(began.elapsed().as_millis());
+    Ok(Ok(json!({
+        "request_id":options.id,"raw":raw,"text":text,"mode":mode,"language":language,
+        "warnings":warnings,"models":models,"timings_ms":timings
+    })))
+}

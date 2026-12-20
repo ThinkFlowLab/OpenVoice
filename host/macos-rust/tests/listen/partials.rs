@@ -1,0 +1,151 @@
+use super::*;
+
+fn loud(ms: usize) -> Vec<u8> {
+    7000i16.to_le_bytes().repeat(16 * ms)
+}
+
+fn open(host: &Host, vad: Value) -> Socket {
+    let mut ws = host.connect("", &[]);
+    let mut msg = start();
+    msg["vad"] = vad;
+    ready(&mut ws, msg);
+    ws
+}
+
+fn send(ws: &mut Socket, data: &[u8]) {
+    ws.send(Message::binary(data.to_vec())).unwrap();
+}
+
+fn speech(ws: &mut Socket, kind: &str, n: u64) -> Value {
+    let e = event(ws, kind);
+    assert_eq!(e["utterance"], n);
+    e
+}
+
+fn recognized(ws: &mut Socket, n: u64, raw: &str) {
+    assert_eq!(speech(ws, "transcript", n)["raw"], raw);
+    assert_eq!(speech(ws, "final", n)["result"]["text"], raw);
+}
+
+fn text(raw: &str) -> String {
+    json!({"text":raw,"language":"en"}).to_string()
+}
+
+fn idle(host: &Host) {
+    sleep(Duration::from_millis(200));
+    assert_eq!(
+        host.stub.accept().unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn push_to_talk_partial_by_default_then_final() {
+    let host = Host::launch(false, true);
+    let mut ws = open(&host, json!({"model":"off"}));
+    let audio = loud(960);
+    send(&mut ws, &audio);
+    assert_eq!(speech(&mut ws, "speech_start", 1)["start_ms"], 0);
+    reply(host.upload(&audio), 200, &text("so far"));
+    assert_eq!(
+        event(&mut ws, "partial"),
+        json!({"type":"partial","utterance":1,"text":"so far"})
+    );
+    stop(&mut ws);
+    assert_eq!(speech(&mut ws, "speech_end", 1)["end_ms"], 960);
+    reply(host.upload(&audio), 200, &text("so far and done"));
+    recognized(&mut ws, 1, "so far and done");
+    done(&mut ws);
+}
+
+#[test]
+fn one_partial_at_a_time_after_enough_new_audio_and_misses_are_silent() {
+    let host = Host::launch(false, true);
+    let mut ws = open(&host, json!({"model":"off","partials":true}));
+    send(&mut ws, &loud(400));
+    speech(&mut ws, "speech_start", 1);
+    idle(&host);
+    send(&mut ws, &loud(300));
+    let first = host.upload(&loud(700));
+    // In flight: more audio starts no second request.
+    send(&mut ws, &loud(700));
+    idle(&host);
+    reply(first, 200, &text(" "));
+    sleep(Duration::from_millis(200));
+    // 1,400 ms heard, 700 ms of it new since the last partial.
+    send(&mut ws, &loud(32));
+    reply(host.upload(&loud(1432)), 500, "{}");
+    sleep(Duration::from_millis(200));
+    stop(&mut ws);
+    // Neither the blank nor the failed partial produced an event.
+    speech(&mut ws, "speech_end", 1);
+    reply(host.upload(&loud(1432)), 200, &text("final"));
+    recognized(&mut ws, 1, "final");
+    done(&mut ws);
+}
+
+#[test]
+fn silence_and_disabled_partials_reach_no_worker() {
+    let host = Host::launch(false, true);
+    let mut ws = open(&host, json!({"model":"off"}));
+    send(&mut ws, &vec![0; 32000]);
+    speech(&mut ws, "speech_start", 1);
+    idle(&host);
+    let mut ws = open(&host, json!({"model":"off","partials":false}));
+    send(&mut ws, &loud(960));
+    speech(&mut ws, "speech_start", 1);
+    idle(&host);
+}
+
+#[test]
+fn ending_an_utterance_cancels_its_partial() {
+    let host = Host::launch(false, true);
+    let mut ws = open(&host, json!({"model":"level","end_silence_ms":200}));
+    let audio = loud(704);
+    send(&mut ws, &audio);
+    speech(&mut ws, "speech_start", 1);
+    let (mut partial, _) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+    send(&mut ws, &vec![0; 192 * 32]);
+    assert_eq!(speech(&mut ws, "speech_end", 1)["end_ms"], 896);
+    // The host closed the partial's connection at once, well before the
+    // three-second worker timeout would.
+    partial
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let closed = partial.read(&mut [0; 1]);
+    assert!(
+        matches!(closed, Ok(0)) || closed.is_err_and(|e| e.kind() == ErrorKind::ConnectionReset)
+    );
+    reply(
+        host.upload(&[audio, vec![0; 192 * 32]].concat()),
+        200,
+        &text("whole"),
+    );
+    recognized(&mut ws, 1, "whole");
+    stop(&mut ws);
+    done(&mut ws);
+}
+
+#[test]
+fn next_utterance_partial_arrives_while_the_previous_final_waits() {
+    let host = Host::launch(false, true);
+    let mut ws = open(&host, json!({"model":"level","end_silence_ms":200}));
+    // 10 loud then 10 quiet chunks: utterance 1 ends after 6 quiet ones.
+    send(&mut ws, &[loud(320), vec![0; 320 * 32]].concat());
+    speech(&mut ws, "speech_start", 1);
+    assert_eq!(speech(&mut ws, "speech_end", 1)["end_ms"], 512);
+    let first = host.upload(&[loud(320), vec![0; 192 * 32]].concat());
+    send(&mut ws, &loud(704));
+    assert_eq!(speech(&mut ws, "speech_start", 2)["start_ms"], 512);
+    // Pre-roll: the four quiet chunks before onset.
+    let utterance = [vec![0; 128 * 32], loud(704)].concat();
+    reply(host.upload(&utterance), 200, &text("second so far"));
+    assert_eq!(speech(&mut ws, "partial", 2)["text"], "second so far");
+    reply(first, 200, &text("first"));
+    recognized(&mut ws, 1, "first");
+    stop(&mut ws);
+    assert_eq!(speech(&mut ws, "speech_end", 2)["end_ms"], 1344);
+    reply(host.upload(&utterance), 200, &text("second"));
+    recognized(&mut ws, 2, "second");
+    done(&mut ws);
+}

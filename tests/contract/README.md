@@ -23,6 +23,12 @@ rendering. Cancellation, runner loss or a job timeout can prevent reporting.
 The existing `host` job runs independently. Required status depends on repository
 rules, which were not checked or changed. Adoption is a separate decision.
 
+A second job, `rust-host-contract`, checks the experimental Rust host in
+`host/macos-rust` the same way: formatting, Clippy and its own tests, then this
+runner against its debug build with every `--contract-*` flag. It has no
+`continue-on-error`, so a failure fails the workflow. The host is portable
+Rust, so it runs on Ubuntu rather than macOS.
+
 CI reports the optional positive Silero speech case as skipped because the
 recording is external. Silero silence and the other synthetic cases still run.
 This checks a subset of the Python API with loopback stubs. It does not

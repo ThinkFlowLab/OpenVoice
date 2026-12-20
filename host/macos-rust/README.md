@@ -1,0 +1,611 @@
+# Experimental macOS host for #265
+
+Standalone Rust experiment for two discovery requests, bounded
+[listening sessions](../../docs/reference.md#websocket-get-v1listen-the-streaming-route),
+one-shot [`POST /v1/dictate`](../../docs/reference.md#post-v1dictate) and
+[durable jobs](../../docs/subsystems/durable-jobs.md).
+Use only synthetic PCM and disposable local stubs. There is no app, packaging
+or Python host integration. The shared contract runner is unchanged. CI's
+`rust-host-contract` job runs the checks below and the runner on Ubuntu.
+
+## Run and verify
+
+From this directory with the locked dependencies cached, run
+
+```sh
+cargo fmt --check
+cargo test --offline --locked
+cargo clippy --offline --locked --all-targets -- -D warnings
+```
+
+For the WebSocket black-box tests alone, run
+`cargo test --offline --locked --test listen`. They launch disposable binaries
+with a cleared environment and bind both host and stub to `127.0.0.1:0`.
+They check actual upgrades, events and close frames, inspect synthetic
+WAV uploads and simulate failed workers. Two concurrent deadline checks
+take about 30 seconds. No microphone, files of recorded audio or live
+inference services are needed.
+
+For discovery only, run `OPENVOICE_PORT=0 cargo run --offline --locked`
+with worker endpoints and keys unset. The process prints the bound
+address on stderr. Stop it with Ctrl-C. The default port is 8765. Only
+the literal `OPENVOICE_HOST=127.0.0.1` is accepted, even with a token.
+
+## Discovery and worker configuration
+
+- `GET /v1/health` always reports `down`, the crate version and an empty
+  backend map. No live models are probed or declared healthy.
+- `GET /v1/capabilities` uses the [0.9 schema](../../docs/openapi.yaml).
+  By default it reports no modes, listening unavailable and zero audio
+  seconds. Access checks and an empty WebSocket lifecycle still work.
+- Setting `OPENVOICE_EXPERIMENTAL_ASR_PORT` to a nonzero TCP port enables
+  only `transcribe`, `pcm_s16le`, VAD `silero`, `level` and `off`, and a three-second limit.
+  Availability describes configuration. Worker outages surface at recognition.
+  Use a trusted disposable stub. The host cannot verify the identity of a
+  process listening on a local port.
+
+### Opt-in bridge for the shared runner
+
+Use `--contract-asr` to read `OPENVOICE_ASR_URL`. Three independent flags
+can enable text stages alongside it.
+
+| Additional flag | Required setting for model-backed sessions | Mode |
+| --- | --- | --- |
+| `--contract-polish` | `OPENVOICE_LLM_URL` | English polish |
+| `--contract-mt` | `OPENVOICE_MT_URL` | English to French translation |
+| `--contract-summarize` | `OPENVOICE_LLM_URL` | Spoken summary |
+
+With all worker settings absent, flags alone leave discovery and empty
+sessions available for the runner's access checks. Otherwise each enabled
+stage requires its own explicit URL. Each text port must differ from ASR.
+The text stages can use separate ports or the same stub, as in the runner.
+Without `--contract-mt`, the runner's identical MT and LLM URLs remain
+permitted for compatibility, but MT stays disabled. No other MT URL is
+accepted without that flag. A missing MT URL never defaults to polish.
+
+Each URL must be exactly `http://127.0.0.1:<port>`. The host extracts a
+canonical decimal port (1–65535, no signs or leading zeros) and builds
+each endpoint itself. Hostnames, other addresses, credentials, paths
+(including a trailing slash), query strings and fragments fail startup.
+The client disables proxies and refuses redirects. No worker has a fallback
+destination.
+
+Startup rejects text flags without `--contract-asr`, a direct ASR port
+with any bridge flag, `OPENVOICE_EXPERIMENTAL_LLM_PORT`,
+`OPENVOICE_EXPERIMENTAL_MT_PORT`, and any `OPENVOICE_ASR_KEY`,
+`OPENVOICE_LLM_KEY` or `OPENVOICE_MT_KEY`. Use only disposable local
+stubs. Loopback validation cannot verify the identity of a listening process.
+
+From this directory, run the unmodified shared runner with synthetic stubs
+and keep its build and temporary data under this crate.
+
+```sh
+cargo build --offline --locked
+cargo build --offline --locked --manifest-path ../../tests/contract/Cargo.toml \
+  --target-dir target/contract-runner
+HOME="$(mktemp -d "$PWD/target/home.XXXXXX")" \
+TMPDIR="$(mktemp -d "$PWD/target/tmp.XXXXXX")/" \
+  ./target/contract-runner/debug/contract \
+  --host-cmd './target/debug/openvoice-macos-experiment --contract-asr --contract-polish --contract-mt --contract-summarize'
+```
+
+With `--silero-pcm` pointing at the documented `hello.pcm`, the observed
+run printed 25 PASS lines and `All implemented contract checks passed.`,
+exiting 0, in six consecutive runs. That includes positive Silero speech
+(`speech_start` at 256 ms and `speech_end` at 1,408 ms before stop), live
+partials, the push-to-talk split, dictate 413, 502 and 503, ASR process
+exit, and jobs across a `SIGKILL` restart. The Python host passed the same
+run. The suite is partial coverage of contract 0.9 (see its README).
+
+### Stub protocol
+
+The ASR stub receives a multipart POST to
+`http://127.0.0.1:<port>/v1/audio/transcriptions` with model
+`experimental-stub` and a PCM WAV file. A 200 response needs JSON strings
+`text` and `language` (1–32 bytes for language). The response body limit
+is 16 KiB and the request timeout is three seconds. HTTP 503, disconnects,
+incomplete bodies and timeouts give `backend_unavailable`. Other non-200
+statuses, malformed responses and oversized bodies give `asr_failed`.
+
+## Access
+
+Without a configured token, require one local Host (`127.0.0.1`, `localhost`
+or `[::1]`). An explicit port must match the listener. Origin may be absent.
+If present it must be a single HTTP origin matching the actual authority,
+including port unless 80. This does not authenticate local processes.
+
+A nonempty `OPENVOICE_TOKEN` must be visible ASCII without commas. Invalid
+configuration stops startup. Supply one `Authorization: Bearer <token>`
+header or, only for a WebSocket upgrade, one URL-encoded `?token=` value.
+Mixed credentials are rejected. A valid token permits other origins.
+Comparison scans equal-length inputs without a constant-time guarantee.
+The process has no request or content logger. Keep query credentials out
+of browser history and external logs.
+
+HTTP failures are 401 `unauthorized` or 403 `forbidden_origin`. A valid
+WebSocket handshake upgrades first. Access, validation and capacity failures
+then send a session `error` without an utterance and close 1008. Only
+`rate_limited` is retryable among these errors.
+
+## Push-to-talk on /v1/listen
+
+Send the following JSON text frame with a configured stub.
+
+```json
+{
+  "type": "start",
+  "audio": {"encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1},
+  "vad": {"model": "off", "partials": false},
+  "options": {"mode": "transcribe"}
+}
+```
+
+1. Wait for `ready` with a generated ID or the supplied nonblank
+   `options.request_id` (at most 64 characters). Optional `speakers: false`
+   and integer `vad.end_silence_ms` from 200 to 4000 are accepted.
+   The latter has no effect with VAD off. An omitted mode selects polish
+   when configured. Otherwise an omitted mode allows empty start/stop
+   only, and sending valid PCM fails with `unsupported_option`. Explicit
+   polish without a configured chat stub fails before `ready`.
+2. Send nonempty binary messages in whole samples, at most 64,000 bytes
+   each and 1,920,000 bytes (60 seconds) per session. The first emits
+   `speech_start` for utterance 1 at 0 ms. Pauses stay in the same span.
+   With partials on (see below), expect `partial` events while it lasts.
+   Like Python, a span ends at the 93-chunk cap (95,232 bytes, 2,976 ms,
+   under `max_audio_seconds: 3`) with `speech_end`, even mid-message. The
+   next byte opens the next utterance at that offset: no gap, overlap or
+   loss, and a tail of any length is kept. Each span is recognized
+   separately, in order, while capture continues.
+3. Send `{"type":"stop"}`. With audio, expect `speech_end` for the open span
+   at the total byte count divided by 32, rounded down to milliseconds. Successful
+   recognition emits `transcript` before `final` even when the raw text
+   is empty or summarize mode trims it to an empty string.
+   All-zero PCM bypasses the worker and yields an empty final without a
+   transcript. Recognition failure yields a retryable utterance `error`.
+4. These outcomes finish with `done` and close 1000. An empty stop
+   goes directly from `ready` to `done`. Disconnect drops the buffer and
+   cancels pending response work. Already submitted bytes cannot be recalled.
+
+Four simultaneous sessions are allowed. Start and subsequent data messages
+have a 30-second deadline, with a 60-second total capture limit. Ping and
+pong do not extend deadlines. JSON controls are limited to 4 KiB. Sends
+time out after two seconds. A broken transport can prevent error delivery.
+
+## Live partials on /v1/listen
+
+`vad.partials` is on unless `false`, as in Python, for every VAD model and
+mode. A non-boolean value fails with `bad_request` before `ready`.
+
+- After each binary message, if the open span holds at least 19,200 more
+  bytes (0.6 s, pre-roll included) than when its last partial started and
+  no partial is running, the host sends the whole span so far to the ASR
+  stub. Python checks after each 32 ms chunk and sends the audio up to that
+  chunk. All-zero audio is skipped without a request.
+- Nonblank text, after any replacements, is sent as
+  `{"type":"partial","utterance":n,"text":...}` while that span is still
+  open. Failures, blank text and replacement overflow send nothing.
+- At most one partial runs per session, alongside the one worker operation
+  for ended utterances, so a later span's `partial` can precede an earlier
+  `final`. It is a future polled in the session's own loop, not a spawned
+  task. `speech_end`, `speech_dropped`, stop and disconnect drop it, which
+  closes its connection, so no `partial` follows its span's end.
+- The contract runner sets `OPENVOICE_ASR_FAST_URL=none`. There is no fast
+  speech route: partials use the same ASR stub.
+
+## Silero and level detection on /v1/listen
+
+Use the same start and configured modes with
+`"vad":{"model":"silero","partials":false}` or `"model":"level"`. An omitted
+model means Silero, as in Python. Speaker labels and unknown tuning keys
+remain unsupported.
+Match events by `utterance`. Result IDs currently reuse the session ID.
+No suffix is required.
+
+These are experimental implementation choices guided by Python's
+`host/sessions/vad.py` and listen handler. The numeric tuning and rounding
+are not a public contract.
+
+- Silero scores each chunk with the model Python bundles,
+  `host/sessions/models/silero_vad_16k_op15.onnx` (MIT), embedded at build
+  time. `src/listen/silero.rs` reads its float initializers with a minimal
+  protobuf reader and runs the graph in plain Rust: a 64-sample right
+  reflect pad, the STFT as a strided convolution, four Conv1d+ReLU layers,
+  one LSTM cell, then ReLU, a 1x1 convolution and a sigmoid. There is no
+  ONNX Runtime and no download. Each session keeps its own LSTM state and
+  the last 64 samples, like `SileroVAD`. A unit test compares 16 chunks of
+  a synthetic signal with onnxruntime 1.32 within 1e-4. On the padded
+  `hello.pcm` all 66 chunks matched within 1e-6. Scoring takes about
+  0.2 ms per chunk in a release build on Apple silicon. It runs on the
+  session's thread, so this crate builds at `opt-level = 1` in the dev
+  profile (about 0.7 ms per chunk).
+- A Silero span opens after three consecutive chunks at probability 0.5
+  or more. While open, a chunk at 0.35 or more counts as speech and any
+  lower one as quiet. Everything below follows the same rules for both
+  detectors, with loud meaning speech.
+- Reassemble whole samples across messages into 512-sample (32 ms)
+  chunks. For level, compute signed little-endian RMS with integer sum of squares
+  and f64 normalization by 32768. Python uses float32 arrays, so scores
+  near thresholds may differ. Loud means at least the greater of 0.015
+  and three times the session's learned noise. Noise starts at 0.005
+  and moves 5% toward each quiet RMS. Steady loud noise can trigger it.
+- Three consecutive loud chunks emit `speech_start`. Keep the last eight
+  chunks **including** those three. Count only the onset run and subsequent
+  loud chunks toward the six needed for recognition. End after consecutive
+  quiet chunks (integer `end_silence_ms` from 200 to 4000, default 512,
+  divided by 32 and rounded down), at the size cap or on stop. Include
+  trailing quiet. Stop scores a partial chunk as zero-padded but retains
+  only actual bytes. Times use session byte offsets divided by 32, rounded
+  down. Silence alone produces no utterance. Below six loud chunks an
+  opened span gets `speech_dropped` and no upload or result.
+- The [reference](../../docs/reference.md#websocket-get-v1listen-the-streaming-route)
+  describes a 30-second endpoint. Like Python with a three-second limit,
+  this experiment caps the entire span including pre-roll at 93
+  complete chunks (95,232 bytes, 2,976 ms), below the advertised
+  `max_audio_seconds: 3`. Even continuous speech must establish a new
+  onset after that boundary. A short tail can be lost. A long configured
+  pause cannot override the cap.
+
+Synthetic continuous loud PCM followed by stop gave these results.
+Every row sent exactly 0–2,976 ms to ASR first and finished with
+`done` and close 1000, without a session error.
+
+| Input (ms) | Remainder after 2,976 ms |
+| --- | --- |
+| 2,976 | None |
+| 3,000 | 24 ms omitted without a second event |
+| 3,040 | 64 ms omitted without a second event |
+| 3,104 | 128 ms opened then dropped, no second upload |
+| 3,200 | 224 ms uploaded intact as utterance 2, no gap or overlap |
+
+Every model, VAD off included, accepts nonempty even messages up to
+64,000 bytes and at most 1,920,000 input bytes per session (60 seconds
+including silence).
+Excess fails with `bad_request`. The same capture deadlines apply.
+Each of the four sessions runs at most one worker operation at a time
+for ended spans, plus at most one live partial.
+During capture, eight ended spans can wait behind it. A ninth span
+ending during capture ends the session with retryable
+`rate_limited` and close 1008, abandoning unfinished work. Python uses
+a smaller queue and pauses reads. A later start or end may precede an
+earlier result. Recognition failure gives a retryable utterance error
+and processing continues. Empty ASR still emits transcript then final.
+Stop can move the one active span to the back of the queue even when
+all eight places are full. That leaves at most nine waiting and one in
+flight (at most 10 × 95,232 bytes of PCM payload per session,
+excluding allocation overhead and transport and worker buffers).
+The host drains them in order before `done` and close 1000. Disconnect
+cancels pending work. Further data or controls such as a second stop
+during a worker wait fail with `bad_request` and close 1008.
+
+## Bounded WebSocket summary
+
+Enable `--contract-asr --contract-summarize` with the synthetic ASR and LLM
+URLs above. This adds `summarize` to capabilities. It grants no polish or
+MT access. If polish is also enabled it shares the same LLM stub. Use the
+VAD-off start above with the following options.
+
+```json
+{"mode":"summarize","form":"bullets","replacements":[{"say":"BTW","write":"by the way"}]}
+```
+
+The default form is `paragraph`. Other than `bullets`, any other explicit
+value gives `bad_request`. Only mode, form, request ID and replacements are
+supported. Dictionary, context, instructions, language overrides and
+`clean_up` are rejected before capture. Standalone summarize and respond
+are unimplemented.
+
+1. The transcript and final raw value keep the trimmed ASR text, including
+   noises. The mode removes recognized sound tags, noise-only clauses
+   and all-noise or all-hesitation utterances and reports `noise_removed`
+   whenever filtering changes the text, including whitespace normalization.
+   Empty recognition and silence skip summary without warnings. A filtered
+   empty utterance has only `noise_removed`. None of these contact the LLM.
+2. Supported nonempty input is at most 4,096 bytes, tagged `en` with ASCII
+   or `zh` with basic Han (U+4E00–9FFF), spaces, clause punctuation
+   (`.!?。！？,，;；、`) and supported tag brackets. No controls, ASR prefix
+   decoding, language inference or mixed scripts. The subset recognizes
+   cough and sneeze variants and simple sound tags such as `[laughs]` or
+   `(clears throat)`. Brackets must match, be unnested and contain only
+   recognized sound words with at most 40 characters inside. Unknown tags,
+   ordinary parentheticals and unsupported inputs preserve heard text
+   with `summarize_failed`, skipping both LLM and replacements.
+3. Remove leading and internal hesitation runs (um, uh, ah, er, hmm, mm,
+   呃 and 嗯 variants), adjacent commas and excess spacing. Keep the
+   filtered input if this would erase it. Below both 40 runs of
+   `[A-Za-z0-9']+` and 80 Han characters, return this text with
+   `summary_not_needed` and skip discovery and chat.
+4. For longer text, GET `/v1/models` on the LLM stub. Cache the first
+   matching `experimental-summary-stub` context capped at 600 tokens.
+   Missing matches, missing/null lengths and zero cache 600. Failed lookup
+   uses 600 and retries on the next eligible utterance. An invalid matching
+   length outside unsigned integer values declines chat. Discovery has a
+   one-second timeout (Python uses three), leaving time for chat within
+   the five-second WebSocket wait. Only HTTP 200 bodies up to 16 KiB are
+   parsed. There is no production model selection or input token budgeting.
+5. POST `/v1/chat/completions` on that same stub with the fixed model ID,
+   temperature zero, the token cap, Python's single-language system prompt
+   for the form and the prepared user text. No dictionary, mixed-language
+   additions, audio, expansions or MT call. Chat has an 8 KiB serialized
+   request cap, 16 KiB response cap and three-second timeout. Disconnect
+   cancels outstanding work. The first choice must have string content
+   and a missing or literal `stop` finish reason. Worker or guard failure
+   returns prepared text with `summarize_failed`.
+6. Apply replacements once after short, successful or failed summaries,
+   using the transcribe limits below. Normalized spoken keys here allow
+   only ASCII letters, digits, spaces and basic Han. Excess expansion
+   fails after transcript and before final.
+
+Recognized English and Chinese intro lines accept LF or CRLF separators.
+Only after such an intro does cleanup remove a matching pair of straight
+double quotes, curly double quotes or Chinese corner brackets. Bare quotes
+stay in the candidate, which still has to pass script and form checks.
+Embedded carriage returns in the body remain unsupported.
+
+After removing recognized intro lines and tidying whitespace, require a
+shorter, nonempty answer in the supported script, one line for paragraph
+or nonempty `- ` lines for bullets. A numeric English answer requires one
+isolated matching unsigned integer in each text. Allow up to nine digits
+without leading zeros, zero through nineteen and whole tens through ninety.
+The following ASCII word must also match case-insensitively, or be absent
+from both texts. Thus `three dollars` can become `3 dollars`. Inserting
+`trillion` fails, even though the Python numeric guard misses this scale.
+The guard rejects repeated numbers, decimals, attached signs, common
+ordinals, fractions and scale markers such as words containing `illion`
+or `illiard`, lakh, crore and common adjacent abbreviations. These rules
+can reject harmless edits and ordinary words such as `point`. They cannot
+recognize every scale, unit or paraphrase.
+Chinese candidates containing
+common Han numerals, 半 or digits fail. A summary may omit numbers entirely.
+These mechanical checks cannot verify language, meaning, facts or quality.
+
+## Bounded WebSocket translation
+
+With MT enabled, capabilities add `translate` and `output_languages: ["fr"]`.
+Use the same VAD-off start as above with these options.
+
+```json
+{"mode":"translate","output_language":"fr"}
+```
+
+Only the exact target `fr`, an optional `request_id` and an optional boolean
+`clean_up` are supported. Unsupported targets and advanced options fail
+before `ready`. A target on any other mode is rejected. Dictionary terms,
+replacements, context, instructions, language hints and speaker labels are
+unsupported. There is no terminology prompt or replacement expansion.
+Partials are plain recognized text, never translated. Only an ended utterance can trigger MT, after its
+nonempty `transcript`. Translation never calls polish.
+
+### Which text is translated
+
+The disposable ASR stub must supply English (`en`) and at most 4,096 UTF-8
+bytes of nonblank text. The prototype does not strip ASR markers or perform
+Python's noise and sound-tag filtering. Use clean synthetic ASR fixtures.
+The transcript and `result.raw` retain the stub's original string.
+
+- With `clean_up: false`, MT receives that string verbatim, including
+  internal fillers, correction cues and spacing.
+- With cleanup omitted or true, the source must be ASCII. The prototype
+  can remove one initial `um`, `uh`, `ah`, `er`, `erm` or `hmm`
+  (case-insensitive, optional comma, then one space). It keeps repeats
+  and phrases such as “you know”.
+- Python's `unfill` also handles internal and stretched English fillers,
+  Chinese fillers and punctuation/whitespace normalization. Here an
+  unhandled filler, non-ASCII text, a non-English language tag or a
+  correction cue prevents the cleanup path from submitting text. The
+  conservative cue check includes “no”, “not”, “sorry”, “I mean” and
+  “make it” and can decline ordinary sentences. There is no correction model.
+- After optional prefix removal, cleanup also declines a leading period
+  or comma, trailing comma, leading/trailing spaces, repeated spaces,
+  ASCII control characters, a space before `, . ! ?` or no word tokens.
+  For example, `Hello,`, `Hello   world.` and `Well , hello.` produce
+  `translate_failed` without a text-worker call. Python normalizes them.
+
+At sentence boundaries, Python's `unfill` removes fillers first. After
+`.`, `!`, `?`, `。`, `！` or `？`, it removes a second ASCII period preceded
+by one or more spaces, or a Chinese full stop with optional preceding
+whitespace. For example, both `Again. Hmm. Later.` and `Again. . Later.`
+become `Again. Later.`. Rust declines both with cleanup enabled. It also
+declines non-ASCII text even when Python would leave it unchanged.
+
+An adjacent comma in `Hello., world` or `Hello.,world` stays in place
+in both implementations. In `Hello. , world`, Python removes the space
+before the comma, and Rust declines the input. With `clean_up: false`,
+the prototype passes all these examples verbatim to the stub when the
+source is tagged `en` and within the request limits.
+
+Empty stop goes directly to `done`. All-zero PCM and empty ASR text give
+empty finals without MT. For other unsupported sources or failed MT,
+`final.result.text` equals the original ASR string and the warning is
+`translate_failed`. For example, if MT receives `hi` after removing
+the prefix in `Um, hi` and fails, both `raw` and `text` are `Um, hi`.
+Recognition failure still gives a retryable utterance error.
+
+### MT stub and bounds
+
+One POST to the configured MT port at `/v1/chat/completions` uses the
+fixed `experimental-mt-stub` model, temperature zero and a single French
+translation user prompt. The requested token limit is twice the prepared
+source's Unicode scalar count plus 64. No model discovery, context sizing,
+production model selection or quality evaluation runs. The serialized
+request limit is 8 KiB, the response body limit 16 KiB and the worker
+timeout three seconds. Disconnect cancels the pending response.
+
+Require HTTP 200, JSON and a first choice with explicit
+`finish_reason: "stop"` (stricter than Python's default for an absent
+field). Message content must be a nonblank string of at most four times
+the prepared source's Unicode scalar count plus 40, measured before
+trimming. This bounds output size. It cannot establish the language,
+accuracy or quality of a translation. A successful final keeps the
+source language and places the trimmed candidate in `text`.
+
+## Bounded polish
+
+With ASR and polish configured, capabilities include `polish`. Use `options: {}`
+or `options: {"mode":"polish"}`. A request ID is optional. Context, style,
+dictionary, instructions, replacements and stutter options are unsupported
+in this mode. The original nonempty transcript is sent before waiting
+for a chat response. Only `final.result.text` can contain the edit.
+
+- Empty recognition skips chat with `polish_skipped_empty`.
+- The clean-up gate handles ASCII text tagged `en` up to 4,096 bytes.
+  It checks English hesitations, correction cues and adjacent repeats
+  of one to three words. Without a cue, raw text is returned with
+  `polish_not_needed` and no chat request.
+- For eligible text with a cue, the only chat destination is
+  `http://127.0.0.1:<llm-port>/v1/chat/completions`. The JSON body contains
+  the fixed stub model name, temperature zero, a fixed system instruction
+  and a user message containing the transcript and empty settings.
+  No audio or client credentials go to chat. The serialized request
+  limit is 8 KiB, response limit 16 KiB and timeout three seconds per
+  worker. Disconnect cancels the pending request.
+- The first choice must contain nonempty string message content.
+  A supplied finish reason must be `stop`. The edit must be ASCII and
+  at most 4,096 bytes after trimming. An unchanged result containing
+  a letter or digit passes. An edit may remove one leading hesitation
+  (`um`, `uh`, `ah`, `erm` or `hmm`, case-insensitive, with optional
+  repetitions of the last letter) followed by an optional comma and
+  one ASCII space. Removal requires at least two remaining word tokens
+  and no further recognized hesitation. Here tokens are runs of ASCII
+  letters, digits, apostrophes or underscores. Internal hesitation removal
+  is unsupported.
+- Repetition can trigger a chat request. The guard rejects removal of
+  repeated words or phrases, even apparent stutters such as `I I think so`.
+  It compares the entire retained text without an overlap threshold.
+  For example, `um hi there` can become `Hi there.`, but changing
+  `I am not not going` to `I am not going` returns the original text
+  with `polish_failed`. The Python baseline accepts that deletion.
+- If the retained source consists solely of ASCII letters in words
+  separated by single spaces, the guard allows case changes and addition
+  of one final period. Every word must retain its position and multiplicity.
+- If the remaining source contains punctuation, digits, symbols or other
+  spacing, the only supported change is removal of that leading hesitation,
+  optionally capitalizing the first retained ASCII letter at position zero.
+  At least two word tokens must remain. The rest must match byte for byte,
+  including symbol placement and spacing. For example, `Um, price is $50.`
+  can become `Price is $50.`. Removing or moving the dollar sign fails.
+  This conservative rule also rejects some harmless formatting changes.
+- Out-of-scope input, size limits, worker failures, malformed replies and
+  rejected edits preserve raw text with `polish_failed`. No secondary
+  worker is tried. A failed ASR request still gives an utterance error.
+
+This is a narrower approximation of Python's neutral clean-up policy.
+The prompt, tokenization and edit checks differ. The prototype lacks
+multilingual clean-up, general self-correction and the full Python
+similarity and question checks. Stub results do not measure model quality.
+
+## Transcribe replacements
+
+Add `replacements` to the explicit transcribe options, for example
+
+```json
+{"mode":"transcribe","replacements":[{"say":"BTW","write":"by the way"}]}
+```
+
+For `say btw btwx`, the transcript and final raw value stay unchanged.
+Only final text becomes `say by the way btwx`. Matching runs once on the
+original recognition result. Longer normalized keys take precedence at
+the same position, with the first declaration winning ties. Whitespace
+in a key matches runs of whitespace or ASCII hyphens. Other characters
+are literal. Letters, digits and underscores prevent partial word matches.
+Keys containing kana, Han or Hangul in the Python baseline's CJK ranges
+can match inside text. An uppercase initial capitalizes the first letter
+of a lowercase expansion containing a space. Single tokens retain their
+specified spelling.
+
+The list accepts up to 500 entries within the existing **4 KiB start
+message limit**, so many tables will reach the byte limit first. Each
+entry must contain exactly two strings, a nonblank `say` of 1–100 Unicode
+characters and a `write` of 1–2000. Invalid entries reject the whole start
+with `bad_request`. Transcribe and summarize allow up to 32 KiB of expanded
+UTF-8 text. Above that limit the host sends the raw `transcript` followed
+by a nonretryable `unsupported_option` error for that utterance, with no
+`final`. Other queued utterances continue in order. After stop the host
+drains the queue, sends `done` and closes with 1000. The limit and error
+mapping are prototype choices. The shared reference specifies neither
+a replacement output cap nor a code for overflow.
+
+The matcher uses per-character Unicode lowercase comparisons. It does
+not implement Python's complete case folding and regular expression
+behavior. Use spaces in spoken keys to match hyphenated phrases.
+
+## POST /v1/dictate
+
+Send `multipart/form-data` with an `audio` file part and an optional
+`options` part holding `DictateOptions` as JSON. Options, modes and
+processing are exactly those of a `/v1/listen` utterance (the same code),
+so the sections below apply: `transcribe`, plus `polish`, `translate` and
+`summarize` when their flags and stubs are configured, with `request_id`,
+`replacements`, `form`, `output_language` and `clean_up` as described
+there. The response is a `DictateResult`. Without a chat stub, an omitted
+mode (polish) fails with `400 unsupported_option`.
+
+- Audio must be RIFF WAVE, PCM16, 16 kHz, mono (other chunks are skipped).
+  There is no ffmpeg: anything else gets `415 bad_audio`. All-zero audio
+  gives `200` with empty `raw` and `text`, without a worker call.
+- Over 96,000 bytes of PCM (`max_audio_seconds: 3`) gets `413
+  audio_too_long`. So does a body over the audio plus 1 MiB for options and
+  framing, refused from `Content-Length` before reading, or as it arrives.
+- Malformed multipart, a repeated `audio` or `options` part, missing audio,
+  or options that are not a JSON object get `400 bad_request`. Unknown
+  parts are ignored. The body must arrive within 60 seconds, else `408
+  upload_timeout`. Other request errors are sent only after the whole body
+  is read, so clients can read them.
+- ASR HTTP 503, disconnects, incomplete bodies and timeouts give `503
+  backend_unavailable`. Other ASR failures give `502 asr_failed`. Both are
+  retryable. Replacement output over 32 KiB gives `400 unsupported_option`.
+- Four requests can run at once, separately from listening sessions. A
+  fifth gets `429 rate_limited` with `Retry-After: 1`. Other methods get
+  `405`. Access checks are the same as for every route.
+
+## Durable jobs on /v1/jobs
+
+`src/jobs.rs` follows [durable-jobs](../../docs/subsystems/durable-jobs.md)
+and `host/jobs/__init__.py`, with the same routes, statuses and errors
+(`409 jobs_off`, `404 not_found`, `409 not_failed`).
+
+- **Turning it on:** `OPENVOICE_JOBS=1` (only that value) with a configured
+  ASR worker and an absolute `OPENVOICE_DATA_DIR`, else startup fails.
+  Unlike Python, there is no `~/.openvoice` default, so the experiment never
+  writes into a real host's folder by accident, and turning jobs off deletes
+  nothing. `OPENVOICE_MAX_JOB_SECONDS` (1–14,400, default 14,400) bounds the
+  recording. Capabilities report `jobs: {enabled, modes, max_seconds}`, or
+  `{enabled: false}`; `modes` lists `transcribe`, then `polish` and
+  `translate` when configured.
+- **Submitting:** `POST /v1/jobs` takes the same multipart form and WAV as
+  dictate, up to the job limit, within 600 seconds. Options are parsed as
+  for dictate; a mode other than transcribe, polish or translate gets `400
+  unsupported_option`, and empty audio `400 bad_audio`. One upload runs at
+  a time (else `429`): the body is held in memory once, as in Python. The
+  answer is `202` with the job, after the folder is written.
+- **Storage:** `OPENVOICE_DATA_DIR/jobs/<32 hex>/` (0700) holds `audio.pcm`
+  and `job.json` (0600), in Python's layout: `id`, `status`, `created`,
+  the options as sent, `bounds` in samples, `pieces` (`raw` and `text`) and
+  `error`. `job.json` is written to `job.tmp` and renamed after every piece.
+  Records that do not parse, or have unordered bounds, are treated as absent.
+- **Cutting:** pieces of about 30 s, cut in the middle of the quietest
+  100 ms frame between 25 and 35 s after the last cut, ties to the first
+  frame. On four random recordings (36 s to one hour, 119 cuts) the cuts
+  matched Python's `cuts()` exactly. Text is joined with spaces, except
+  next to CJK characters.
+- **Running:** one job at a time, oldest first, on a task beside sessions
+  and dictate. Each piece goes through `listen::process`, as dictate does.
+  ASR `backend_unavailable` is retried every 5 s for 10 minutes; any other
+  failure ends the job `failed` with the text so far and keeps its audio
+  for `POST /v1/jobs/{id}/retry`. `done` and `cancelled` delete the audio.
+- **Restart:** startup queues every `queued` or `running` job, oldest
+  first, from its first piece not done. A `SIGKILL` loses only the piece in
+  flight.
+- **Cancel and delete:** both abort the job's task, which drops its model
+  request at once, and wait for it. A job that finished meanwhile stays
+  `done`. Delete then removes the folder.
+
+## Remaining gaps
+
+No fast speech model for partials, lossless splitting of continuous speech under VAD,
+speaker labels, language inference, other processing options
+or modes. No dictate streaming (`?stream=1`), result caching by `request_id`,
+compressed audio, HTTP translation, tools, notes, speech output or
+browser CORS support. Jobs persist only their own folder. Unsupported
+requests have no success stubs. Passing these focused checks and the
+[shared black-box suite](../../tests/contract/README.md) establishes neither
+parity nor architecture acceptance.

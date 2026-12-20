@@ -21,10 +21,11 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
-pub const SECONDS: usize = 3;
 const MAX_PENDING: usize = 8;
-// Input per session, silence included, for every model.
-const MAX_SESSION_BYTES: usize = 60 * 32000;
+// Input per session, silence included, for every model: at least 60 s, and
+// at least one push-to-talk utterance at the audio limit. Python has no such
+// cap. The wall clock allows 60 s more, for the last recognition.
+const MIN_SESSION_SECONDS: usize = 60;
 const MAX_FRAME: usize = 64000;
 // About 0.6 s of new utterance audio between live partials, as in Python.
 const PARTIAL_BYTES: usize = 19200;
@@ -267,7 +268,9 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
 }
 
 async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let seconds = worker.map_or(0, Worker::seconds);
+    let session_seconds = seconds.max(MIN_SESSION_SECONDS);
+    let deadline = Instant::now() + Duration::from_secs(session_seconds as u64 + 60);
     let config = start(control(receive(ws, deadline).await?)?, worker)?;
     if config.options.mode == Mode::Transcribe && worker.is_none() {
         return Err(UNSUPPORTED);
@@ -279,10 +282,11 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         stopped: false,
         segmenter: config
             .vad
-            .map(|(model, end_ms)| Segmenter::new(model, end_ms)),
+            .map(|(model, end_ms)| Segmenter::new(model, end_ms, seconds)),
         pending: VecDeque::new(),
         total: 0,
-        press: Press::default(),
+        max_total: session_seconds * 32000,
+        press: Press::new(seconds),
         worker,
         partial: None,
         partial_from: 0,
@@ -321,6 +325,7 @@ pub(crate) struct Session<'a> {
     segmenter: Option<Segmenter>,
     pending: VecDeque<(usize, Vec<u8>)>,
     total: usize,
+    max_total: usize,
     press: Press,
     worker: Option<&'a Worker>,
     partial: Option<Partial<'a>>,
@@ -397,7 +402,7 @@ impl<'a> Session<'a> {
                 if bytes.is_empty()
                     || bytes.len() % 2 != 0
                     || bytes.len() > MAX_FRAME
-                    || self.total + bytes.len() > MAX_SESSION_BYTES
+                    || self.total + bytes.len() > self.max_total
                 {
                     return Err(BAD);
                 }

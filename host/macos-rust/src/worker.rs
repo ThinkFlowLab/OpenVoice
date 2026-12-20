@@ -20,6 +20,7 @@ pub struct Worker {
     polish: bool,
     summarize: bool,
     mt: Option<String>,
+    seconds: usize,
 }
 
 const UNAVAILABLE: &str = "backend_unavailable";
@@ -46,6 +47,8 @@ impl Worker {
         polish: bool,
         translate: bool,
         summarize: bool,
+        seconds: usize,
+        timeout: Duration,
     ) -> io::Result<Option<Self>> {
         let needs_llm = polish || summarize;
         let direct = env::var_os("OPENVOICE_EXPERIMENTAL_ASR_PORT");
@@ -99,7 +102,7 @@ impl Worker {
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
-            .timeout(Duration::from_secs(3))
+            .timeout(timeout)
             .pool_max_idle_per_host(0)
             .build()
             .map_err(|_| io::Error::other("Worker client initialization failed"))?;
@@ -111,6 +114,7 @@ impl Worker {
             polish,
             summarize,
             mt,
+            seconds,
         }))
     }
 
@@ -146,6 +150,11 @@ impl Worker {
         }
         Ok((text.into(), language.into()))
     }
+    /// OPENVOICE_MAX_AUDIO_SECONDS: the longest dictation or utterance.
+    pub fn seconds(&self) -> usize {
+        self.seconds
+    }
+
     pub fn can_polish(&self) -> bool {
         self.polish && self.chat.is_some()
     }

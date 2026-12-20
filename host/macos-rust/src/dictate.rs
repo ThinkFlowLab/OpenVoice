@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, time::timeout};
 
-const MAX_PCM: usize = listen::SECONDS * 32000;
 const UPLOAD: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
@@ -51,7 +50,8 @@ impl Dictate {
     }
 
     async fn dictate(&self, req: Request) -> Result<Value, Response> {
-        let (audio, given) = read_form(req, MAX_PCM, UPLOAD).await?;
+        let max_pcm = self.worker.as_ref().map_or(0, Worker::seconds) * 32000;
+        let (audio, given) = read_form(req, max_pcm, UPLOAD).await?;
         let options =
             listen::options(given.as_ref(), self.worker.as_ref()).map_err(option_error)?;
         let worker = self
@@ -65,7 +65,7 @@ impl Dictate {
                     "Mode is unavailable on this host.",
                 )
             })?;
-        let pcm = decode(audio.as_deref(), MAX_PCM)?;
+        let pcm = decode(audio.as_deref(), max_pcm)?;
         match listen::process(&mut Waiter::Direct, worker, 1, pcm, &options).await {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(Failure::Recognition(code))) => {

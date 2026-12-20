@@ -288,3 +288,30 @@ fn summary_bridge_requires_asr_and_literal_llm() {
             .env("OPENVOICE_LLM_KEY", "fixture"),
     );
 }
+
+#[test]
+fn audio_limit_and_worker_timeout_are_validated() {
+    let cases = [
+        (
+            "OPENVOICE_MAX_AUDIO_SECONDS",
+            ["0", "-1", "abc", "14401"].as_slice(),
+        ),
+        (
+            "OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS",
+            ["0", "60001", "x"].as_slice(),
+        ),
+    ];
+    for (name, values) in cases {
+        for value in values {
+            let output = command()
+                .env("OPENVOICE_EXPERIMENTAL_ASR_PORT", "9")
+                .env(name, value)
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert!(message.contains(&format!("Invalid {name}")) && !message.contains("listening"));
+        }
+    }
+}

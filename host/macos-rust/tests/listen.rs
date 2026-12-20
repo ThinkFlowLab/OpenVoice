@@ -57,7 +57,13 @@ impl Host {
         let stub = TcpListener::bind("127.0.0.1:0").unwrap();
         stub.set_nonblocking(true).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_openvoice-macos-experiment"));
-        command.env_clear().env("OPENVOICE_PORT", "0");
+        // The contract runner's 3 s audio limit, and model requests that
+        // time out in 3 s, unless a test configures otherwise.
+        command
+            .env_clear()
+            .env("OPENVOICE_PORT", "0")
+            .env("OPENVOICE_MAX_AUDIO_SECONDS", "3")
+            .env("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "3000");
         configure(&mut command, stub.local_addr().unwrap());
         let mut child = command
             .stdout(Stdio::piped())
@@ -604,6 +610,27 @@ fn configured_discovery_advertises_silero_level_and_off() {
         json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["pcm_s16le"],
         "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},"max_audio_seconds":3,"jobs":{"enabled":false}})
     );
+}
+
+// Without OPENVOICE_MAX_AUDIO_SECONDS the limit is Python's 600 s: a 4 s
+// press is one utterance, not split at 2,976 ms.
+#[test]
+fn default_audio_limit_is_600_seconds_as_in_python() {
+    let host = Host::configured(|cmd, addr| {
+        cmd.env_remove("OPENVOICE_MAX_AUDIO_SECONDS")
+            .env("OPENVOICE_EXPERIMENTAL_ASR_PORT", addr.port().to_string());
+    });
+    assert_eq!(capabilities(&host)["max_audio_seconds"], 600);
+    let input: Vec<u8> = (0..128_000u32).map(|i| (i % 199) as u8 | 1).collect();
+    let mut ws = press(&host, &[input[..64000].to_vec(), input[64000..].to_vec()]);
+    let (stream, body) = request(&host.stub, "/v1/audio/transcriptions", 200_000);
+    let wav = &body[body.windows(4).position(|w| w == b"RIFF").unwrap()..];
+    assert_eq!(wav[40..44], 128_000u32.to_le_bytes());
+    assert_eq!(&wav[44..44 + input.len()], &input[..]);
+    reply(stream, 200, r#"{"text":"one press","language":"en"}"#);
+    let transcript = event(&mut ws, "transcript");
+    assert_eq!(transcript["raw"], "one press");
+    check_final(&mut ws, "one press", "one press", "en");
 }
 
 fn capabilities(host: &Host) -> Value {

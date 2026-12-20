@@ -97,13 +97,27 @@ partials, the push-to-talk split, dictate 413, 502 and 503, ASR process
 exit, and jobs across a `SIGKILL` restart. The Python host passed the same
 run. The suite is partial coverage of contract 0.9 (see its README).
 
+### Audio limit
+
+As in Python, `OPENVOICE_MAX_AUDIO_SECONDS` (default 600, at least 1) is
+advertised as `max_audio_seconds` and sets the longest dictation and
+push-to-talk utterance. A hands-free utterance ends at 30 seconds, or at
+the limit when that is shorter. Unlike Python, values over 14,400 (four
+hours, the jobs limit) stop startup. The contract runner sets 3 for its
+split check.
+
 ### Stub protocol
 
 The ASR stub receives a multipart POST to
 `http://127.0.0.1:<port>/v1/audio/transcriptions` with model
-`experimental-stub` and a PCM WAV file. A 200 response needs JSON strings
-`text` and `language` (1–32 bytes for language). The response body limit
-is 16 KiB and the request timeout is three seconds. HTTP 503, disconnects,
+`experimental-stub` and a PCM WAV file. A 200 response needs a JSON string
+`text`. As in Python, `language` (1–32 bytes) is optional: real servers
+such as llama-server send none. Without it, a Qwen3-ASR prefix
+`language English<asr_text>` or `language Chinese<asr_text>` gives `en` or
+`zh` and is removed, and otherwise the language is `auto`. The response
+body limit is 16 KiB. Model requests time out after 60 seconds, as in
+Python (`OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS`, 1–60,000, shortens it
+for tests). HTTP 503, disconnects,
 incomplete bodies and timeouts give `backend_unavailable`. Other non-200
 statuses, malformed responses and oversized bodies give `asr_failed`.
 
@@ -148,11 +162,12 @@ Send the following JSON text frame with a configured stub.
    only, and sending valid PCM fails with `unsupported_option`. Explicit
    polish without a configured chat stub fails before `ready`.
 2. Send nonempty binary messages in whole samples, at most 64,000 bytes
-   each and 1,920,000 bytes (60 seconds) per session. The first emits
+   each and the session cap below per session. The first emits
    `speech_start` for utterance 1 at 0 ms. Pauses stay in the same span.
    With partials on (see below), expect `partial` events while it lasts.
-   Like Python, a span ends at the 93-chunk cap (95,232 bytes, 2,976 ms,
-   under `max_audio_seconds: 3`) with `speech_end`, even mid-message. The
+   Like Python, a span ends at `max_audio_seconds` of 32 ms chunks (600 s
+   by default; 93 chunks, 2,976 ms, with the contract runner's 3) with
+   `speech_end`, even mid-message. The
    next byte opens the next utterance at that offset: no gap, overlap or
    loss, and a tail of any length is kept. Each span is recognized
    separately, in order, while capture continues.
@@ -167,7 +182,9 @@ Send the following JSON text frame with a configured stub.
    cancels pending response work. Already submitted bytes cannot be recalled.
 
 Four simultaneous sessions are allowed. Start and subsequent data messages
-have a 30-second deadline, with a 60-second total capture limit. Ping and
+have a 30-second deadline. A session takes at most `max_audio_seconds` or
+60 seconds of audio, whichever is longer, and lasts at most 60 seconds
+more than that. Python has no such total. Ping and
 pong do not extend deadlines. JSON controls are limited to 4 KiB. Sends
 time out after two seconds. A broken transport can prevent error delivery.
 
@@ -238,14 +255,15 @@ are not a public contract.
   down. Silence alone produces no utterance. Below six loud chunks an
   opened span gets `speech_dropped` and no upload or result.
 - The [reference](../../docs/reference.md#websocket-get-v1listen-the-streaming-route)
-  describes a 30-second endpoint. Like Python with a three-second limit,
-  this experiment caps the entire span including pre-roll at 93
-  complete chunks (95,232 bytes, 2,976 ms), below the advertised
-  `max_audio_seconds: 3`. Even continuous speech must establish a new
+  describes a 30-second endpoint. Like Python, this experiment caps the
+  entire span including pre-roll at 30 seconds, or at `max_audio_seconds`
+  when that is shorter: 93 complete chunks (95,232 bytes, 2,976 ms) with
+  the contract runner's 3. Even continuous speech must establish a new
   onset after that boundary. A short tail can be lost. A long configured
   pause cannot override the cap.
 
-Synthetic continuous loud PCM followed by stop gave these results.
+With `OPENVOICE_MAX_AUDIO_SECONDS=3`, synthetic continuous loud PCM
+followed by stop gave these results.
 Every row sent exactly 0–2,976 ms to ASR first and finished with
 `done` and close 1000, without a session error.
 
@@ -258,8 +276,8 @@ Every row sent exactly 0–2,976 ms to ASR first and finished with
 | 3,200 | 224 ms uploaded intact as utterance 2, no gap or overlap |
 
 Every model, VAD off included, accepts nonempty even messages up to
-64,000 bytes and at most 1,920,000 input bytes per session (60 seconds
-including silence).
+64,000 bytes, and per session at most `max_audio_seconds` or 60 seconds
+of input, whichever is longer, silence included.
 Excess fails with `bad_request`. The same capture deadlines apply.
 Each of the four sessions runs at most one worker operation at a time
 for ended spans, plus at most one live partial.
@@ -271,7 +289,7 @@ earlier result. Recognition failure gives a retryable utterance error
 and processing continues. Empty ASR still emits transcript then final.
 Stop can move the one active span to the back of the queue even when
 all eight places are full. That leaves at most nine waiting and one in
-flight (at most 10 × 95,232 bytes of PCM payload per session,
+flight (at most 10 spans at the span cap of PCM payload per session,
 excluding allocation overhead and transport and worker buffers).
 The host drains them in order before `done` and close 1000. Disconnect
 cancels pending work. Further data or controls such as a second stop
@@ -326,7 +344,7 @@ are unimplemented.
    temperature zero, the token cap, Python's single-language system prompt
    for the form and the prepared user text. No dictionary, mixed-language
    additions, audio, expansions or MT call. Chat has an 8 KiB serialized
-   request cap, 16 KiB response cap and three-second timeout. Disconnect
+   request cap, 16 KiB response cap and the 60-second worker timeout. Disconnect
    cancels outstanding work. The first choice must have string content
    and a missing or literal `stop` finish reason. Worker or guard failure
    returns prepared text with `summarize_failed`.
@@ -428,7 +446,7 @@ translation user prompt. The requested token limit is twice the prepared
 source's Unicode scalar count plus 64. No model discovery, context sizing,
 production model selection or quality evaluation runs. The serialized
 request limit is 8 KiB, the response body limit 16 KiB and the worker
-timeout three seconds. Disconnect cancels the pending response.
+timeout 60 seconds. Disconnect cancels the pending response.
 
 Require HTTP 200, JSON and a first choice with explicit
 `finish_reason: "stop"` (stricter than Python's default for an absent
@@ -456,7 +474,7 @@ for a chat response. Only `final.result.text` can contain the edit.
   the fixed stub model name, temperature zero, a fixed system instruction
   and a user message containing the transcript and empty settings.
   No audio or client credentials go to chat. The serialized request
-  limit is 8 KiB, response limit 16 KiB and timeout three seconds per
+  limit is 8 KiB, response limit 16 KiB and timeout 60 seconds per
   worker. Disconnect cancels the pending request.
 - The first choice must contain nonempty string message content.
   A supplied finish reason must be `stop`. The edit must be ASCII and
@@ -542,7 +560,7 @@ mode (polish) fails with `400 unsupported_option`.
 - Audio must be RIFF WAVE, PCM16, 16 kHz, mono (other chunks are skipped).
   There is no ffmpeg: anything else gets `415 bad_audio`. All-zero audio
   gives `200` with empty `raw` and `text`, without a worker call.
-- Over 96,000 bytes of PCM (`max_audio_seconds: 3`) gets `413
+- PCM over `max_audio_seconds` (600 s, 19,200,000 bytes, by default) gets `413
   audio_too_long`. So does a body over the audio plus 1 MiB for options and
   framing, refused from `Content-Length` before reading, or as it arrives.
 - Malformed multipart, a repeated `audio` or `options` part, missing audio,

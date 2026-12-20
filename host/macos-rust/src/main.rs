@@ -66,7 +66,21 @@ async fn main() -> io::Result<()> {
             _ => return Err(io::Error::other("Unexpected or repeated argument")),
         }
     }
-    let worker = worker::Worker::configured(bridge, polish, mt, summarize)?;
+    // As Python: OPENVOICE_MAX_AUDIO_SECONDS, default 600 and at least 1.
+    // Unlike Python, at most 14,400 (four hours), like jobs.
+    let seconds = setting("OPENVOICE_MAX_AUDIO_SECONDS", "600")?
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=jobs::MAX_SECONDS).contains(n))
+        .ok_or_else(|| io::Error::other("Invalid OPENVOICE_MAX_AUDIO_SECONDS"))?;
+    // Model requests wait 60 s, as Python's client. Tests shorten it.
+    let timeout = setting("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "60000")?
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (1..=60_000).contains(n))
+        .map(std::time::Duration::from_millis)
+        .ok_or_else(|| io::Error::other("Invalid OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS"))?;
+    let worker = worker::Worker::configured(bridge, polish, mt, summarize, seconds, timeout)?;
     listen::silero::load();
     let jobs = jobs(worker.as_ref())?;
     let listener = TcpListener::bind(addr).await?;
@@ -175,7 +189,7 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
         let mut response = json!({
             "contract": "0.9", "modes": modes, "audio_formats":["pcm_s16le"],
             "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},
-            "max_audio_seconds": listen::SECONDS, "jobs": jobs.capabilities()
+            "max_audio_seconds": worker.seconds(), "jobs": jobs.capabilities()
         });
         if mt {
             response["output_languages"] = json!([translate::TARGET]);

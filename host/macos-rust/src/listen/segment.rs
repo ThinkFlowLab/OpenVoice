@@ -7,9 +7,6 @@ const CHUNK: usize = 1024;
 const PRE_ROLL: usize = 8;
 const ONSET: usize = 3;
 const MIN_SPEECH: usize = 6;
-const MAX_CHUNKS: usize = super::SECONDS * 1000 / 32;
-// The longest span in bytes, for every model: 93 chunks (2,976 ms).
-const MAX_SPAN: usize = MAX_CHUNKS * CHUNK;
 // Silero probabilities: hysteresis keeps a span open through softer speech.
 const START_PROB: f32 = 0.5;
 const END_PROB: f32 = 0.35;
@@ -79,6 +76,8 @@ pub(super) enum Boundary {
 pub(super) struct Segmenter {
     detector: Detector,
     end_chunks: usize,
+    // As Python: min(30, max_audio_seconds) seconds of 32 ms chunks.
+    max_chunks: usize,
     tail: Vec<u8>,
     fed: usize,
     n: usize,
@@ -90,7 +89,7 @@ pub(super) struct Segmenter {
 }
 
 impl Segmenter {
-    pub(super) fn new(model: Model, end_ms: usize) -> Self {
+    pub(super) fn new(model: Model, end_ms: usize, seconds: usize) -> Self {
         let detector = match model {
             Model::Level => Detector::Level(Scorer { noise: 0.005 }),
             Model::Silero => Detector::Silero(Box::new(Silero::new())),
@@ -98,6 +97,7 @@ impl Segmenter {
         Self {
             detector,
             end_chunks: end_ms / 32,
+            max_chunks: seconds.min(30) * 1000 / 32,
             tail: Vec::new(),
             fed: 0,
             n: 0,
@@ -162,7 +162,8 @@ impl Segmenter {
                 start_ms: self.start_ms(),
             });
         }
-        if self.active && (self.quiet >= self.end_chunks || self.audio.len() >= MAX_CHUNKS * CHUNK)
+        if self.active
+            && (self.quiet >= self.end_chunks || self.audio.len() >= self.max_chunks * CHUNK)
         {
             self.finish(events);
         }
@@ -190,14 +191,24 @@ impl Segmenter {
 /// Push-to-talk: every byte is speech, as in Python's `model == "off"`
 /// segmenter. A span opens with the first byte and ends at stop, or at the
 /// span cap, where the next byte opens a contiguous one. Nothing is dropped.
-#[derive(Default)]
 pub(super) struct Press {
+    // As Python: max_audio_seconds of 32 ms chunks, in bytes.
+    max_span: usize,
     audio: Vec<u8>,
     fed: usize,
     n: usize,
 }
 
 impl Press {
+    pub(super) fn new(seconds: usize) -> Self {
+        Self {
+            max_span: seconds * 1000 / 32 * CHUNK,
+            audio: Vec::new(),
+            fed: 0,
+            n: 0,
+        }
+    }
+
     pub(super) fn open(&self) -> Option<(usize, &[u8])> {
         (!self.audio.is_empty()).then_some((self.n, &self.audio[..]))
     }
@@ -212,11 +223,11 @@ impl Press {
                     start_ms: self.fed / 32,
                 });
             }
-            let take = (MAX_SPAN - self.audio.len()).min(bytes.len());
+            let take = (self.max_span - self.audio.len()).min(bytes.len());
             self.audio.extend_from_slice(&bytes[..take]);
             self.fed += take;
             bytes = &bytes[take..];
-            if self.audio.len() == MAX_SPAN {
+            if self.audio.len() == self.max_span {
                 self.finish(&mut events);
             }
         }
@@ -246,6 +257,10 @@ impl Press {
 mod tests {
     use super::{Boundary::*, *};
 
+    // The contract runner's OPENVOICE_MAX_AUDIO_SECONDS: 93 chunks (2,976 ms).
+    const SECONDS: usize = 3;
+    const MAX_SPAN: usize = SECONDS * 1000 / 32 * CHUNK;
+
     fn pcm(sample: i16, count: usize) -> Vec<u8> {
         sample.to_le_bytes().repeat(count * CHUNK / 2)
     }
@@ -267,7 +282,7 @@ mod tests {
 
     #[test]
     fn consecutive_onset_and_quiet_with_interrupted_runs() {
-        let mut level = Segmenter::new(Model::Level, 200);
+        let mut level = Segmenter::new(Model::Level, 200, SECONDS);
         let loud = pcm(-6000, 1);
         let quiet = pcm(0, 1);
         for chunk in [&loud, &loud, &quiet, &loud, &loud] {
@@ -300,7 +315,7 @@ mod tests {
         ]
         .concat();
         for size in [2, 78, 1024, 1030, input.len()] {
-            let mut level = Segmenter::new(Model::Level, 512);
+            let mut level = Segmenter::new(Model::Level, 512, SECONDS);
             let mut events: Vec<_> = input
                 .chunks(size)
                 .flat_map(|part| level.feed(part))
@@ -336,7 +351,7 @@ mod tests {
 
     #[test]
     fn final_partial_can_open_and_drop_or_end_without_double_flush() {
-        let mut level = Segmenter::new(Model::Level, 512);
+        let mut level = Segmenter::new(Model::Level, 512, SECONDS);
         assert!(level.feed(&pcm(6000, 3)[..CHUNK * 2 + 512]).is_empty());
         assert_eq!(
             level.stop(),
@@ -350,7 +365,7 @@ mod tests {
                 }
             ]
         );
-        let mut level = Segmenter::new(Model::Level, 512);
+        let mut level = Segmenter::new(Model::Level, 512, SECONDS);
         let input = [pcm(6000, 6), pcm(0, 15), vec![0; 2]].concat();
         assert_eq!(level.feed(&input), [Start { n: 1, start_ms: 0 }]);
         assert_eq!(
@@ -366,7 +381,7 @@ mod tests {
 
     #[test]
     fn silero_ignores_silence_and_segments_a_voiced_span() {
-        let mut silero = Segmenter::new(Model::Silero, 200);
+        let mut silero = Segmenter::new(Model::Silero, 200, SECONDS);
         assert!(silero.feed(&vec![0; 32000]).is_empty());
         assert!(silero.stop().is_empty());
 
@@ -377,7 +392,7 @@ mod tests {
             vec![0; 10 * CHUNK],
         ]
         .concat();
-        let mut silero = Segmenter::new(Model::Silero, 200);
+        let mut silero = Segmenter::new(Model::Silero, 200, SECONDS);
         let mut events = Vec::new();
         for part in input.chunks(3000) {
             events.extend(silero.feed(part));
@@ -403,7 +418,7 @@ mod tests {
     fn press_cuts_at_the_span_cap_into_contiguous_utterances() {
         let input: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
         for size in [2, 1000, 64_000] {
-            let mut press = Press::default();
+            let mut press = Press::new(SECONDS);
             let mut events: Vec<_> = input[..96_000]
                 .chunks(size)
                 .flat_map(|part| press.feed(part))
@@ -436,7 +451,7 @@ mod tests {
 
     #[test]
     fn press_exactly_at_the_cap_ends_once_and_stop_adds_nothing() {
-        let mut press = Press::default();
+        let mut press = Press::new(SECONDS);
         assert_eq!(press.feed(&[1; 64_000]), [Start { n: 1, start_ms: 0 }]);
         assert_eq!(press.open().map(|(n, a)| (n, a.len())), Some((1, 64_000)));
         let events = press.feed(&[1; MAX_SPAN - 64_000]);
@@ -450,6 +465,6 @@ mod tests {
         ));
         assert!(press.open().is_none());
         assert!(press.stop().is_empty());
-        assert!(Press::default().stop().is_empty());
+        assert!(Press::new(SECONDS).stop().is_empty());
     }
 }

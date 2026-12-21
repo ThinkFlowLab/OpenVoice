@@ -98,3 +98,29 @@ class Segmenter:
     def audio(self) -> bytes:
         """Audio of the utterance so far (for live partial transcripts)."""
         return b"".join(self._audio)
+
+
+def pieces(pcm: bytes, vad, longest_s=15) -> list:
+    """A long recording cut into pieces of up to about `longest_s` each, in the middle of pauses `vad` hears, so
+    nothing is dropped: the pieces join back into `pcm`. A piece is longer only when one utterance is, up to the
+    Segmenter's 30 s, where it is cut mid-speech. The whole recording when the VAD hears no pause."""
+    seg, cuts, pause = Segmenter(), [], None
+    for i in range(0, len(pcm) - CHUNK_BYTES + 1, CHUNK_BYTES):
+        chunk = pcm[i:i + CHUNK_BYTES]
+        event, at = seg.feed(chunk, vad(chunk)), i + CHUNK_BYTES
+        if event and event[0] == "end":
+            if len(event[1]) >= seg.max_chunks * CHUNK_BYTES:
+                cuts.append(at)  # cut short at 30 s: no pause to cut in
+            else:
+                pause = at - seg.end_chunks * CHUNK_BYTES  # where the quiet that ended it began
+        elif event and event[0] == "start" and pause is not None:
+            speech = max(pause, at - seg.start_chunks * CHUNK_BYTES)  # where the loud run that started it began
+            cuts.append((pause + speech) // 2)  # both are whole chunks, so this stays on a sample
+            pause = None
+    out, start, last = [], 0, 0
+    for cut in [*cuts, len(pcm)]:
+        if cut - start > longest_s * 32000 and last > start:
+            out.append(pcm[start:last])
+            start = last
+        last = cut
+    return [*out, pcm[start:]]

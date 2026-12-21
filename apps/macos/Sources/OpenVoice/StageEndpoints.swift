@@ -39,6 +39,29 @@ struct StageEndpoint: Codable, Equatable {
     var consentedHost: String
 }
 
+/// Editing stays in memory until Save. Returning to a previous URL never reloads its key or consent.
+struct EndpointDraft {
+    var url: String {
+        didSet {
+            if let base = StageEndpoints.baseURL(url), base == StageEndpoints.baseURL(oldValue) { return }
+            key = ""
+            consent = false
+        }
+    }
+    var model: String
+    var key: String
+    var consent: Bool
+
+    init(saved: StageEndpoint?, key: String) {
+        url = saved?.url ?? ""
+        model = saved?.model ?? ""
+        let valid = StageEndpoints.baseURL(url, hasKey: !key.isEmpty) != nil
+        let server = StageEndpoints.check(url: url, hasKey: !key.isEmpty)
+        consent = valid && server?.host == saved?.consentedHost
+        self.key = valid && (consent || server?.local == true) ? key : ""
+    }
+}
+
 /// The stages the user sent to another server. The app's host gets them
 /// as OPENVOICE_<STAGE>_URL, _MODEL and _KEY when it starts.
 @MainActor
@@ -61,26 +84,58 @@ final class StageEndpoints: ObservableObject {
         guard let parts = URLComponents(string: url.trimmingCharacters(in: .whitespaces)),
               let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = parts.host, !host.isEmpty else { return nil }
-        let local = ["127.0.0.1", "localhost", "::1"].contains(host.lowercased())
+        let local = ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host.lowercased())
         if hasKey && !local && scheme != "https" { return nil }
         return (host, local)
+    }
+
+    /// The host appends /v1 to this base. Apply the same rules to new saves and discovery.
+    nonisolated static func baseURL(_ input: String, hasKey: Bool = false) -> URL? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+              !text.contains("\\"),
+              let url = URL(string: text, encodingInvalidCharacters: false),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              check(url: text, hasKey: hasKey) != nil, let scheme = parts.scheme?.lowercased(),
+              let host = parts.percentEncodedHost, !host.contains("%"),
+              parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil,
+              parts.percentEncodedQuery == nil, parts.percentEncodedFragment == nil,
+              parts.rangeOfPort == nil || parts.port.map({ (1...65535).contains($0) }) == true else { return nil }
+
+        var path = parts.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        if path.hasSuffix("/v1") { path.removeLast(3) }
+        guard !path.hasSuffix("/v1"), !path.hasSuffix("/"),
+              let decoded = path.removingPercentEncoding,
+              decoded.rangeOfCharacter(from: .controlCharacters) == nil, !decoded.contains("\\"),
+              !path.lowercased().contains("%2f"),
+              !decoded.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              !["/chat/completions", "/audio/transcriptions", "/audio/translations", "/audio/speech",
+                "/images/generations", "/v1/completions", "/v1/responses", "/v1/embeddings", "/v1/models"]
+                .contains(where: { decoded.lowercased().hasSuffix($0) }) else { return nil }
+
+        parts.scheme = scheme
+        parts.percentEncodedHost = host.lowercased()
+        parts.port = parts.port == (scheme == "https" ? 443 : 80) ? nil : parts.port
+        parts.percentEncodedPath = path
+        return parts.url
     }
 
     /// Saves `stage`'s server; the host restarts with it. A server off this
     /// Mac needs `consent`. An empty key removes the stored one.
     func set(_ stage: Stage, url: String, model: String, key: String, consent: Bool) -> String? {
-        let url = url.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let model = model.trimmingCharacters(in: .whitespaces)
-        guard let server = Self.check(url: url, hasKey: !key.isEmpty) else {
-            return tr("Enter the server's address, starting with https:// (http:// only for a server on this Mac).",
-                      "请输入服务器地址，以 https:// 开头（只有本机服务器可用 http://）。")
+        guard let base = Self.baseURL(url, hasKey: !key.isEmpty),
+              let server = Self.check(url: base.absoluteString, hasKey: !key.isEmpty) else {
+            return tr("Enter a valid HTTP or HTTPS base URL. A server off this Mac requires HTTPS when using an API key.",
+                      "请输入有效的 HTTP 或 HTTPS 基础 URL。远程服务器使用 API 密钥时必须使用 HTTPS。")
         }
         guard !model.isEmpty else { return tr("Enter the model's name, as the server lists it.", "请输入服务器上的模型名称。") }
         guard server.local || consent else {
             return tr("Tick the box to agree to send this to \(server.host).", "请勾选同意发送到 \(server.host)。")
         }
         Keychain.set(key.isEmpty ? nil : key, for: stage)
-        endpoints[stage] = StageEndpoint(url: url, model: model, consentedHost: server.host)
+        endpoints[stage] = StageEndpoint(url: base.absoluteString, model: model, consentedHost: server.host)
         save()
         return nil
     }

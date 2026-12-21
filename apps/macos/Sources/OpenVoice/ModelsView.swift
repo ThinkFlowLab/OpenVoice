@@ -264,7 +264,7 @@ struct ModelsView: View {
     private func translationServer(removing model: HostSupervisor.DownloadedModel) -> String? {
         guard model.service == .llm, StageEndpoints.translationWaitsForTheLocalTextModel(endpoints.endpoints),
               let url = endpoints.endpoints[.llm]?.url else { return nil }
-        return URLComponents(string: url)?.host
+        return StageEndpoints.baseURL(url)?.host
     }
 
     private func remove(_ model: HostSupervisor.DownloadedModel) {
@@ -382,21 +382,14 @@ private struct EndpointSheet: View {
     let stage: Stage
     @Environment(\.dismiss) private var dismiss
     @State private var elsewhere: Bool
-    @State private var url: String
-    @State private var model: String
-    @State private var key: String
-    /// The server's host name the user agreed to send to; another server asks again.
-    @State private var agreed: String?
+    @State private var draft: EndpointDraft
     @State private var error: String?
 
     init(stage: Stage) {
         self.stage = stage
         let saved = StageEndpoints.shared.endpoints[stage]
         _elsewhere = State(initialValue: saved != nil)
-        _url = State(initialValue: saved?.url ?? "")
-        _model = State(initialValue: saved?.model ?? "")
-        _key = State(initialValue: saved != nil ? Keychain.get(for: stage) ?? "" : "")
-        _agreed = State(initialValue: saved?.consentedHost)
+        _draft = State(initialValue: EndpointDraft(saved: saved, key: saved != nil ? Keychain.get(for: stage) ?? "" : ""))
     }
 
     var body: some View {
@@ -409,16 +402,18 @@ private struct EndpointSheet: View {
             .pickerStyle(.radioGroup)
             if elsewhere {
                 Form {
-                    TextField(tr("Server", "服务器"), text: $url, prompt: Text("https://api.example.com"))
-                    TextField(tr("Model", "模型"), text: $model)
-                    SecureField(tr("API key (if it needs one)", "API 密钥（如需要）"), text: $key)
+                    TextField(tr("API Base URL", "API 基础 URL"), text: $draft.url, prompt: Text("https://api.example.com"))
+                    TextField(tr("Model", "模型"), text: $draft.model)
+                    SecureField(tr("API key (if it needs one)", "API 密钥（如需要）"), text: $draft.key)
                 }
-                Text(tr("Any OpenAI-compatible server: one you run, or a paid cloud model. The key stays in your keychain.",
-                        "任何兼容 OpenAI 的服务器：你自己运行的，或付费云端模型。密钥保存在你的钥匙串中。"))
+                let path = stage == .asr ? "/v1/audio/transcriptions" : "/v1/chat/completions"
+                Text(tr("Use an OpenAI-compatible base URL. A trailing /v1 is optional. The host sends POST requests to \(path) under this base.",
+                        "请输入兼容 OpenAI 的基础 URL，末尾可带 /v1。Host 会向此基础 URL 下的 \(path) 发送 POST 请求。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if let server = StageEndpoints.check(url: url, hasKey: !key.isEmpty), !server.local {
-                    Toggle(isOn: Binding(get: { agreed == server.host }, set: { agreed = $0 ? server.host : nil })) {
+                if let base = StageEndpoints.baseURL(draft.url, hasKey: !draft.key.isEmpty),
+                   let server = StageEndpoints.check(url: base.absoluteString, hasKey: !draft.key.isEmpty), !server.local {
+                    Toggle(isOn: $draft.consent) {
                         Text(tr("Send \(stage.sends) to \(server.host). It leaves this Mac, and that server's own terms apply.",
                                 "把\(stage.sends)发送到 \(server.host)。这些内容会离开本机，并适用该服务器自己的条款。"))
                     }
@@ -441,8 +436,7 @@ private struct EndpointSheet: View {
                         dismiss()
                         return
                     }
-                    let host = StageEndpoints.check(url: url, hasKey: !key.isEmpty)?.host
-                    error = endpoints.set(stage, url: url, model: model, key: key, consent: host != nil && agreed == host)
+                    error = endpoints.set(stage, url: draft.url, model: draft.model, key: draft.key, consent: draft.consent)
                     if error == nil { dismiss() }
                 }
                 .keyboardShortcut(.defaultAction)

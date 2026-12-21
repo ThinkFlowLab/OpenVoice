@@ -49,6 +49,42 @@ jobs:
         if: hashFiles('host/requirements.txt') != ''
         run: python -m pytest -q host .github/release/test_gate.py
 
+  experimental-python-contract:
+    name: Experimental Python host contract (partial)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install host dependencies
+        run: python -m pip install -r host/requirements.txt
+      - name: Set up stable Rust with rustfmt and Clippy
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Check the Rust contract runner
+        timeout-minutes: 10
+        run: |
+          manifest=tests/contract/Cargo.toml
+          cargo fmt --manifest-path "$manifest" --check
+          cargo test --locked --manifest-path "$manifest"
+          cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+      - name: Python host black-box checks (partial coverage, loopback stubs)
+        timeout-minutes: 5
+        run: |
+          echo "::notice::Skipping positive Silero speech only. The optional recording is outside the repository."
+          cargo run --locked --manifest-path tests/contract/Cargo.toml -- --host-cmd 'python -m host.sessions'
+      - name: Report experimental contract failure
+        if: failure()
+        run: |
+          echo "::warning::Experimental Python host contract setup or checks failed. The workflow may still pass."
+          echo "**Experimental Python host contract (partial) failed.** See the failed step in this job. The workflow may still pass." >> "$GITHUB_STEP_SUMMARY"
+
   repo-rules:
     runs-on: ubuntu-latest
     steps:

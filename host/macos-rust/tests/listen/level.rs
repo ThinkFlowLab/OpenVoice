@@ -163,33 +163,6 @@ fn invalid_frames_and_unbounded_silence() {
 }
 
 #[test]
-fn slow_worker_bounds_pending_audio_and_disconnect_cancels() {
-    let host = Host::launch(false, true);
-    let input = [pcm(8000, 192), pcm(0, 512)].concat();
-    for overflow in [false, true] {
-        let mut ws = open(&host);
-        audio(&mut ws, &input);
-        span(&mut ws, 1, 0, 704, "speech_end");
-        let mut worker = host.upload(&input);
-        for n in 2..=9 {
-            audio(&mut ws, &input);
-            span(&mut ws, n, (n - 1) * 704, n * 704, "speech_end");
-        }
-        if overflow {
-            audio(&mut ws, &input);
-            utterance(&mut ws, "speech_start", 10);
-            failure(&mut ws, "rate_limited", false);
-        }
-        drop(ws);
-        assert_eq!(worker.read(&mut [0]).unwrap(), 0);
-        assert_eq!(
-            host.stub.accept().unwrap_err().kind(),
-            ErrorKind::WouldBlock
-        );
-    }
-}
-
-#[test]
 fn explicit_level_options_and_multiple_boundaries_in_one_message() {
     let host = Host::launch(false, true);
     for vad in [
@@ -227,10 +200,15 @@ fn segment(n: u64) -> Vec<u8> {
     data
 }
 
+// As Python: with four utterances waiting for recognition, the session
+// stops reading until recognition catches up. Nothing is dropped and the
+// session goes on (backpressure, #318).
 fn saturated_stop(host: &Host) -> (Socket, TcpStream) {
     queue_until_stop(host, start())
 }
 
+/// Utterance 1 at the worker and 2 to 5 waiting: the session stops reading.
+/// The rest of the audio and stop are sent; nothing of it is read yet.
 fn queue_until_stop(host: &Host, mut msg: Value) -> (Socket, TcpStream) {
     let mut ws = host.connect("", &[]);
     msg["vad"]["model"] = json!("level");
@@ -238,22 +216,60 @@ fn queue_until_stop(host: &Host, mut msg: Value) -> (Socket, TcpStream) {
     audio(&mut ws, &segment(1));
     span(&mut ws, 1, 0, 704, "speech_end");
     let first = host.upload(&segment(1));
-    for n in 2..=9 {
+    for n in 2..=5 {
         audio(&mut ws, &segment(n));
         span(&mut ws, n, (n - 1) * 704, n * 704, "speech_end");
     }
-    audio(&mut ws, &segment(10));
-    assert_eq!(utterance(&mut ws, "speech_start", 10)["start_ms"], 6336);
+    for n in 6..=10 {
+        audio(&mut ws, &segment(n));
+    }
     stop(&mut ws);
-    // Stop must acknowledge the tail without waiting for the blocked ASR.
-    let end = utterance(&mut ws, "speech_end", 10);
-    assert_eq!(end["start_ms"], 6336);
-    assert_eq!(end["end_ms"], 6528);
+    quiet(&mut ws);
     assert_eq!(
         host.stub.accept().unwrap_err().kind(),
         ErrorKind::WouldBlock
     );
     (ws, first)
+}
+
+/// No event: the session reads nothing more for now.
+fn quiet(ws: &mut Socket) {
+    ws.get_ref()
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    match ws.read() {
+        Err(tungstenite::Error::Io(e))
+            if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        other => panic!("expected no event: {other:?}"),
+    }
+    deadlines(ws.get_ref());
+}
+
+/// With utterance `n` done, one waits less: the session reads again, and
+/// utterance n + 5 starts and ends (the last one at stop).
+fn resumed(ws: &mut Socket, n: u64) {
+    match n + 5 {
+        10 => {
+            assert_eq!(utterance(ws, "speech_start", 10)["start_ms"], 6336);
+            let end = utterance(ws, "speech_end", 10);
+            assert_eq!(
+                (&end["start_ms"], &end["end_ms"]),
+                (&json!(6336), &json!(6528))
+            );
+        }
+        m if m < 10 => span(ws, m, (m - 1) * 704, m * 704, "speech_end"),
+        _ => {}
+    }
+}
+
+fn answer(host: &Host, n: u64) -> String {
+    let raw = n.to_string();
+    reply(
+        host.upload(&segment(n)),
+        200,
+        &json!({"text":raw,"language":"en"}).to_string(),
+    );
+    raw
 }
 
 #[test]
@@ -269,15 +285,11 @@ fn saturated_stop_drains_in_order() {
             reply(first, 200, r#"{"text":"1","language":"en"}"#);
             recognized(&mut ws, 1, "1");
         }
+        resumed(&mut ws, 1);
         for n in 2..=10 {
-            let stream = host.upload(&segment(n));
-            let raw = n.to_string();
-            reply(
-                stream,
-                200,
-                &json!({"text":raw,"language":"en"}).to_string(),
-            );
+            let raw = answer(&host, n);
             recognized(&mut ws, n, &raw);
+            resumed(&mut ws, n);
         }
         done(&mut ws);
         assert_eq!(
@@ -287,25 +299,64 @@ fn saturated_stop_drains_in_order() {
     }
 }
 
+// While it reads nothing, the session cannot see the client leave. As in
+// Python, it goes on with what the client sent before leaving, as reading
+// resumes, and stops at the end of it (or at a failed send), releasing its
+// place. The work is bounded by the audio already sent.
 #[test]
-fn saturated_stop_disconnect_and_invalid_input_release_session() {
+fn saturated_stop_disconnect_releases_session() {
     let host = Host::launch(false, true);
     let _held: Vec<_> = (0..3).map(|_| host.ready()).collect();
-    for invalid in [false, true] {
-        let (mut ws, mut first) = saturated_stop(&host);
-        if invalid {
-            stop(&mut ws);
-            failure(&mut ws, "bad_request", false);
-        }
+    for stall in [false, true] {
+        let (ws, first) = saturated_stop(&host);
         drop(ws);
-        first
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .unwrap();
-        assert_eq!(first.read(&mut [0]).unwrap(), 0);
-        assert_eq!(
-            host.stub.accept().unwrap_err().kind(),
-            ErrorKind::WouldBlock
-        );
+        if stall {
+            // The three-second worker deadline ends the request.
+            drop(first);
+        } else {
+            reply(first, 200, r#"{"text":"1","language":"en"}"#);
+        }
+        let mut uploads = 0;
+        loop {
+            let end = Instant::now() + Duration::from_secs(5);
+            let stream = loop {
+                match host.stub.accept() {
+                    Ok((stream, _)) => break Some(stream),
+                    Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < end => {
+                        sleep(Duration::from_millis(20))
+                    }
+                    _ => break None,
+                }
+            };
+            let Some(stream) = stream else { break };
+            uploads += 1;
+            stream.set_nonblocking(false).unwrap();
+            deadlines(&stream);
+            // A request the ending session cancels may leave its
+            // connection empty.
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                continue;
+            }
+            assert_eq!(line, "POST /v1/audio/transcriptions HTTP/1.1\r\n");
+            let mut len = 0;
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
+                    len = n.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; len];
+            if reader.read_exact(&mut body).is_ok() {
+                reply(reader.into_inner(), 200, r#"{"text":"n","language":"en"}"#);
+            }
+        }
+        assert!(uploads <= 9, "{uploads}");
         let mut next = open(&host);
         stop(&mut next);
         done(&mut next);
@@ -321,6 +372,7 @@ fn long_expansion_during_saturated_stop() {
     let (mut ws, first) = queue_until_stop(&host, msg);
     reply(first, 200, r#"{"text":"first","language":"en"}"#);
     recognized(&mut ws, 1, "first");
+    resumed(&mut ws, 1);
     let raw = "x ".repeat(17);
     reply(
         host.upload(&segment(2)),
@@ -334,14 +386,11 @@ fn long_expansion_during_saturated_stop() {
     // As Python: the whole expansion, about 34 KiB.
     let text = &utterance(&mut ws, "final", 2)["result"]["text"];
     assert_eq!(text, &json!(vec!["by the way".repeat(200); 17].join(" ")));
+    resumed(&mut ws, 2);
     for n in 3..=10 {
-        let raw = n.to_string();
-        reply(
-            host.upload(&segment(n)),
-            200,
-            &json!({"text":raw,"language":"en"}).to_string(),
-        );
+        let raw = answer(&host, n);
         recognized(&mut ws, n, &raw);
+        resumed(&mut ws, n);
     }
     done(&mut ws);
     // With three permits still held, a new session proves the fourth was released.

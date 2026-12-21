@@ -19,6 +19,7 @@ mod listen;
 mod polish;
 mod replacements;
 mod summary;
+mod text;
 mod translate;
 mod worker;
 
@@ -138,7 +139,13 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
         jobs.clone(),
         jobs,
     );
-    let dictate = dictate::Dictate::new(worker.clone());
+    // As Python's `slot()`: at most four HTTP requests run a model at once.
+    let slots = Arc::new(tokio::sync::Semaphore::new(4));
+    let dictate = dictate::Dictate::new(worker.clone(), slots.clone());
+    let (translate_text, summarize_text) = (
+        text::Text::new(worker.clone(), slots.clone()),
+        text::Text::new(worker.clone(), slots),
+    );
     let health_worker = worker.clone();
     Router::new()
         .route(
@@ -150,6 +157,14 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
                     "Only POST is supported.",
                 )
             }),
+        )
+        .route(
+            "/v1/translate",
+            post(move |req: Request| translate_text.clone().translate(req)),
+        )
+        .route(
+            "/v1/summarize",
+            post(move |req: Request| summarize_text.clone().summarize(req)),
         )
         .route(
             "/v1/jobs",

@@ -576,6 +576,25 @@ The matcher uses per-character Unicode lowercase comparisons. It does
 not implement Python's complete case folding and regular expression
 behavior. Use spaces in spoken keys to match hyphenated phrases.
 
+## POST /v1/translate and POST /v1/summarize
+
+Typed text in, as the Python host's endpoints of the same name: the same
+model, prompt and checks as translate and summarize modes, without audio.
+The body is JSON with Python's strict fields: `text` (1 to 8,000
+characters), optional `request_id` (at most 64) and `dictionary`, plus
+`output_language` for translate or `form` (`paragraph` or `bullets`) for
+summarize. Any other key, type or length is `400 bad_request`.
+
+- Translate: a target outside the 35 languages, or a host without a
+  translation model, is `400 unsupported_option`. A model failure, a cut-off
+  answer or a runaway is `502 mt_failed`, never a partial translation.
+- Summarize: short text is returned as it is with `summary_not_needed`, and
+  a failed summary returns the text with `summarize_failed`, as in Python.
+  The checks are per language, as in summarize mode; the language is read
+  from the text.
+- Both share the dictate endpoint's four slots: a fifth request at once is
+  `429 rate_limited` with `Retry-After: 1`.
+
 ## POST /v1/dictate
 
 Send `multipart/form-data` with an `audio` file part and an optional

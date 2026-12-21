@@ -1187,6 +1187,9 @@ mod warm;
 #[path = "listen/keys.rs"]
 mod keys;
 
+#[path = "listen/text.rs"]
+mod text;
+
 // The app sends the whole dictionary in `start`: far over the 4 KiB other
 // controls may use.
 #[test]

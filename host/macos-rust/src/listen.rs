@@ -1,7 +1,12 @@
 mod segment;
 pub(crate) mod silero;
 use crate::{
-    dictionary::Dictionary, polish, replacements::Replacements, summary, translate, worker::Worker,
+    context::{self, Context, Style},
+    dictionary::Dictionary,
+    polish,
+    replacements::Replacements,
+    summary, translate,
+    worker::Worker,
 };
 use axum::{
     extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
@@ -173,6 +178,10 @@ pub(crate) struct Options {
     /// `speed: "fast"`: the fast speech model, which this host must have.
     fast: bool,
     dictionary: Dictionary,
+    /// The requested language, "auto" by default.
+    language: String,
+    /// Polish only: where the text goes picks the style.
+    style: Style,
 }
 
 fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
@@ -240,7 +249,8 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     let translating = value["mode"] == "translate";
     if options.is_some_and(|opts| {
         opts.keys().any(|k| match k.as_str() {
-            "mode" | "request_id" | "replacements" | "speed" | "dictionary" => false,
+            "mode" | "request_id" | "replacements" | "speed" | "dictionary" | "language"
+            | "history" | "context" => false,
             "form" => !summarizing,
             "output_language" | "clean_up" => !translating,
             _ => true,
@@ -302,12 +312,25 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     if fast && !worker.is_some_and(Worker::has_fast) {
         return Err(UNSUPPORTED);
     }
+    let language = match value.get("language") {
+        None => "auto",
+        Some(tag) => tag
+            .as_str()
+            .filter(|t| context::valid_language(t))
+            .ok_or(BAD)?,
+    };
+    let style = Context::parse(value.get("context")).ok_or(BAD)?.style();
+    if !context::valid_history(value.get("history")) {
+        return Err(BAD);
+    }
     Ok(Options {
         id,
         mode,
         replacements,
         fast,
         dictionary,
+        language: language.to_owned(),
+        style,
     })
 }
 
@@ -412,11 +435,12 @@ impl<'a> Session<'a> {
             // As Python, partials use the fast model whenever there is one,
             // with the dictionary's terms.
             let prompt = config.options.dictionary.prompt();
+            let language = config.options.language.clone();
             self.partial = Some(Partial {
                 n,
                 request: Box::pin(async move {
                     worker
-                        .recognize(&pcm, worker.has_fast(), prompt.as_deref())
+                        .recognize(&pcm, worker.has_fast(), prompt.as_deref(), &language)
                         .await
                         .ok()
                         .map(|r| r.0)
@@ -635,10 +659,10 @@ pub(crate) async fn process(
     let began = Instant::now();
     let silence = pcm.iter().all(|&b| b == 0);
     let (raw, language) = if silence {
-        (String::new(), String::from("auto"))
+        (String::new(), options.language.clone())
     } else {
         let prompt = options.dictionary.prompt();
-        let recognition = worker.recognize(pcm, options.fast, prompt.as_deref());
+        let recognition = worker.recognize(pcm, options.fast, prompt.as_deref(), &options.language);
         match waiter.wait(recognition).await? {
             Ok(pair) => pair,
             Err(code) => return Ok(Err(Failure::Recognition(code))),
@@ -650,6 +674,12 @@ pub(crate) async fn process(
     } else {
         raw.as_str()
     };
+    // As Python: a recognizer that names no language (vLLM drops
+    // Qwen3-ASR's prefix) leaves it to the transcript.
+    let mut language = language;
+    if !silence && language == "auto" {
+        language = context::spoken_language(raw).unwrap_or("auto").to_owned();
+    }
     if !silence {
         waiter.transcript(n, raw, &language).await?;
     }
@@ -668,21 +698,29 @@ pub(crate) async fn process(
     };
     let mut timings = json!({"asr":elapsed});
     let mut warnings = Vec::new();
+    if !silence && language == "auto" {
+        warnings.push("language_uncertain");
+    }
     let mode = if options.mode == Mode::Polish {
-        // Python asks the clean-up model to write aliases as their terms;
-        // this host does it by rule, as Python's literal style does.
-        text = options.dictionary.apply_aliases(raw);
-        let source = text.clone();
-        match polish::action(&source, &language) {
-            polish::Action::Skip(reason) => warnings.push(reason),
-            polish::Action::Clean => {
-                let started = Instant::now();
-                models["llm"] = json!(worker.models().llm);
-                let candidate = waiter.wait(worker.clean(&source)).await?;
-                timings["polish"] = json!(started.elapsed().as_millis());
-                match candidate {
-                    Some(edit) => text = edit,
-                    None => warnings.push("polish_failed"),
+        if options.style == Style::Literal && !raw.is_empty() {
+            // A terminal, code or search field: no model.
+            text = polish::literal(raw, &options.dictionary);
+        } else {
+            // Python asks the clean-up model to write aliases as their
+            // terms; this host does it by rule, as the literal style does.
+            text = options.dictionary.apply_aliases(raw);
+            let source = text.clone();
+            match polish::action(&source, &language) {
+                polish::Action::Skip(reason) => warnings.push(reason),
+                polish::Action::Clean => {
+                    let started = Instant::now();
+                    models["llm"] = json!(worker.models().llm);
+                    let candidate = waiter.wait(worker.clean(&source)).await?;
+                    timings["polish"] = json!(started.elapsed().as_millis());
+                    match candidate {
+                        Some(edit) => text = edit,
+                        None => warnings.push("polish_failed"),
+                    }
                 }
             }
         }
@@ -711,7 +749,9 @@ pub(crate) async fn process(
         if !raw.is_empty() {
             if let Some(prepared) = summary::prepare(raw, &language) {
                 if prepared.noise_removed {
-                    warnings.push("noise_removed");
+                    // First, as in Python, which removes noise before
+                    // judging the language.
+                    warnings.insert(0, "noise_removed");
                 }
                 text = prepared.text;
                 if summary::worth_summarizing(&text) {

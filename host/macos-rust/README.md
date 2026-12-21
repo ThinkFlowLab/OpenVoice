@@ -76,6 +76,17 @@ clean-up model to write each alias as its term, while this host does it by
 rule, whole words and case ignored, as Python's literal style does. A listen
 `start` message may be up to 1 MiB, the same room as `/v1/dictate` options.
 
+`language`, `context` and `history` are accepted in every mode and checked as
+Python checks them. A `language` other than `auto` goes to the speech model
+and stands when the server names none; otherwise, as in Python, the language
+is read from the transcript (English or Chinese), and `language_uncertain` is
+warned when neither shows it. In polish mode `context` picks the style as
+Python's built-in table does (`host/sessions/prompts/apps.json`): terminals,
+code and search fields get the literal style, with no model call. Other
+styles (casual, formal) get this host's one clean-up policy, and the
+`OPENVOICE_STYLES` file is not read. `history` is only for respond mode,
+which this host does not offer, so it is checked and ignored.
+
 Not yet read: notes, tools and MCP. The app may set them; they are ignored.
 `GET /v1/health` still reports `down`.
 

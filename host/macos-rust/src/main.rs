@@ -11,6 +11,7 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+mod context;
 mod dictate;
 mod dictionary;
 mod jobs;
@@ -203,7 +204,7 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
             "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},
             "max_audio_seconds": worker.seconds(), "jobs": jobs.capabilities(),
             "speeds": if worker.has_fast() { json!(["accurate","fast"]) } else { json!(["accurate"]) },
-            "max_dictionary_terms": 500
+            "max_dictionary_terms": 500, "languages": ["auto", "en", "zh"]
         });
         if mt {
             response["output_languages"] = json!([translate::TARGET]);

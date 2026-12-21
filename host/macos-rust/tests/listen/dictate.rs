@@ -387,3 +387,82 @@ fn app_mode_without_a_fast_model_refuses_fast_speech() {
     );
     failed(post(host.addr, &body), 400, "unsupported_option");
 }
+
+#[test]
+fn app_mode_takes_the_apps_language_context_and_history() {
+    let host = Host::configured(|command, addr| {
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        command
+            .arg("--app")
+            .env("OPENVOICE_ASR_URL", &url)
+            .env("OPENVOICE_ASR_FAST_URL", "none")
+            .env("OPENVOICE_LLM_URL", &url);
+    });
+    assert_eq!(
+        capabilities(&host)["languages"],
+        json!(["auto", "en", "zh"])
+    );
+    let field =
+        |name: &str, value: &str| format!("name=\"{name}\"\r\n\r\n{value}\r\n").into_bytes();
+    let has = |body: &[u8], part: &[u8]| body.windows(part.len()).any(|w| w == part);
+    let addr = host.addr;
+    let dictate = |options: Value| {
+        let body = form(Some(&wav(&speech(1000), 1)), Some(&options.to_string()));
+        std::thread::spawn(move || post(addr, &body))
+    };
+
+    // The options HostListenSession sends. A terminal: Python's literal
+    // style, with no clean-up call. A server naming no language leaves it
+    // to the transcript, and "auto" is not sent.
+    let client = dictate(json!({
+        "mode":"polish","language":"auto","speed":"accurate",
+        "history":[{"role":"user","content":"earlier"}],
+        "context":{"app_id":"com.apple.Terminal"}
+    }));
+    let (stream, upload) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+    assert!(!has(&upload, b"name=\"language\""));
+    reply(
+        stream,
+        200,
+        r#"{"text":"Git status for this branch, please."}"#,
+    );
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["text"], "git status for this branch, please");
+    assert_eq!(result["language"], "en");
+    assert_eq!(result["warnings"], json!([]));
+    assert_eq!(result["models"], json!({"asr":"Qwen/Qwen3-ASR-1.7B"}));
+
+    // A chosen language goes to the recognizer and stands when it names none.
+    let client = dictate(json!({"mode":"transcribe","language":"zh"}));
+    let (stream, upload) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+    assert!(has(&upload, &field("language", "zh")));
+    reply(stream, 200, r#"{"text":"hello"}"#);
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["language"], "zh");
+    assert_eq!(result["warnings"], json!([]));
+
+    for (options, code) in [
+        (
+            json!({"mode":"transcribe","language":"en_US"}),
+            "bad_request",
+        ),
+        (json!({"mode":"transcribe","language":null}), "bad_request"),
+        (
+            json!({"mode":"transcribe","context":{"field_kind":"notes"}}),
+            "bad_request",
+        ),
+        (
+            json!({"mode":"transcribe","history":[{"role":"system","content":"x"}]}),
+            "bad_request",
+        ),
+        (
+            json!({"mode":"transcribe","style":"formal"}),
+            "unsupported_option",
+        ),
+    ] {
+        let body = form(Some(&wav(&speech(1000), 1)), Some(&options.to_string()));
+        failed(post(host.addr, &body), 400, code);
+    }
+}

@@ -1,5 +1,6 @@
 mod preprocess;
 pub use preprocess::prepare;
+pub(crate) use preprocess::unfill;
 
 /// The model name sent to the contract runner's stubs; `--app` sends the configured one.
 pub const MODEL: &str = "experimental-summary-stub";

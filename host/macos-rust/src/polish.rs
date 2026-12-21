@@ -1,4 +1,30 @@
 // Conservative English subset of the neutral, no-context clean-up policy.
+use crate::dictionary::Dictionary;
+
+/// Python's `prompts.literal`, for terminals, code and search fields: the
+/// transcript without fillers, aliases as their terms, no trailing full
+/// stop, and no capital the recognizer added to an ordinary first word
+/// ("Git status." -> "git status"; README, I, iOS and GB10 stay).
+pub fn literal(raw: &str, dictionary: &Dictionary) -> String {
+    let mut t = dictionary.apply_aliases(&crate::summary::unfill(raw));
+    if (t.ends_with('.') && !t.ends_with("..")) || t.ends_with('。') {
+        t.pop();
+    }
+    // `[A-Za-z]+(?=\W|$)` at the start: a run of ASCII letters followed by
+    // the end or a character that is not a letter, digit or underscore.
+    let run = t.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let next = t[run..].chars().next();
+    let word = &t[..run];
+    if run >= 2
+        && !next.is_some_and(|c| c.is_alphanumeric() || c == '_')
+        && word.as_bytes()[0].is_ascii_uppercase()
+        && word[1..].bytes().all(|b| b.is_ascii_lowercase())
+    {
+        t[..1].make_ascii_lowercase();
+    }
+    t
+}
+
 pub enum Action {
     Skip(&'static str),
     Clean,
@@ -113,7 +139,28 @@ pub fn accepted(raw: &str, edit: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::accepted;
+    use super::{accepted, literal};
+    use crate::dictionary::Dictionary;
+
+    #[test]
+    fn literal_matches_python() {
+        let none = Dictionary::default();
+        assert_eq!(literal("Git status.", &none), "git status");
+        assert_eq!(literal("Um, git status.", &none), "git status");
+        assert_eq!(literal("README first.", &none), "README first");
+        assert_eq!(literal("I think so.", &none), "I think so");
+        assert_eq!(literal("iOS build...", &none), "iOS build...");
+        assert_eq!(literal("Hello123 now.", &none), "Hello123 now");
+        assert_eq!(literal("Héllo there", &none), "Héllo there");
+        assert_eq!(literal("Ls -la", &none), "ls -la");
+        assert_eq!(literal("列出文件。", &none), "列出文件");
+        let aliases = serde_json::json!([{"term":"kubectl","aliases":["cube control"]}]);
+        let aliases = Dictionary::parse(Some(&aliases)).unwrap();
+        assert_eq!(
+            literal("Run cube control get pods.", &aliases),
+            "run kubectl get pods"
+        );
+    }
 
     #[test]
     fn repeat_guard_double_negation() {

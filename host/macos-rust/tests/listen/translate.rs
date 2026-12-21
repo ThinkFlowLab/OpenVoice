@@ -103,12 +103,14 @@ impl Mt {
         assert_eq!(result["mode"], "translate");
         assert_eq!(result["language"], lang);
         assert!(result["raw"] == raw && result["text"] == expected.unwrap_or(raw));
-        let warnings = if expected.is_some() {
-            json!([])
-        } else {
-            json!(["translate_failed"])
-        };
-        assert_eq!(result["warnings"], warnings);
+        let mut warnings = Vec::new();
+        if lang == "auto" && !raw.is_empty() {
+            warnings.push("language_uncertain");
+        }
+        if expected.is_none() {
+            warnings.push("translate_failed");
+        }
+        assert_eq!(result["warnings"], json!(warnings));
         assert_eq!(result["models"]["mt"].is_string(), attempted);
         assert_eq!(result["timings_ms"]["translate"].is_u64(), attempted);
         assert!(result["models"].get("llm").is_none());
@@ -168,7 +170,6 @@ fn rejects_unsupported_targets_and_options_before_upload() {
         json!({"mode":"translate","output_language":""}),
         json!({"mode":"transcribe","output_language":"fr"}),
         json!({"mode":"translate","output_language":"fr","replacements":[]}),
-        json!({"mode":"translate","output_language":"fr","context":{}}),
         json!({"mode":"translate","output_language":"fr","instructions":"short"}),
     ] {
         let mut value = input();

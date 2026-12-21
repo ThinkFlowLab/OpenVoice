@@ -267,18 +267,23 @@ impl Worker {
     }
 
     /// `prompt`: the dictionary's terms, which the speech model takes as
-    /// context, as from Python.
+    /// context, as from Python. `language`: the requested one, sent unless
+    /// "auto", and reported when the server names none.
     pub async fn recognize(
         &self,
         pcm: &[u8],
         fast: bool,
         prompt: Option<&str>,
+        requested: &str,
     ) -> Result<(String, String), &'static str> {
         let file = Part::bytes(wav(pcm))
             .file_name("input.wav")
             .mime_str("audio/wav")
             .map_err(|_| FAILED)?;
         let mut form = Form::new().text("model", self.asr_model(fast).to_owned());
+        if requested != "auto" {
+            form = form.text("language", requested.to_owned());
+        }
         if let Some(prompt) = prompt {
             form = form.text("prompt", prompt.to_owned());
         }
@@ -296,7 +301,7 @@ impl Worker {
         // As Python: real servers (llama-server, vLLM) send no `language`.
         // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
         // language is unknown ("auto") rather than a failed recognition.
-        let mut language = "auto";
+        let mut language = requested;
         if let Some((prefix, rest)) = text.split_once("<asr_text>")
             && let Some(name) = prefix.strip_prefix("language ")
         {

@@ -342,3 +342,43 @@ fn a_resumed_job_fails_when_its_mode_is_no_longer_available() {
         ErrorKind::WouldBlock
     );
 }
+
+// The host has one runtime thread. Parsing a large job upload must not
+// stall it: /v1/health keeps answering while a 64 MB upload is handled.
+#[test]
+fn a_large_upload_does_not_stall_other_requests() {
+    let data = Data::new();
+    let host = launch(&data);
+    let body = form(Some(&wav(&vec![1; 64 << 20], 1)), Some(TRANSCRIBE));
+    let mut upload = TcpStream::connect_timeout(&host.addr, WAIT).unwrap();
+    upload
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    write!(
+        upload,
+        "POST /v1/jobs HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {}\r\n\r\n",
+        host.addr,
+        body.len()
+    )
+    .unwrap();
+    upload.write_all(&body).unwrap();
+    drop(body);
+    let reply = std::thread::spawn(move || {
+        let mut response = String::new();
+        upload.read_to_string(&mut response).unwrap();
+        response
+    });
+    let mut slowest = Duration::ZERO;
+    let mut probes = 0;
+    while !reply.is_finished() {
+        let began = Instant::now();
+        assert_eq!(http(&host, "GET", "/v1/health", "", b"").0, 200);
+        slowest = slowest.max(began.elapsed());
+        probes += 1;
+        sleep(Duration::from_millis(5));
+    }
+    let response = reply.join().unwrap();
+    assert!(response.starts_with("HTTP/1.1 202"), "{}", &response[..80]);
+    eprintln!("health probes {probes}, slowest {slowest:?}");
+    assert!(slowest < Duration::from_millis(250), "slowest {slowest:?}");
+}

@@ -137,7 +137,16 @@ pub(crate) async fn read_form(
         Ok(Ok(body)) => body,
     };
     let boundary = boundary.ok_or_else(|| bad("Expected multipart/form-data."))?;
-    let parts = parts(&body, &boundary).ok_or_else(|| bad("Malformed multipart body."))?;
+    // Splitting the form scans the whole body, up to hundreds of MB for a
+    // job. The host has one runtime thread, so do it off that thread.
+    tokio::task::spawn_blocking(move || split_form(&body, &boundary))
+        .await
+        .unwrap_or_else(|_| Err(bad("Malformed multipart body.")))
+}
+
+/// The `audio` part and the parsed `options` of a multipart body.
+fn split_form(body: &Bytes, boundary: &str) -> Result<(Option<Bytes>, Option<Value>), Response> {
+    let parts = parts(body, boundary).ok_or_else(|| bad("Malformed multipart body."))?;
     let mut audio = None;
     let mut given = None;
     for (name, content) in parts {
@@ -215,7 +224,7 @@ fn boundary(content_type: &str) -> Option<String> {
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
+    memchr::memmem::find(haystack, needle)
 }
 
 // Form fields as (name, content). Preamble and epilogue are ignored.

@@ -19,6 +19,9 @@ pub struct Worker {
     fast: Option<String>,
     chat: Option<String>,
     summary_limit: Arc<OnceLock<u64>>,
+    /// The translation model's context (`max_model_len`), once known; None
+    /// when its server names none.
+    mt_context: Arc<OnceLock<Option<u64>>>,
     polish: bool,
     summarize: bool,
     mt: Option<String>,
@@ -163,6 +166,7 @@ impl Worker {
             fast: fast.as_ref().map(|(port, _)| transcriptions(*port)),
             chat: Some(chat(llm)),
             summary_limit: Arc::default(),
+            mt_context: Arc::default(),
             polish: true,
             summarize: true,
             mt: Some(chat(mt)),
@@ -246,6 +250,7 @@ impl Worker {
             fast: None,
             chat,
             summary_limit: Arc::default(),
+            mt_context: Arc::default(),
             polish,
             summarize,
             mt,
@@ -420,7 +425,8 @@ impl Worker {
             Some(Value::String(given)) if (1..=32).contains(&given.len()) => language = given,
             Some(_) => return Err(FAILED),
         }
-        Ok((text.into(), language.into()))
+        // As Python: the transcript without surrounding whitespace.
+        Ok((text.trim().into(), language.into()))
     }
     /// OPENVOICE_MAX_AUDIO_SECONDS: the longest dictation or utterance.
     pub fn seconds(&self) -> usize {
@@ -511,37 +517,88 @@ impl Worker {
 
     /// `kept`: what replacements wrote, kept as written after the
     /// dictionary's terms, as Python's `[*opts.dictionary, *kept]`.
+    /// Whether a clean-up model is configured, which translate mode uses
+    /// to resolve a spoken self-correction first.
+    pub fn has_chat(&self) -> bool {
+        self.chat.is_some()
+    }
+
+    /// Python's `room("mt", wanted)`: `wanted` output tokens, capped at the
+    /// translation model's context, which vLLM would otherwise refuse. A
+    /// failed lookup is asked again next time.
+    async fn mt_room(&self, endpoint: &str, wanted: u64) -> u64 {
+        if let Some(context) = self.mt_context.get() {
+            return context.map_or(wanted, |c| wanted.min(c));
+        }
+        let Some(base) = endpoint.strip_suffix("/chat/completions") else {
+            return wanted;
+        };
+        let request = self
+            .client
+            .get(format!("{base}/models"))
+            .timeout(Duration::from_secs(3));
+        let Ok(data) = response_json(request).await else {
+            return wanted;
+        };
+        let Some(rows) = data["data"].as_array() else {
+            return wanted;
+        };
+        let mut context = None;
+        for row in rows {
+            let Some(id) = row["id"].as_str() else {
+                return wanted;
+            };
+            if id == self.models.mt {
+                // Absent, null or 0: no cap, as Python's `contexts[k] or wanted`.
+                context = row["max_model_len"].as_u64().filter(|&n| n > 0);
+                break;
+            }
+        }
+        let context = *self.mt_context.get_or_init(|| context);
+        context.map_or(wanted, |c| wanted.min(c))
+    }
+
+    /// Python's `translate`: `source` into `target` (a code from
+    /// `translate::LANGUAGES`), with the dictionary's terms and `kept`
+    /// (what replacements wrote) as Hy-MT2's terminology. `None` when the
+    /// model fails or its answer is empty or a runaway.
     pub async fn translate(
         &self,
         source: &str,
+        target: &str,
         dictionary: &crate::dictionary::Dictionary,
         kept: &[&str],
     ) -> Option<String> {
+        let endpoint = self.mt.as_ref()?;
+        let language = crate::translate::name(target)?;
         let terms = dictionary
             .terms()
             .chain(kept.iter().copied())
             .map(|t| format!("{t} translates to {t}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let request = crate::translate::request(source, &self.models.mt, &terms);
+        // About 2 tokens per source character leaves room for any script.
+        let wanted = 2 * source.chars().count() as u64 + 64;
+        let body = json!({
+            "model": self.models.mt,
+            "messages": crate::translate::messages(source, language, &terms),
+            "temperature": 0,
+            "max_tokens": self.mt_room(endpoint, wanted).await,
+        })
+        .to_string();
         let data = self
-            .chat_response(
-                self.mt.as_ref()?,
-                request,
-                CHAT_BODY + 2 * (terms.len() + source.len()),
-            )
+            .chat_response(endpoint, body, CHAT_BODY + 2 * (terms.len() + source.len()))
             .await?;
         let choice = &data["choices"][0];
-        if choice["finish_reason"] != "stop" {
-            return None;
-        }
-        let candidate = choice["message"]["content"].as_str()?;
-        if candidate.trim().is_empty()
-            || candidate.chars().count() > 4 * source.chars().count() + 40
+        // As Python: absent means stop.
+        if choice
+            .get("finish_reason")
+            .is_some_and(|reason| reason != "stop")
         {
             return None;
         }
-        Some(candidate.trim().to_owned())
+        let candidate = choice["message"]["content"].as_str()?;
+        crate::translate::translated(source, candidate).then(|| candidate.trim().to_owned())
     }
 
     /// The clean-up model's edit of `raw`, or `None` when it fails or the

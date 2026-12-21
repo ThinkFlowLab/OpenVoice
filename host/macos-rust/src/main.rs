@@ -223,7 +223,8 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
             "max_dictionary_terms": 500, "languages": ["auto", "en", "zh"]
         });
         if mt {
-            response["output_languages"] = json!([translate::TARGET]);
+            let codes: Vec<&str> = translate::LANGUAGES.iter().map(|(code, _)| *code).collect();
+            response["output_languages"] = json!(codes);
         }
         return Json(response);
     }

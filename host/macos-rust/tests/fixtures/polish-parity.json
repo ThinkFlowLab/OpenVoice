@@ -1,4 +1,1142 @@
 {
+ "languages": [
+  "ar",
+  "bn",
+  "cs",
+  "de",
+  "en",
+  "es",
+  "fa",
+  "fr",
+  "gu",
+  "he",
+  "hi",
+  "id",
+  "it",
+  "ja",
+  "km",
+  "ko",
+  "mr",
+  "ms",
+  "my",
+  "nl",
+  "pl",
+  "pt",
+  "ru",
+  "ta",
+  "te",
+  "th",
+  "tl",
+  "tr",
+  "uk",
+  "ur",
+  "vi",
+  "yue",
+  "zh",
+  "zh-Hans",
+  "zh-Hant"
+ ],
+ "translation": [
+  {
+   "text": "See you at three.",
+   "target": "ar",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Arabic. Note that you should only output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "bn",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Bengali. Note that you must ONLY output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "cs",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Czech. Note that you should only output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "de",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into German. Note that you must ONLY output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "en",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into English. Note that you should only output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "es",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Spanish. Note that you must ONLY output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "fa",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Persian. Note that you should only output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "fr",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into French. Note that you must ONLY output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "gu",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Gujarati. Note that you should only output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "he",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Hebrew. Note that you must ONLY output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "hi",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Hindi. Note that you should only output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "id",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Indonesian. Note that you must ONLY output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "it",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Italian. Note that you should only output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "ja",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Japanese. Note that you must ONLY output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "km",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Khmer. Note that you should only output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "ko",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Korean. Note that you must ONLY output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "mr",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Marathi. Note that you should only output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "ms",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Malay. Note that you must ONLY output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "my",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Burmese. Note that you should only output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "nl",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Dutch. Note that you must ONLY output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "pl",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Polish. Note that you should only output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "pt",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Portuguese. Note that you must ONLY output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "ru",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Russian. Note that you should only output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "ta",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Tamil. Note that you must ONLY output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "te",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Telugu. Note that you should only output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "th",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Thai. Note that you must ONLY output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "tl",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Filipino. Note that you should only output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "tr",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Turkish. Note that you must ONLY output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "uk",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Ukrainian. Note that you should only output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "ur",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Urdu. Note that you must ONLY output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "vi",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Vietnamese. Note that you should only output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "yue",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Cantonese. Note that you must ONLY output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  },
+  {
+   "text": "say \"hi\" \\ now\n",
+   "target": "zh",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Simplified Chinese. Note that you should only output the translated result without any additional explanation:\n\nsay \"hi\" \\ now\n"
+    }
+   ]
+  },
+  {
+   "text": "See you at three.",
+   "target": "zh-Hans",
+   "terms": [
+    "OpenVoice",
+    "",
+    "sam@example.com"
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reference the following translations:\nOpenVoice translates to OpenVoice\nsam@example.com translates to sam@example.com\n\nTranslate the following text into Simplified Chinese. Note that you must ONLY output the translated result without any additional explanation:\n\nSee you at three."
+    }
+   ]
+  },
+  {
+   "text": "我们明天开会。",
+   "target": "zh-Hant",
+   "terms": [],
+   "messages": [
+    {
+     "role": "user",
+     "content": "Translate the following text into Traditional Chinese. Note that you should only output the translated result without any additional explanation:\n\n我们明天开会。"
+    }
+   ]
+  }
+ ],
+ "unfill": [
+  {
+   "text": "能，呃，我想要买一张明天晚上七点钟的电影票。哎呀，不对，不对，不对，不对，明天晚上八点钟，对，八点钟。",
+   "unfill": "能我想要买一张明天晚上七点钟的电影票。哎呀，不对，不对，不对，不对，明天晚上八点钟，对，八点钟。"
+  },
+  {
+   "text": "Can you book me a meeting with the design team tomorrow afternoon at 2pm no 3pm in the big conference room",
+   "unfill": "Can you book me a meeting with the design team tomorrow afternoon at 2pm no 3pm in the big conference room"
+  },
+  {
+   "text": "Set a timer for 10 minutes. No, 15.",
+   "unfill": "Set a timer for 10 minutes. No, 15."
+  },
+  {
+   "text": "Book me a meeting on Monday at 2 p.m. No, Tuesday.",
+   "unfill": "Book me a meeting on Monday at 2 p.m. No, Tuesday."
+  },
+  {
+   "text": "Can we move the call to Friday? No. Thursday?",
+   "unfill": "Can we move the call to Friday? No. Thursday?"
+  },
+  {
+   "text": "Why is the build not passing?",
+   "unfill": "Why is the build not passing?"
+  },
+  {
+   "text": "Book me a meeting at 2 p.m. No, 3 p.m.",
+   "unfill": "Book me a meeting at 2 p.m. No, 3 p.m."
+  },
+  {
+   "text": "帮我定两点的会，不对，三点。",
+   "unfill": "帮我定两点的会，不对，三点。"
+  },
+  {
+   "text": "Do not delete the file. Sorry, the folder.",
+   "unfill": "Do not delete the file. Sorry, the folder."
+  },
+  {
+   "text": "我不想七点去，不对，八点。",
+   "unfill": "我不想七点去，不对，八点。"
+  },
+  {
+   "text": "I'd like the 2 p.m. slot, not the 3 p.m. one, because of the doctor.",
+   "unfill": "I'd like the 2 p.m. slot, not the 3 p.m. one, because of the doctor."
+  },
+  {
+   "text": "Sorry I'm late, the train was delayed again this morning.",
+   "unfill": "Sorry I'm late, the train was delayed again this morning."
+  },
+  {
+   "text": "I finished the report. Actually, it was easier than I expected.",
+   "unfill": "I finished the report. Actually, it was easier than I expected."
+  },
+  {
+   "text": "Um, sorry I'm late, the train was delayed.",
+   "unfill": "sorry I'm late, the train was delayed."
+  },
+  {
+   "text": "I mean, the results are, um, honestly not great.",
+   "unfill": "I mean, the results are honestly not great."
+  },
+  {
+   "text": "这个这个这个这种情况怎么处理。",
+   "unfill": "这个这个这个这种情况怎么处理。"
+  },
+  {
+   "text": "这个这个这个。我们明天开会。",
+   "unfill": "这个这个这个。我们明天开会。"
+  },
+  {
+   "text": "我们这个这个这个项目下周上线。",
+   "unfill": "我们这个这个这个项目下周上线。"
+  },
+  {
+   "text": "I I think so.",
+   "unfill": "I I think so."
+  },
+  {
+   "text": "妈妈明天来吗？",
+   "unfill": "妈妈明天来吗？"
+  },
+  {
+   "text": "爸爸妈妈什么时候到？",
+   "unfill": "爸爸妈妈什么时候到？"
+  },
+  {
+   "text": "你常常去那里吗？",
+   "unfill": "你常常去那里吗？"
+  },
+  {
+   "text": "Is it very very cold?",
+   "unfill": "Is it very very cold?"
+  },
+  {
+   "text": "Git status.",
+   "unfill": "Git status."
+  },
+  {
+   "text": "Um, git log.",
+   "unfill": "git log."
+  },
+  {
+   "text": "嗯，打开终端。",
+   "unfill": "打开终端。"
+  },
+  {
+   "text": "README first.",
+   "unfill": "README first."
+  },
+  {
+   "text": "I think so.",
+   "unfill": "I think so."
+  },
+  {
+   "text": "iOS build.",
+   "unfill": "iOS build."
+  },
+  {
+   "text": "OK.",
+   "unfill": "OK."
+  },
+  {
+   "text": "npm run dev",
+   "unfill": "npm run dev"
+  },
+  {
+   "text": "Hello. World.",
+   "unfill": "Hello. World."
+  },
+  {
+   "text": "GB10 is up.",
+   "unfill": "GB10 is up."
+  },
+  {
+   "text": "um can you check the build",
+   "unfill": "can you check the build"
+  },
+  {
+   "text": "你明天去吗",
+   "unfill": "你明天去吗"
+  },
+  {
+   "text": "你会去 gym 吗？",
+   "unfill": "你会去 gym 吗？"
+  },
+  {
+   "text": "What's your major?",
+   "unfill": "What's your major?"
+  },
+  {
+   "text": "book me a meeting at 2pm no 3pm",
+   "unfill": "book me a meeting at 2pm no 3pm"
+  },
+  {
+   "text": "Book me a meeting at 2 p.m., no wait, 3 p.m.",
+   "unfill": "Book me a meeting at 2 p.m., no wait, 3 p.m."
+  },
+  {
+   "text": "Book me a meeting at 2 p.m. Make it 3 p.m.",
+   "unfill": "Book me a meeting at 2 p.m. Make it 3 p.m."
+  },
+  {
+   "text": "Book me a meeting at 2 p.m., or rather 3 p.m.",
+   "unfill": "Book me a meeting at 2 p.m., or rather 3 p.m."
+  },
+  {
+   "text": "Send the report to John. Sorry, I mean Jake.",
+   "unfill": "Send the report to John. Sorry, I mean Jake."
+  },
+  {
+   "text": "能，呃，我想要买一张明天晚上七点钟的电影票。哎呀，不对，不对，明天晚上八点钟。",
+   "unfill": "能我想要买一张明天晚上七点钟的电影票。哎呀，不对，不对，明天晚上八点钟。"
+  },
+  {
+   "text": "帮我定两点的会，哦不，三点。",
+   "unfill": "帮我定两点的会，哦不，三点。"
+  },
+  {
+   "text": "帮我定两点的会，不是，三点。",
+   "unfill": "帮我定两点的会，不是，三点。"
+  },
+  {
+   "text": "把这个报告发给王总我说错了是发给刘总",
+   "unfill": "把这个报告发给王总我说错了是发给刘总"
+  },
+  {
+   "text": "帮我订明天下午两点的会 不对 三点",
+   "unfill": "帮我订明天下午两点的会 不对 三点"
+  },
+  {
+   "text": "There's no milk left.",
+   "unfill": "There's no milk left."
+  },
+  {
+   "text": "Please send the report to Jake.",
+   "unfill": "Please send the report to Jake."
+  },
+  {
+   "text": "我想买一张明天晚上八点的电影票。",
+   "unfill": "我想买一张明天晚上八点的电影票。"
+  },
+  {
+   "text": "Um. Actually, I found a job.",
+   "unfill": "Actually, I found a job."
+  },
+  {
+   "text": "I I think so",
+   "unfill": "I I think so"
+  },
+  {
+   "text": "And I don't, I don't do it.",
+   "unfill": "And I don't, I don't do it."
+  },
+  {
+   "text": "呃，更具有一点。",
+   "unfill": "更具有一点。"
+  },
+  {
+   "text": "我们专业专业课",
+   "unfill": "我们专业专业课"
+  },
+  {
+   "text": "我这个，我这个车",
+   "unfill": "我这个，我这个车"
+  },
+  {
+   "text": "那个你们那个专业的",
+   "unfill": "那个你们那个专业的"
+  },
+  {
+   "text": "就是很多人",
+   "unfill": "就是很多人"
+  },
+  {
+   "text": "Book it at 2 p.m. No, 3 p.m.",
+   "unfill": "Book it at 2 p.m. No, 3 p.m."
+  },
+  {
+   "text": "两点的会，不对，三点",
+   "unfill": "两点的会，不对，三点"
+  },
+  {
+   "text": "Um, so I think we should, uh, move the meeting to Thursday.",
+   "unfill": "so I think we should move the meeting to Thursday."
+  },
+  {
+   "text": "I don't, I don't think that's going to work.",
+   "unfill": "I don't, I don't think that's going to work."
+  },
+  {
+   "text": "Uh, can you send me the report by, um, Friday?",
+   "unfill": "can you send me the report by Friday?"
+  },
+  {
+   "text": "We need, you know, about 3 or 4 more engineers.",
+   "unfill": "We need, you know, about 3 or 4 more engineers."
+  },
+  {
+   "text": "Um, I was going to say that the, the budget is not approved yet.",
+   "unfill": "I was going to say that the, the budget is not approved yet."
+  },
+  {
+   "text": "Hmm, what time does the, uh, the train leave?",
+   "unfill": "what time does the the train leave?"
+  },
+  {
+   "text": "Uh, remind me to call Sarah tomorrow at 9.",
+   "unfill": "remind me to call Sarah tomorrow at 9."
+  },
+  {
+   "text": "So the plan is, um, we ship it on Monday and then, uh, I'm not sure what comes after",
+   "unfill": "So the plan is we ship it on Monday and then I'm not sure what comes after"
+  },
+  {
+   "text": "呃，我们明天下午那个，三点开会。",
+   "unfill": "我们明天下午那个，三点开会。"
+  },
+  {
+   "text": "嗯，我觉得这个这个方案不太行。",
+   "unfill": "我觉得这个这个方案不太行。"
+  },
+  {
+   "text": "呃，你明天来不来公司？",
+   "unfill": "你明天来不来公司？"
+  },
+  {
+   "text": "那个，我们的 demo 呃需要再改一下 UI。",
+   "unfill": "那个，我们的 demo 需要再改一下 UI。"
+  },
+  {
+   "text": "嗯，就是说这个 bug 不是我们的问题。",
+   "unfill": "就是说这个 bug 不是我们的问题。"
+  },
+  {
+   "text": "Um, translate this into Chinese for me.",
+   "unfill": "translate this into Chinese for me."
+  },
+  {
+   "text": "Uh, how's the weather in Toronto today?",
+   "unfill": "how's the weather in Toronto today?"
+  },
+  {
+   "text": "帮我定明天下午两点的会。不对，三点。",
+   "unfill": "帮我定明天下午两点的会。不对，三点。"
+  },
+  {
+   "text": "I'd like the 2 p.m. slot, um, not the 3 p.m. one.",
+   "unfill": "I'd like the 2 p.m. slot not the 3 p.m. one."
+  },
+  {
+   "text": "I finished the report. Actually, it was easier than I thought.",
+   "unfill": "I finished the report. Actually, it was easier than I thought."
+  },
+  {
+   "text": "I w- w- want to go home.",
+   "unfill": "I w- w- want to go home."
+  },
+  {
+   "text": "Please call b-b-b-Bob tomorrow.",
+   "unfill": "Please call b-b-b-Bob tomorrow."
+  },
+  {
+   "text": "Let's meet on Th- Th- Thursday at 3.",
+   "unfill": "Let's meet on Th- Th- Thursday at 3."
+  },
+  {
+   "text": "Ssssso I was thinking we could go.",
+   "unfill": "Ssssso I was thinking we could go."
+  },
+  {
+   "text": "Mmmmmy flight is delayed.",
+   "unfill": "Mmmmmy flight is delayed."
+  },
+  {
+   "text": "I want to... to... order a coffee.",
+   "unfill": "I want to... to... order a coffee."
+  },
+  {
+   "text": "S-s-so I I I w- wanted to, um, to to ask if the the report is ready.",
+   "unfill": "S-s-so I I I w- wanted to to to ask if the the report is ready."
+  },
+  {
+   "text": "That is very very important.",
+   "unfill": "That is very very important."
+  },
+  {
+   "text": "We had had enough by then.",
+   "unfill": "We had had enough by then."
+  },
+  {
+   "text": "我我我想要一杯咖啡。",
+   "unfill": "我我我想要一杯咖啡。"
+  },
+  {
+   "text": "My name is Joe, Joe, John, and I need help.",
+   "unfill": "My name is Joe, Joe, John, and I need help."
+  },
+  {
+   "text": "Please call Boo, Boo, Boo Bob tomorrow.",
+   "unfill": "Please call Boo, Boo, Boo Bob tomorrow."
+  },
+  {
+   "text": "Ummm, okay.",
+   "unfill": "okay."
+  },
+  {
+   "text": "The umbrella is red.",
+   "unfill": "The umbrella is red."
+  },
+  {
+   "text": "hmm",
+   "unfill": "hmm"
+  },
+  {
+   "text": "Hmmm, let me think.",
+   "unfill": "let me think."
+  },
+  {
+   "text": "Uhh I forgot.",
+   "unfill": "I forgot."
+  },
+  {
+   "text": "ahh right",
+   "unfill": "right"
+  },
+  {
+   "text": "Ermm no.",
+   "unfill": "no."
+  },
+  {
+   "text": "You know what I mean?",
+   "unfill": "You know what I mean?"
+  },
+  {
+   "text": "youknow",
+   "unfill": "youknow"
+  },
+  {
+   "text": "I meant it.",
+   "unfill": "I meant it."
+  },
+  {
+   "text": "The the cat.",
+   "unfill": "The the cat."
+  },
+  {
+   "text": "THE the cat.",
+   "unfill": "THE the cat."
+  },
+  {
+   "text": "go now go now",
+   "unfill": "go now go now"
+  },
+  {
+   "text": "I don't, I don't",
+   "unfill": "I don't, I don't"
+  },
+  {
+   "text": "a b, a b c",
+   "unfill": "a b, a b c"
+  },
+  {
+   "text": "x_y x_y",
+   "unfill": "x_y x_y"
+  },
+  {
+   "text": "co-op co-op",
+   "unfill": "co-op co-op"
+  },
+  {
+   "text": "我们我们去",
+   "unfill": "我们我们去"
+  },
+  {
+   "text": "的的确确",
+   "unfill": "的的确确"
+  },
+  {
+   "text": "专业，专业课",
+   "unfill": "专业，专业课"
+  },
+  {
+   "text": "他说，就是这样",
+   "unfill": "他说，就是这样"
+  },
+  {
+   "text": "这就是答案",
+   "unfill": "这就是答案"
+  },
+  {
+   "text": "那个",
+   "unfill": "那个"
+  },
+  {
+   "text": "说错了",
+   "unfill": "说错了"
+  },
+  {
+   "text": "我是说明天",
+   "unfill": "我是说明天"
+  },
+  {
+   "text": "不，不是这个",
+   "unfill": "不，不是这个"
+  },
+  {
+   "text": "不 去",
+   "unfill": "不 去"
+  },
+  {
+   "text": "No.",
+   "unfill": "No."
+  },
+  {
+   "text": "Nope, never mind.",
+   "unfill": "Nope, never mind."
+  },
+  {
+   "text": "I can't do it.",
+   "unfill": "I can't do it."
+  },
+  {
+   "text": "It isn't ready",
+   "unfill": "It isn't ready"
+  },
+  {
+   "text": "Nothing works.",
+   "unfill": "Nothing works."
+  },
+  {
+   "text": "别走",
+   "unfill": "别走"
+  },
+  {
+   "text": "没事",
+   "unfill": "没事"
+  },
+  {
+   "text": "Wait for me.",
+   "unfill": "Wait for me."
+  },
+  {
+   "text": "Make it so.",
+   "unfill": "Make it so."
+  },
+  {
+   "text": "Scratch that idea.",
+   "unfill": "Scratch that idea."
+  },
+  {
+   "text": "instead of tea",
+   "unfill": "instead of tea"
+  },
+  {
+   "text": "rather good",
+   "unfill": "rather good"
+  },
+  {
+   "text": "sorry!",
+   "unfill": "sorry!"
+  },
+  {
+   "text": "Ｈｅｌｌｏ　ｗｏｒｌｄ",
+   "unfill": "Ｈｅｌｌｏ　ｗｏｒｌｄ"
+  },
+  {
+   "text": "Ｗｈａｔ？",
+   "unfill": "Ｗｈａｔ？"
+  },
+  {
+   "text": "naïve café",
+   "unfill": "naïve café"
+  },
+  {
+   "text": "Straße",
+   "unfill": "Straße"
+  },
+  {
+   "text": "it’s fine",
+   "unfill": "it’s fine"
+  },
+  {
+   "text": "2 p.m. no 3 p.m.",
+   "unfill": "2 p.m. no 3 p.m."
+  },
+  {
+   "text": "at 5 a.m.",
+   "unfill": "at 5 a.m."
+  },
+  {
+   "text": "Who knows.",
+   "unfill": "Who knows."
+  },
+  {
+   "text": "So, what now",
+   "unfill": "So, what now"
+  },
+  {
+   "text": "Well um do you know",
+   "unfill": "Well do you know"
+  },
+  {
+   "text": "um so is it",
+   "unfill": "so is it"
+  },
+  {
+   "text": "Does it work",
+   "unfill": "Does it work"
+  },
+  {
+   "text": "doesn't matter",
+   "unfill": "doesn't matter"
+  },
+  {
+   "text": "吗",
+   "unfill": "吗"
+  },
+  {
+   "text": "你好吗",
+   "unfill": "你好吗"
+  },
+  {
+   "text": "什么时候",
+   "unfill": "什么时候"
+  },
+  {
+   "text": "如何做",
+   "unfill": "如何做"
+  },
+  {
+   "text": "是不是你",
+   "unfill": "是不是你"
+  },
+  {
+   "text": "Why?",
+   "unfill": "Why?"
+  },
+  {
+   "text": "",
+   "unfill": ""
+  },
+  {
+   "text": "   ",
+   "unfill": "   "
+  },
+  {
+   "text": "...",
+   "unfill": "..."
+  },
+  {
+   "text": "42",
+   "unfill": "42"
+  },
+  {
+   "text": "Testing 1 2 3.",
+   "unfill": "Testing 1 2 3."
+  },
+  {
+   "text": "I I I think so.",
+   "unfill": "I I I think so."
+  },
+  {
+   "text": "here here here",
+   "unfill": "here here here"
+  },
+  {
+   "text": "very very",
+   "unfill": "very very"
+  },
+  {
+   "text": "妈妈来了",
+   "unfill": "妈妈来了"
+  },
+  {
+   "text": "谢谢你",
+   "unfill": "谢谢你"
+  },
+  {
+   "text": "um um hi there",
+   "unfill": "hi there"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "unfill": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+ ],
  "gate": [
   {
    "raw": "能，呃，我想要买一张明天晚上七点钟的电影票。哎呀，不对，不对，不对，不对，明天晚上八点钟，对，八点钟。",

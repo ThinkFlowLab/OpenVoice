@@ -103,7 +103,7 @@ can enable text stages alongside it.
 | Additional flag | Required setting for model-backed sessions | Mode |
 | --- | --- | --- |
 | `--contract-polish` | `OPENVOICE_LLM_URL` | Polish |
-| `--contract-mt` | `OPENVOICE_MT_URL` | English to French translation |
+| `--contract-mt` | `OPENVOICE_MT_URL` | Translation |
 | `--contract-summarize` | `OPENVOICE_LLM_URL` | Spoken summary |
 
 With all worker settings absent, flags alone leave discovery and empty
@@ -436,88 +436,57 @@ Chinese candidates containing
 common Han numerals, 半 or digits fail. A summary may omit numbers entirely.
 These mechanical checks cannot verify language, meaning, facts or quality.
 
-## Bounded WebSocket translation
+## Translation
 
-With MT enabled, capabilities add `translate` and `output_languages: ["fr"]`.
-Use the same VAD-off start as above with these options.
+Translation follows the Python host (`translate` in
+[`host/sessions/app.py`](../../sessions/app.py) and the Hy-MT2 prompts in
+[`host/sessions/prompts`](../../sessions/prompts/__init__.py)). With MT
+enabled, capabilities add `translate` and `output_languages`, Python's 35
+targets (`ar` … `zh`, `zh-Hant`, `yue`). Use the same VAD-off start as above
+with these options.
 
 ```json
 {"mode":"translate","output_language":"fr"}
 ```
 
-Only the exact target `fr`, an optional `request_id` and an optional boolean
-`clean_up` are supported. Unsupported targets and advanced options fail
-before `ready`. A target on any other mode is rejected. Instructions and
-speaker labels are unsupported. As in Python, replacements apply to the
-prepared source before translation, and what they wrote (at most 100
-characters, such as an address) joins the dictionary's terms in Hy-MT2's
-terminology prompt, so the model keeps it as written.
-Partials are plain recognized text, never translated. Only an ended utterance can trigger MT, after its
-nonempty `transcript`. Translation never calls polish.
+`output_language` must name one of those targets exactly. A missing,
+empty or unknown target is `unsupported_option`. A value that is not a
+string, or not a language tag, is `bad_request`. A target on any other mode
+is rejected. Partials are plain recognized text, never translated.
 
-### Which text is translated
+The source is prepared as in Python:
 
-The disposable ASR stub must supply English (`en`) and at most 4,096 UTF-8
-bytes of nonblank text. The prototype does not strip ASR markers or perform
-Python's noise and sound-tag filtering. Use clean synthetic ASR fixtures.
-The transcript and `result.raw` retain the stub's original string.
+1. With `clean_up` omitted or true and the language `en` or `zh`, Python's
+   `unfill` removes hesitations (`um`, `uhhh`, `嗯`, `呃` …) and tidies the
+   spacing and punctuation around them. Repeats and phrases such as "you
+   know" stay.
+2. If that text has a spoken self-correction ("at two, no, three") and a
+   clean-up model is configured, it goes through polish's guarded clean-up
+   first; a refused edit leaves it as it was, and `models.llm` is reported.
+3. Replacements apply. What they wrote (at most 100 characters, such as an
+   address) joins the dictionary's terms in Hy-MT2's terminology prompt, so
+   the model keeps it as written.
 
-- With `clean_up: false`, MT receives that string verbatim, including
-  internal fillers, correction cues and spacing.
-- With cleanup omitted or true, the source must be ASCII. The prototype
-  can remove one initial `um`, `uh`, `ah`, `er`, `erm` or `hmm`
-  (case-insensitive, optional comma, then one space). It keeps repeats
-  and phrases such as “you know”.
-- Python's `unfill` also handles internal and stretched English fillers,
-  Chinese fillers and punctuation/whitespace normalization. Here an
-  unhandled filler, non-ASCII text, a non-English language tag or a
-  correction cue prevents the cleanup path from submitting text. The
-  conservative cue check includes “no”, “not”, “sorry”, “I mean” and
-  “make it” and can decline ordinary sentences. There is no correction model.
-- After optional prefix removal, cleanup also declines a leading period
-  or comma, trailing comma, leading/trailing spaces, repeated spaces,
-  ASCII control characters, a space before `, . ! ?` or no word tokens.
-  For example, `Hello,`, `Hello   world.` and `Well , hello.` produce
-  `translate_failed` without a text-worker call. Python normalizes them.
+With `clean_up: false`, or in any other language, the transcript goes as
+heard. `result.raw` keeps the transcript either way.
 
-At sentence boundaries, Python's `unfill` removes fillers first. After
-`.`, `!`, `?`, `。`, `！` or `？`, it removes a second ASCII period preceded
-by one or more spaces, or a Chinese full stop with optional preceding
-whitespace. For example, both `Again. Hmm. Later.` and `Again. . Later.`
-become `Again. Later.`. Rust declines both with cleanup enabled. It also
-declines non-ASCII text even when Python would leave it unchanged.
+### MT requests
 
-An adjacent comma in `Hello., world` or `Hello.,world` stays in place
-in both implementations. In `Hello. , world`, Python removes the space
-before the comma, and Rust declines the input. With `clean_up: false`,
-the prototype passes all these examples verbatim to the stub when the
-source is tagged `en` and within the request limits.
+One POST to `/v1/chat/completions` with the MT model, temperature zero and
+Hy-MT2's single user prompt. `max_tokens` is twice the source's Unicode
+scalar count plus 64, capped at the model's `max_model_len`. As Python's
+`room`, the host reads that once from `GET /v1/models` (3 s timeout); a
+model missing from the list, or a failed lookup, leaves the limit uncapped,
+and only a successful lookup is remembered. The serialized request limit is
+8 KiB plus twice the source and terms, the response body limit 16 KiB and the
+worker timeout 60 seconds. Disconnect cancels the pending response.
 
-Empty stop goes directly to `done`. All-zero PCM and empty ASR text give
-empty finals without MT. For other unsupported sources or failed MT,
-`final.result.text` equals the original ASR string and the warning is
-`translate_failed`. For example, if MT receives `hi` after removing
-the prefix in `Um, hi` and fails, both `raw` and `text` are `Um, hi`.
-Recognition failure still gives a retryable utterance error.
-
-### MT stub and bounds
-
-One POST to the configured MT port at `/v1/chat/completions` uses the
-fixed `experimental-mt-stub` model, temperature zero and a single French
-translation user prompt. The requested token limit is twice the prepared
-source's Unicode scalar count plus 64. No model discovery, context sizing,
-production model selection or quality evaluation runs. The serialized
-request limit is 8 KiB plus twice the source and terms (replacements may
-make the source up to 32 KiB), the response body limit 16 KiB and the worker
-timeout 60 seconds. Disconnect cancels the pending response.
-
-Require HTTP 200, JSON and a first choice with explicit
-`finish_reason: "stop"` (stricter than Python's default for an absent
-field). Message content must be a nonblank string of at most four times
-the prepared source's Unicode scalar count plus 40, measured before
-trimming. This bounds output size. It cannot establish the language,
-accuracy or quality of a translation. A successful final keeps the
-source language and places the trimmed candidate in `text`.
+As in Python, the reply must be HTTP 200 JSON whose first choice finished
+with `stop` (an absent `finish_reason` counts as `stop`). The content must
+be nonblank and at most four times the source's Unicode scalar count plus
+40. The final carries it trimmed in `text`. Otherwise `text` is the
+transcript and the warning is `translate_failed`. Empty stop goes directly
+to `done`; silence and empty recognition give empty finals without MT.
 
 ## Polish
 

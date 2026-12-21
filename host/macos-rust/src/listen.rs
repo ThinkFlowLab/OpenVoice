@@ -160,7 +160,11 @@ fn control_within(frame: Message, limit: usize) -> Result<Value> {
 pub(crate) enum Mode {
     Transcribe,
     Polish,
-    Translate { clean_up: bool },
+    /// `target`: a code from `translate::LANGUAGES`.
+    Translate {
+        clean_up: bool,
+        target: &'static str,
+    },
     Summarize(summary::Form),
     EmptyOnly,
 }
@@ -276,14 +280,25 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             Mode::Summarize(form)
         }
         _ if translating && worker.is_some_and(Worker::can_translate) => {
-            if value["output_language"] != translate::TARGET {
-                return Err(UNSUPPORTED);
+            // As Python: a malformed tag is invalid; a missing, empty or
+            // unknown target is a supported option this host lacks.
+            let given = match value.get("output_language") {
+                None => return Err(UNSUPPORTED),
+                Some(tag) => tag.as_str().ok_or(BAD)?,
+            };
+            if !given.is_empty() && !context::valid_language(given) {
+                return Err(BAD);
             }
+            let target = translate::LANGUAGES
+                .iter()
+                .find(|(code, _)| *code == given)
+                .map(|(code, _)| *code)
+                .ok_or(UNSUPPORTED)?;
             let clean_up = match value.get("clean_up") {
                 None => true,
                 Some(flag) => flag.as_bool().ok_or(BAD)?,
             };
-            Mode::Translate { clean_up }
+            Mode::Translate { clean_up, target }
         }
         _ => return Err(UNSUPPORTED),
     };
@@ -331,7 +346,13 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             .ok_or(BAD)?,
     };
     let style = Context::parse(value.get("context")).ok_or(BAD)?.style();
-    let settings = settings(style, value.get("dictionary"), value.get("context"));
+    // Python infers a style only for polish; translate's clean-up has none.
+    let hinted = if mode == Mode::Polish {
+        style
+    } else {
+        Style::Neutral
+    };
+    let settings = settings(hinted, value.get("dictionary"), value.get("context"));
     if !context::valid_history(value.get("history")) {
         return Err(BAD);
     }
@@ -352,7 +373,11 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
 /// fields in the model's order, and only those the request set. The style
 /// is there when the context picked casual or formal, as in Python's flow.
 /// The values were checked by `options`, so they are strings and lists.
-fn settings(style: Style, dictionary: Option<&Value>, context: Option<&Value>) -> String {
+pub(crate) fn settings(
+    style: Style,
+    dictionary: Option<&Value>,
+    context: Option<&Value>,
+) -> String {
     fn value(out: &mut String, v: &Value) {
         match v {
             Value::String(s) => polish::py_string(out, s),
@@ -796,27 +821,40 @@ pub(crate) async fn process(
         };
         text = expanded;
         "polish"
-    } else if let Mode::Translate { clean_up } = options.mode {
+    } else if let Mode::Translate { clean_up, target } = options.mode {
         if !raw.is_empty() {
-            // Keep the original fallback intact even when the MT prompt omits a filler.
-            let translated = if let Some(source) = translate::source(raw, &language, clean_up) {
-                // As Python: the shortcuts first, then what they wrote is
-                // kept as written, like a dictionary term.
-                let Some(source) = options.replacements.apply(source) else {
-                    return Ok(Err(Failure::Expansion));
-                };
-                let kept = options.replacements.kept(&source);
-                let started = Instant::now();
-                models["mt"] = json!(worker.models().mt);
-                let candidate = waiter
-                    .wait(worker.translate(&source, &options.dictionary, &kept))
-                    .await?;
-                timings["translate"] = json!(started.elapsed().as_millis());
-                candidate
+            // Python's flow: the raw transcript is translated, not a cleaned
+            // one. Only clear hesitations go first, in English and Chinese
+            // ("er" is a German word), and a spoken self-correction is
+            // resolved by the guarded clean-up, which may only delete words.
+            let started = Instant::now();
+            models["mt"] = json!(worker.models().mt);
+            let cleanable = clean_up && (language == "en" || language == "zh");
+            let mut source = if cleanable {
+                summary::unfill(raw)
             } else {
-                None
+                raw.to_owned()
             };
-            match translated {
+            if cleanable && polish::corrected(&source) && worker.has_chat() {
+                models["llm"] = json!(worker.models().llm);
+                let edit = waiter
+                    .wait(worker.clean(&source, &options.settings, &options.dictionary))
+                    .await?;
+                if let Some(edit) = edit {
+                    source = edit;
+                }
+            }
+            // The shortcuts next; what they wrote is kept as written, like a
+            // dictionary term (an address must not be translated).
+            let Some(source) = options.replacements.apply(&source) else {
+                return Ok(Err(Failure::Expansion));
+            };
+            let kept = options.replacements.kept(&source);
+            let candidate = waiter
+                .wait(worker.translate(&source, target, &options.dictionary, &kept))
+                .await?;
+            timings["translate"] = json!(started.elapsed().as_millis());
+            match candidate {
                 Some(output) => text = output,
                 None => warnings.push("translate_failed"),
             }

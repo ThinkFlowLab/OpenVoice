@@ -8,6 +8,7 @@ fn input() -> Value {
 }
 
 struct Mt {
+    discovered: std::cell::Cell<bool>,
     host: Host,
     mt: TcpListener,
     polish: TcpListener,
@@ -40,6 +41,7 @@ impl Mt {
             }
         });
         Self {
+            discovered: Default::default(),
             host,
             mt,
             polish,
@@ -72,20 +74,45 @@ impl Mt {
         ws
     }
 
+    // The first translation asks the server for the model's context, as
+    // Python's `room` does; a list without the model leaves no cap.
+    fn discover(&self) {
+        if !self.discovered.replace(true) {
+            let (stream, _) = worker_request(&self.mt, "GET", "/v1/models", 0);
+            reply(stream, 200, r#"{"data":[]}"#);
+        }
+    }
+
     fn pending(&self, source: &str) -> TcpStream {
+        self.pending_into(source, "French")
+    }
+
+    fn pending_into(&self, source: &str, language: &str) -> TcpStream {
+        self.discover();
         let (stream, body) = request(&self.mt, "/v1/chat/completions", 1 << 20);
         let payload: Value = serde_json::from_slice(&body).unwrap();
         let prompt = format!(
-            "Translate the following text into French. Note that you should only output the translated result without any additional explanation:\n\n{source}"
+            "Translate the following text into {language}. Note that you should only output the translated result without any additional explanation:\n\n{source}"
         );
         assert!(
             payload
                 == json!({
                     "model":"experimental-mt-stub","temperature":0,"max_tokens":2*source.chars().count()+64,
                     "messages":[{"role":"user","content":prompt}]
-                })
+                }),
+            "{payload}"
         );
         stream
+    }
+
+    /// A spoken self-correction goes to the clean-up model first.
+    fn cleanup(&self, source: &str, edit: &str) {
+        let (stream, body) = request(&self.polish, "/v1/chat/completions", 1 << 20);
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        let envelope: Value =
+            serde_json::from_str(payload["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(envelope, json!({"settings":{},"transcript":source}));
+        reply(stream, 200, &completion(edit, "stop"));
     }
 
     fn finish(
@@ -117,14 +144,31 @@ impl Mt {
         done(&mut ws);
         self.idle();
     }
+
+    fn finish_cleaned(&self, mut ws: Socket, raw: &str, expected: &str) {
+        let value = event(&mut ws, "final");
+        let result = &value["result"];
+        assert!(
+            result["raw"] == raw && result["text"] == expected,
+            "{result}"
+        );
+        assert_eq!(result["warnings"], json!([]));
+        assert_eq!(result["models"]["llm"], "experimental-polish-stub");
+        assert_eq!(result["models"]["mt"], "experimental-mt-stub");
+        done(&mut ws);
+        self.idle();
+    }
 }
 
 #[test]
-fn french_only_and_no_implicit_polish() {
+fn every_python_target_and_no_implicit_polish() {
     let t = Mt::launch(true);
     let caps = capabilities(&t.host);
     assert_eq!(caps["modes"], json!(["transcribe", "polish", "translate"]));
-    assert_eq!(caps["output_languages"], json!(["fr"]));
+    assert_eq!(caps["output_languages"].as_array().unwrap().len(), 35);
+    assert_eq!(caps["output_languages"][0], "ar");
+    // Only clear hesitations go first; "I mean" and repeats are left to
+    // the translation unless the speaker corrected themselves.
     for (raw, source, cleanup) in [
         ("See you at three.", "See you at three.", None),
         ("Um, see you at three.", "see you at three.", Some(true)),
@@ -148,6 +192,21 @@ fn french_only_and_no_implicit_polish() {
         );
         t.finish(ws, raw, "en", Some("À trois heures."), true);
     }
+    for (code, name) in [
+        ("de", "German"),
+        ("zh-Hant", "Traditional Chinese"),
+        ("ja", "Japanese"),
+    ] {
+        let mut value = input();
+        value["options"]["output_language"] = json!(code);
+        let ws = t.recognize("See you at three.", "en", value);
+        reply(
+            t.pending_into("See you at three.", name),
+            200,
+            &completion("…", "stop"),
+        );
+        t.finish(ws, "See you at three.", "en", Some("…"), true);
+    }
 }
 
 #[test]
@@ -162,18 +221,44 @@ fn rejects_unsupported_targets_and_options_before_upload() {
         ws.send(Message::text(value.to_string())).unwrap();
         failure(&mut ws, code, false);
     };
-    for options in [
-        json!({"mode":"translate"}),
-        json!({"mode":"translate","output_language":null}),
-        json!({"mode":"translate","output_language":"FR"}),
-        json!({"mode":"translate","output_language":"de"}),
-        json!({"mode":"translate","output_language":""}),
-        json!({"mode":"transcribe","output_language":"fr"}),
-        json!({"mode":"translate","output_language":"fr","instructions":"short"}),
+    for (options, code) in [
+        (json!({"mode":"translate"}), "unsupported_option"),
+        (
+            json!({"mode":"translate","output_language":""}),
+            "unsupported_option",
+        ),
+        (
+            json!({"mode":"translate","output_language":"FR"}),
+            "unsupported_option",
+        ),
+        (
+            json!({"mode":"translate","output_language":"klingon"}),
+            "unsupported_option",
+        ),
+        (
+            json!({"mode":"transcribe","output_language":"fr"}),
+            "unsupported_option",
+        ),
+        (
+            json!({"mode":"translate","output_language":"fr","instructions":"short"}),
+            "unsupported_option",
+        ),
+        (
+            json!({"mode":"translate","output_language":null}),
+            "bad_request",
+        ),
+        (
+            json!({"mode":"translate","output_language":"f"}),
+            "bad_request",
+        ),
+        (
+            json!({"mode":"translate","output_language":"fr_FR"}),
+            "bad_request",
+        ),
     ] {
         let mut value = input();
         value["options"] = options;
-        reject(&t.host, value, "unsupported_option");
+        reject(&t.host, value, code);
     }
     let mut value = input();
     value["vad"]["partials"] = json!("true");
@@ -192,31 +277,77 @@ fn rejects_unsupported_targets_and_options_before_upload() {
     t.idle();
 }
 
+// As Python: any language, any length; English and Chinese lose their
+// hesitations first (the sources here are Python's `unfill`).
 #[test]
-fn unsupported_preparation_preserves_raw_without_worker_calls_after_asr() {
+fn preparation_matches_python() {
     let t = Mt::launch(true);
-    for (raw, lang) in [
-        ("See you, um, at three.", "en"),
-        ("uhhh see you at three.", "en"),
-        ("um, uh, hi there", "en"),
-        ("at two, no, three.", "en"),
-        ("Sorry, I mean Jake.", "en"),
-        ("嗯，明天见。", "zh"),
-        ("明天呃见", "en"),
-        ("See you at three.", "auto"),
-        ("um", "en"),
+    let long = "a".repeat(4097);
+    let escaped = format!("test {}", "\\".repeat(4050));
+    for (raw, lang, source) in [
+        ("See you, um, at three.", "en", "See you at three."),
+        ("uhhh see you at three.", "en", "see you at three."),
+        ("um, uh, hi there", "en", "hi there"),
+        ("嗯，明天见。", "zh", "明天见。"),
+        ("明天呃见", "en", "明天见"),
+        ("um", "en", "um"),
+        ("Hallo, äh, morgen.", "de", "Hallo, äh, morgen."),
+        (long.as_str(), "en", long.as_str()),
+        (escaped.as_str(), "en", escaped.as_str()),
     ] {
         let ws = t.recognize(raw, lang, input());
-        t.finish(ws, raw, lang, None, false);
+        reply(t.pending(source), 200, &completion("ok", "stop"));
+        t.finish(ws, raw, lang, Some("ok"), true);
     }
-    let long = "a".repeat(4097);
-    t.finish(t.recognize(&long, "en", input()), &long, "en", None, false);
-    // As Python, a source that escapes to more than 8 KiB of JSON still
-    // goes to the model: replacements may make it up to 32 KiB.
-    let escaped = format!("test {}", "\\".repeat(4050));
-    let ws = t.recognize(&escaped, "en", input());
-    reply(t.pending(&escaped), 200, &completion("essai", "stop"));
-    t.finish(ws, &escaped, "en", Some("essai"), true);
+    // A language read from neither the recognizer nor the transcript:
+    // translated as heard.
+    let raw = "um see you";
+    let ws = t.recognize(raw, "auto", input());
+    reply(t.pending(raw), 200, &completion("ok", "stop"));
+    t.finish(ws, raw, "auto", Some("ok"), true);
+}
+
+// A spoken self-correction is resolved by the guarded clean-up first; a
+// refused edit leaves the source as it was.
+#[test]
+fn a_self_correction_is_cleaned_before_translation() {
+    let t = Mt::launch(true);
+    let raw = "at two, no, three.";
+    let ws = t.recognize(raw, "en", input());
+    t.cleanup(raw, "at three.");
+    reply(
+        t.pending("at three."),
+        200,
+        &completion("à trois heures.", "stop"),
+    );
+    t.finish_cleaned(ws, raw, "à trois heures.");
+    let raw = "Sorry, I mean Jake.";
+    let ws = t.recognize(raw, "en", input());
+    t.cleanup(raw, "Jake.");
+    reply(
+        t.pending(raw),
+        200,
+        &completion("Désolé, je veux dire Jake.", "stop"),
+    );
+    t.finish_cleaned(ws, raw, "Désolé, je veux dire Jake.");
+    // Without clean_up, or without a clean-up model, no clean-up call.
+    let mut value = input();
+    value["options"]["clean_up"] = json!(false);
+    let ws = t.recognize("at two, no, three.", "en", value);
+    reply(
+        t.pending("at two, no, three."),
+        200,
+        &completion("ok", "stop"),
+    );
+    t.finish(ws, "at two, no, three.", "en", Some("ok"), true);
+    let bare = Mt::launch(false);
+    let ws = bare.recognize("at two, no, three.", "en", input());
+    reply(
+        bare.pending("at two, no, three."),
+        200,
+        &completion("ok", "stop"),
+    );
+    bare.finish(ws, "at two, no, three.", "en", Some("ok"), true);
 }
 
 #[test]
@@ -240,7 +371,6 @@ fn invalid_replies_keep_original_instead_of_prepared_source() {
         "{}".into(),
         r#"{"choices":[]}"#.into(),
         r#"{"choices":[{"message":{"content":42},"finish_reason":"stop"}]}"#.into(),
-        r#"{"choices":[{"message":{"content":"salut"}}]}"#.into(),
         completion("  ", "stop"),
         completion("Salut", "length"),
         completion(&"é".repeat(49), "stop"),
@@ -250,11 +380,47 @@ fn invalid_replies_keep_original_instead_of_prepared_source() {
         reply(t.pending("hi"), 200, &body);
         t.finish(ws, raw, "en", None, true);
     }
+    // As Python, an absent finish reason means stop.
+    let ws = t.recognize(raw, "en", input());
+    reply(
+        t.pending("hi"),
+        200,
+        r#"{"choices":[{"message":{"content":"salut"}}]}"#,
+    );
+    t.finish(ws, raw, "en", Some("salut"), true);
     // The boundary uses Unicode scalar counts and the shorter prepared source.
     let boundary = "é".repeat(48);
     let ws = t.recognize(raw, "en", input());
     reply(t.pending("hi"), 200, &completion(&boundary, "stop"));
     t.finish(ws, raw, "en", Some(&boundary), true);
+}
+
+#[test]
+fn max_tokens_is_capped_at_the_models_context() {
+    let t = Mt::launch(false);
+    t.discovered.set(true);
+    let raw = "See you at three.";
+    let ws = t.recognize(raw, "en", input());
+    let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
+    reply(
+        stream,
+        200,
+        r#"{"data":[{"id":"other","max_model_len":8},{"id":"experimental-mt-stub","max_model_len":40}]}"#,
+    );
+    let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["max_tokens"], 40);
+    reply(stream, 200, &completion("À trois heures.", "stop"));
+    t.finish(ws, raw, "en", Some("À trois heures."), true);
+    // Known now: no second lookup.
+    let ws = t.recognize(raw, "en", input());
+    let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["max_tokens"],
+        40
+    );
+    reply(stream, 200, &completion("À trois heures.", "stop"));
+    t.finish(ws, raw, "en", Some("À trois heures."), true);
 }
 
 #[test]
@@ -302,47 +468,40 @@ fn client_disconnect_cancels_mt() {
     t.idle();
 }
 
+// Python's `unfill` normalizes spacing and punctuation around what it
+// removes; with clean_up off the transcript goes as heard. The sources
+// are Python's.
 #[test]
-fn unsupported_normalization_never_reaches_mt_unless_cleanup_disabled() {
-    let t = Mt::launch(true);
-    for raw in [
-        "Hello,",
-        "Hello   world.",
-        "Well , hello.",
-        "Again. . Can we?",
-        "Um, hello,",
-        "um hello  world",
-        "um  hello",
-        "hello !",
-        "why ?",
-        "  leading",
-        ".leading",
-        ",leading",
-        "trailing ",
-        "tab\tword",
-        "line\nnext",
-    ] {
-        let ws = t.recognize(raw, "en", input());
-        t.finish(ws, raw, "en", None, false);
-    }
-    for raw in ["Hello,", "Hello   world.", "Well , hello."] {
-        let mut value = input();
-        value["options"]["clean_up"] = json!(false);
-        let ws = t.recognize(raw, "en", value);
-        reply(t.pending(raw), 500, "{}");
-        t.finish(ws, raw, "en", None, true);
-    }
-}
-
-#[test]
-fn sentence_boundary_cleanup_matches_unfill_for_adjacent_commas() {
+fn normalization_matches_python_unfill() {
     let t = Mt::launch(true);
     for (raw, cleaned) in [
+        ("Hello,", "Hello"),
+        ("Hello   world.", "Hello world."),
+        ("Well , hello.", "Well, hello."),
+        ("Again. . Can we?", "Again. Can we?"),
+        ("Um, hello,", "hello"),
+        ("um hello  world", "hello world"),
+        ("um  hello", "hello"),
+        ("hello !", "hello!"),
+        ("why ?", "why?"),
+        (".leading", "leading"),
+        (",leading", "leading"),
+        ("tab\tword", "tab\tword"),
+        ("line\nnext", "line\nnext"),
         ("Hello., world", "Hello., world"),
         ("Hello.,world", "Hello.,world"),
         ("Hello!, world", "Hello!, world"),
         ("Hello?,world", "Hello?,world"),
         ("Um, hello., world", "hello., world"),
+        ("Hello. , world", "Hello., world"),
+        ("Hello., um, world", "Hello. world"),
+        ("Again. Hmm. Later.", "Again. Later."),
+        ("Again. . Later.", "Again. Later."),
+        ("Again! . Later.", "Again! Later."),
+        ("Again? . Later.", "Again? Later."),
+        ("Again.。Later.", "Again.Later."),
+        ("Again! 。Later.", "Again!Later."),
+        ("Again？。Later.", "Again？Later."),
     ] {
         for cleanup in [true, false] {
             let mut value = input();
@@ -353,28 +512,16 @@ fn sentence_boundary_cleanup_matches_unfill_for_adjacent_commas() {
             t.finish(ws, raw, "en", Some("Bonjour."), true);
         }
     }
-}
-
-#[test]
-fn unsupported_sentence_normalization_skips_mt_unless_cleanup_disabled() {
-    let t = Mt::launch(true);
-    for raw in [
-        "Hello. , world",
-        "Hello., um, world",
-        "Again. Hmm. Later.",
-        "Again. . Later.",
-        "Again! . Later.",
-        "Again? . Later.",
-        "Again.。Later.",
-        "Again! 。Later.",
-        "Again？。Later.",
-    ] {
-        let ws = t.recognize(raw, "en", input());
-        t.finish(ws, raw, "en", None, false);
-        let mut value = input();
-        value["options"]["clean_up"] = json!(false);
-        let ws = t.recognize(raw, "en", value);
-        reply(t.pending(raw), 500, "{}");
-        t.finish(ws, raw, "en", None, true);
+    // Python strips the recognizer's surrounding whitespace first.
+    for (heard, raw) in [("  leading", "leading"), ("trailing ", "trailing")] {
+        let mut ws = send_audio(t.start(input()), &[vec![1; 640]]);
+        reply(
+            t.host.upload(&[1; 640]),
+            200,
+            &json!({"text":heard,"language":"en"}).to_string(),
+        );
+        assert_eq!(event(&mut ws, "transcript")["raw"], raw);
+        reply(t.pending(raw), 200, &completion("Bonjour.", "stop"));
+        t.finish(ws, raw, "en", Some("Bonjour."), true);
     }
 }

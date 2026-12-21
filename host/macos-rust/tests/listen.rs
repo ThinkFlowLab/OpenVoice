@@ -870,8 +870,9 @@ fn replacement_limit_counts_utf8_bytes_without_truncation() {
     let host = Host::launch(false, true);
     let write = format!("{}a", "é".repeat(1023));
     let entries = json!([{"say":"x","write":write}]);
-    let raw = "x ".repeat(16);
-    let expected = format!("{write} ").repeat(16);
+    // The recognizer's text arrives trimmed, as in Python.
+    let raw = format!("{}x.", "x ".repeat(15));
+    let expected = format!("{}{write}.", format!("{write} ").repeat(15));
     assert_eq!(expected.len(), 32 * 1024);
     let mut ws = shortcuts(&host, entries.clone(), &raw);
     check_result(&mut ws, &raw, &expected);

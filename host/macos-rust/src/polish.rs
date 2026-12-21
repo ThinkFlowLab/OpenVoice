@@ -771,15 +771,17 @@ mod tests {
     fn the_request_matches_python() {
         for case in fixture()["messages"].as_array().unwrap() {
             let raw = case["raw"].as_str().unwrap();
-            let mut given = case["options"].clone();
-            // The mode needs a worker; the settings do not depend on it.
-            given.as_object_mut().unwrap().remove("mode");
-            let options = crate::listen::options(Some(&given), None).ok().unwrap();
+            let given = &case["options"];
+            // As a polish request: the context picks the style.
+            let style = crate::context::Context::parse(given.get("context"))
+                .unwrap()
+                .style();
+            let settings =
+                crate::listen::settings(style, given.get("dictionary"), given.get("context"));
             assert_eq!(
-                messages(raw, &options.settings),
+                messages(raw, &settings),
                 case["messages"],
-                "{raw:?} {}",
-                case["options"]
+                "{raw:?} {given}"
             );
         }
     }

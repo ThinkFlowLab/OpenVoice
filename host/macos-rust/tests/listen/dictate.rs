@@ -363,6 +363,7 @@ fn app_mode_routes_fast_speech_and_sends_dictionary_terms() {
     let (stream, upload) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
     assert!(has(&upload, &field("model", "fixture/asr")));
     reply(stream, 200, r#"{"text":"Qwen3 runs well","language":"en"}"#);
+    models(&host);
     let (stream, chat) = request(&host.stub, "/v1/chat/completions", 8192);
     let chat: Value = serde_json::from_slice(&chat).unwrap();
     let prompt = chat["messages"][0]["content"].as_str().unwrap();
@@ -494,6 +495,7 @@ fn app_mode_takes_the_apps_language_context_and_history() {
         200,
         r#"{"text":"Send the file to my email today."}"#,
     );
+    models(&host);
     let (stream, chat) = request(&host.stub, "/v1/chat/completions", 1 << 20);
     let chat: Value = serde_json::from_slice(&chat).unwrap();
     assert_eq!(
@@ -539,4 +541,11 @@ fn app_mode_takes_the_apps_language_context_and_history() {
         let body = form(Some(&wav(&speech(1000), 1)), Some(&options.to_string()));
         failed(post(host.addr, &body), 400, code);
     }
+}
+
+// Before its first translation the host asks the server for the model's
+// context, as Python's `room` does.
+fn models(host: &Host) {
+    let (stream, _) = worker_request(&host.stub, "GET", "/v1/models", 0);
+    reply(stream, 200, r#"{"data":[]}"#);
 }

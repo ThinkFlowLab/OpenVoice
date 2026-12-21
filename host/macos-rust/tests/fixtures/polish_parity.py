@@ -115,7 +115,19 @@ for raw in ["Um, so I think we should, uh, move the meeting to Thursday.", "呃�
     for given in message_options:
         messages.append({"raw": raw, "options": given, "messages": prompts.messages(raw, flow_options(given))})
 
+# Translation (translate mode): the prompt for every target, with and without terms, and the hesitations
+# removed before it.
+translation = []
+for i, target in enumerate(sorted(prompts.LANGUAGES)):
+    terms = [Term(term="OpenVoice"), Term(term=""), Term(term="sam@example.com")] if i % 2 else []
+    text = ["See you at three.", "我们明天开会。", 'say "hi" \\ now\n'][i % 3]
+    translation.append({"text": text, "target": target, "terms": [t.term for t in terms],
+                        "messages": prompts.translation(text, target, terms)})
+
 out = {
+    "languages": sorted(prompts.LANGUAGES),
+    "translation": translation,
+    "unfill": [{"text": r, "unfill": prompts.unfill(r)} for r in raws],
     "gate": [{"raw": r, "needs_polish": prompts.needs_polish(r, Options()), "corrected": prompts.corrected(r),
               "chinese": prompts.chinese(r), "words": prompts.words(r), "tokens": prompts.tokens(r)} for r in raws],
     "gate_dictionary": [{"raw": r, "needs_polish": prompts.needs_polish(r, Options(dictionary=dictionaries[1]))}

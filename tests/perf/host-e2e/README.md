@@ -33,8 +33,7 @@ Rust, and Homebrew's `llama.cpp`. A full run takes about 10 minutes.
      --ctx-size 8192 --no-webui --offline --jinja --n-predict 1024 --temp 0
    ```
 
-2. Rust host release build. The host isn't on `dev` yet; it's in #314 (`feat/265-rust-host`), for the
-   `experiment/rust-host` branch:
+2. Rust host release build. The host isn't on `dev`; it's on the `experiment/rust-host` branch (#314, #316):
    `cargo build --release --locked --manifest-path host/macos-rust/Cargo.toml` in a checkout of that branch.
    Pass the binary with `--rust-bin` to both commands below, unless you run from that checkout.
 3. Run from the repository root. Keep the Mac awake (an earlier run was spoiled by idle sleep in the middle):

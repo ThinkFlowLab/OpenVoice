@@ -350,29 +350,30 @@ fn malformed_and_over_limit_frames() {
         ws.send(frame).unwrap();
         failure(&mut ws, "bad_request", false);
     }
-    // 60 s of input per session. Silent spans are split and finished
-    // without the worker; the next byte pair exceeds the cap.
+    // As Python: no total per session. Ten minutes of silence, past the
+    // old cap of the audio limit, is split and finished without the worker.
     let mut ws = host.ready();
-    for _ in 0..30 {
+    for _ in 0..301 {
         ws.send(Message::binary(vec![0; 64000])).unwrap();
     }
-    ws.send(Message::binary(vec![0; 2])).unwrap();
+    stop(&mut ws);
     let mut finals = 0;
-    let error = loop {
+    loop {
         let Message::Text(data) = ws.read().unwrap() else {
             panic!("expected JSON text")
         };
         let value: Value = serde_json::from_str(&data).unwrap();
         match value["type"].as_str() {
-            Some("final") => finals += 1,
-            Some("error") => break value,
+            Some("final") => {
+                assert_eq!(value["result"]["text"], "");
+                finals += 1;
+            }
+            Some("done") => break,
+            Some("error") => panic!("{value}"),
             _ => {}
         }
-    };
-    assert!(finals <= 21, "{finals}");
-    assert!(error.get("utterance").is_none());
-    assert_eq!(error["error"]["code"], "bad_request");
-    close(&mut ws, 1008);
+    }
+    assert!(finals > 0);
     assert_eq!(
         host.stub.accept().unwrap_err().kind(),
         ErrorKind::WouldBlock

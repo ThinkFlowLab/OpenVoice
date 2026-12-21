@@ -29,10 +29,10 @@ use tokio::{
 };
 
 const MAX_PENDING: usize = 8;
-// Input per session, silence included, for every model: at least 60 s, and
-// at least one push-to-talk utterance at the audio limit. Python has no such
-// cap. The wall clock allows 60 s more, for the last recognition.
-const MIN_SESSION_SECONDS: usize = 60;
+// As Python: a session lasts as long as the client keeps sending; only 30 s
+// without a frame ends it. Memory stays bounded: one utterance holds at most
+// the audio limit, and at most MAX_PENDING wait for recognition.
+const IDLE: Duration = Duration::from_secs(30);
 const MAX_FRAME: usize = 64000;
 // The start message carries the options, a dictionary of up to 500 terms
 // included: up to 1 MiB, as /v1/dictate's options. Other controls stay small.
@@ -111,8 +111,8 @@ async fn finish(ws: &mut WebSocket, result: Result<()>) {
     }
 }
 
-async fn receive(ws: &mut WebSocket, deadline: Instant) -> Result<Message> {
-    let until = deadline.min(Instant::now() + Duration::from_secs(30));
+async fn receive(ws: &mut WebSocket) -> Result<Message> {
+    let until = Instant::now() + IDLE;
     loop {
         // A ready socket can win timeout_at even after the deadline.
         if Instant::now() >= until {
@@ -336,26 +336,18 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
 
 async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
     let seconds = worker.map_or(0, Worker::seconds);
-    let session_seconds = seconds.max(MIN_SESSION_SECONDS);
-    let deadline = Instant::now() + Duration::from_secs(session_seconds as u64 + 60);
-    let config = start(
-        control_within(receive(ws, deadline).await?, MAX_START)?,
-        worker,
-    )?;
+    let config = start(control_within(receive(ws).await?, MAX_START)?, worker)?;
     if config.options.mode == Mode::Transcribe && worker.is_none() {
         return Err(UNSUPPORTED);
     }
     event(ws, json!({"type":"ready","request_id":config.options.id})).await?;
     let mut session = Session {
         ws,
-        deadline,
         stopped: false,
         segmenter: config
             .vad
             .map(|(model, end_ms)| Segmenter::new(model, end_ms, seconds)),
         pending: VecDeque::new(),
-        total: 0,
-        max_total: session_seconds * 32000,
         press: Press::new(seconds),
         worker,
         partial: None,
@@ -390,12 +382,9 @@ async fn partial_done(slot: &mut Option<Partial<'_>>) -> (usize, Option<String>)
 
 pub(crate) struct Session<'a> {
     ws: &'a mut WebSocket,
-    deadline: Instant,
     stopped: bool,
     segmenter: Option<Segmenter>,
     pending: VecDeque<(usize, Vec<u8>)>,
-    total: usize,
-    max_total: usize,
     press: Press,
     worker: Option<&'a Worker>,
     partial: Option<Partial<'a>>,
@@ -462,7 +451,7 @@ impl<'a> Session<'a> {
 
     async fn idle(&mut self, config: &Start) -> Result<()> {
         tokio::select! {
-            incoming = receive(self.ws, self.deadline) => self.input(incoming?, config).await,
+            incoming = receive(self.ws) => self.input(incoming?, config).await,
             (n, text) = partial_done(&mut self.partial) => {
                 self.partial = None;
                 self.deliver(n, text, config).await
@@ -479,17 +468,12 @@ impl<'a> Session<'a> {
     async fn frame(&mut self, frame: Message, config: &Start) -> Result<()> {
         let events = match frame {
             Message::Binary(bytes) => {
-                if bytes.is_empty()
-                    || bytes.len() % 2 != 0
-                    || bytes.len() > MAX_FRAME
-                    || self.total + bytes.len() > self.max_total
-                {
+                if bytes.is_empty() || bytes.len() % 2 != 0 || bytes.len() > MAX_FRAME {
                     return Err(BAD);
                 }
                 if config.options.mode == Mode::EmptyOnly {
                     return Err(UNSUPPORTED);
                 }
-                self.total += bytes.len();
                 match &mut self.segmenter {
                     Some(segmenter) => segmenter.feed(&bytes),
                     None => self.press.feed(&bytes),
@@ -553,7 +537,7 @@ impl<'a> Session<'a> {
         tokio::pin!(request);
         while !self.stopped {
             tokio::select! {
-                incoming = receive(self.ws, self.deadline) => self.input(incoming?,config).await?,
+                incoming = receive(self.ws) => self.input(incoming?,config).await?,
                 (n, text) = partial_done(&mut self.partial) => {
                     self.partial = None;
                     self.deliver(n, text, config).await?;

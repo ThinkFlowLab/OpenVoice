@@ -229,10 +229,11 @@ Send the following JSON text frame with a configured stub.
    cancels pending response work. Already submitted bytes cannot be recalled.
 
 Four simultaneous sessions are allowed. Start and subsequent data messages
-have a 30-second deadline. A session takes at most `max_audio_seconds` or
-60 seconds of audio, whichever is longer, and lasts at most 60 seconds
-more than that. Python has no such total. Ping and
-pong do not extend deadlines. JSON controls are limited to 4 KiB. Sends
+have a 30-second deadline. As in Python, there is no other limit: a session
+takes audio for as long as the client keeps sending it. Memory stays
+bounded, since an utterance holds at most `max_audio_seconds` and at most
+eight wait for recognition. Ping and pong do not extend deadlines. The start
+message is limited to 1 MiB, other JSON controls to 4 KiB. Sends
 time out after two seconds. A broken transport can prevent error delivery.
 
 ## Live partials on /v1/listen
@@ -331,9 +332,8 @@ Every row sent exactly 0–2,976 ms to ASR first and finished with
 | 3,200 | 224 ms uploaded intact as utterance 2, no gap or overlap |
 
 Every model, VAD off included, accepts nonempty even messages up to
-64,000 bytes, and per session at most `max_audio_seconds` or 60 seconds
-of input, whichever is longer, silence included.
-Excess fails with `bad_request`. The same capture deadlines apply.
+64,000 bytes, with no total per session. A larger or malformed message fails
+with `bad_request`. The same capture deadlines apply.
 Each of the four sessions runs at most one worker operation at a time
 for ended spans, plus at most one live partial.
 During capture, eight ended spans can wait behind it. A ninth span

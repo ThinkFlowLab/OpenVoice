@@ -143,24 +143,19 @@ fn continuous_speech_at_and_over_advertised_limit() {
 }
 
 #[test]
-fn invalid_frames_and_total_silence_budget() {
+fn invalid_frames_and_unbounded_silence() {
     let host = Host::launch(false, true);
     for len in [0, 3, 64002] {
         let mut ws = open(&host);
         ws.send(Message::binary(vec![0; len])).unwrap();
         failure(&mut ws, "bad_request", false);
     }
-    for excess in [false, true] {
-        let mut ws = open(&host);
-        audio(&mut ws, &pcm(0, 60000));
-        if excess {
-            audio(&mut ws, &[0, 0]);
-            failure(&mut ws, "bad_request", false);
-        } else {
-            stop(&mut ws);
-            done(&mut ws);
-        }
-    }
+    // As Python: no total per session. Silence never reaches the worker.
+    let mut ws = open(&host);
+    audio(&mut ws, &pcm(0, 60000));
+    audio(&mut ws, &pcm(0, 2000));
+    stop(&mut ws);
+    done(&mut ws);
     assert_eq!(
         host.stub.accept().unwrap_err().kind(),
         ErrorKind::WouldBlock

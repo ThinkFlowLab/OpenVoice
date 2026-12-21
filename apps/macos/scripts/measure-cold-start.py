@@ -18,11 +18,23 @@ States:
   kept-loaded   Keep models loaded after quitting is on: the model servers the last quit
                 kept are running, the app and host are not
 
-What it measures is launch to a correct result from the host's /v1/dictate. It
-bypasses the microphone and the paste into a focused app, which the release
-procedure in docs/verification/README.md still checks by hand.
+It reports #264's cold-start targets, each stage watched in its own thread:
 
-Timing uses one monotonic clock (time.monotonic_ns). Memory is each process's
+  C1-lite  app launched -> a correct result from the host's POST /v1/dictate. A lighter
+           version of C1, which stops at the first correct paste in TextEdit: it bypasses
+           the microphone and the paste, which the release procedure in
+           docs/verification/README.md still checks by hand.
+  C2       host process spawned -> /v1/listen accepts a hands-free session (answers
+           start, sent as the app sends it, with ready)
+  C3       speech server spawned -> its first POST /v1/audio/transcriptions answered,
+           for each speech server (asr, and asr_fast when it runs)
+
+The first dictation is sent once C2 and the C3 of the speech server it uses are
+met, so it never shares that server with a probe. In the kept-loaded state the
+model servers were spawned before the launch, and C3 is not reported.
+
+Timing uses one monotonic clock (time.monotonic_ns); a process's spawn time comes
+from proc_pid_rusage and is converted onto it. Memory is each process's
 phys_footprint (what Activity Monitor shows as Memory), read with proc_pid_rusage,
 which counts the unified memory MLX allocates that resident size misses. A process
 belongs to a build when its executable is the build's own: the app binary, or the
@@ -35,6 +47,7 @@ Python 3.9 (the system python3) and the standard library only.
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 import hashlib
 import json
@@ -43,6 +56,7 @@ import platform
 import plistlib
 import re
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -105,6 +119,18 @@ def pid_usage(pid: int) -> Optional[Tuple[int, int]]:
         return None
     cpu = (info.ri_user_time + info.ri_system_time) * _timebase.numer // _timebase.denom
     return info.ri_phys_footprint, cpu
+
+
+_libsystem.mach_absolute_time.restype = ctypes.c_uint64
+
+
+def pid_started_ns(pid: int) -> Optional[int]:
+    """When the process was spawned, on time.monotonic_ns's clock; None when it is gone."""
+    info = _RUsageInfoV2()
+    if _libsystem.proc_pid_rusage(pid, _RUSAGE_INFO_V2, ctypes.byref(info)) != 0:
+        return None
+    now_mono, now_mach = time.monotonic_ns(), _libsystem.mach_absolute_time()
+    return now_mono - (now_mach - info.ri_proc_start_abstime) * _timebase.numer // _timebase.denom
 
 
 # ---------------------------------------------------------------- processes
@@ -209,34 +235,29 @@ def defaults_write_bool(key: str, value: Optional[str]) -> None:
 _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never a proxy for 127.0.0.1
 
 
-def answers(port: int, path: str) -> bool:
+def get_json(port: int, path: str) -> Optional[dict]:
+    """The JSON object a 200 answer carries, else None."""
     try:
         with _http.open(f"http://127.0.0.1:{port}{path}", timeout=0.5) as response:
             if response.status != 200:
-                return False
+                return None
             body = json.loads(response.read() or b"null")
-            return isinstance(body, dict)
+            return body if isinstance(body, dict) else None
     except (OSError, ValueError, urllib.error.URLError):
-        return False
+        return None
 
 
-def host_ready() -> bool:
-    return answers(HOST_PORT, "/v1/capabilities")
-
-
-def model_ready(port: int) -> bool:
-    return answers(port, "/v1/models")
-
-
-def dictate(wav: bytes, options: dict, timeout_s: float) -> Tuple[Optional[int], Optional[dict], str]:
+def post_form(port: int, path: str, fields: Dict[str, str], wav_field: str, wav: bytes,
+              timeout_s: float) -> Tuple[Optional[int], Optional[dict], str]:
+    """A multipart POST of text fields and one WAV: (HTTP status, JSON body, error)."""
     boundary = uuid.uuid4().hex
-    body = b"".join([
-        f'--{boundary}\r\nContent-Disposition: form-data; name="options"\r\n\r\n'.encode(),
-        json.dumps(options).encode(), b"\r\n",
-        f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; filename="fixture.wav"\r\n'
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+             for name, value in fields.items()]
+    body = b"".join(parts + [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{wav_field}"; filename="fixture.wav"\r\n'
         f"Content-Type: audio/wav\r\n\r\n".encode(),
         wav, f"\r\n--{boundary}--\r\n".encode()])
-    request = urllib.request.Request(f"http://127.0.0.1:{HOST_PORT}/v1/dictate", data=body, method="POST",
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, method="POST",
                                      headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     try:
         with _http.open(request, timeout=timeout_s) as response:
@@ -245,6 +266,81 @@ def dictate(wav: bytes, options: dict, timeout_s: float) -> Tuple[Optional[int],
         return error.code, None, error.read()[:500].decode("utf-8", "replace")
     except (OSError, ValueError) as error:
         return None, None, repr(error)
+
+
+def dictate(wav: bytes, options: dict, timeout_s: float) -> Tuple[Optional[int], Optional[dict], str]:
+    return post_form(HOST_PORT, "/v1/dictate", {"options": json.dumps(options)}, "audio", wav, timeout_s)
+
+
+def transcribes(port: int, model: Optional[str], wav: bytes, timeout_s: float) -> bool:
+    """C3's stop: the speech server answers a transcription of the fixture."""
+    status, body, _ = post_form(port, "/v1/audio/transcriptions", {"model": model} if model else {},
+                                "file", wav, timeout_s)
+    return status == 200 and isinstance(body, dict) and isinstance(body.get("text"), str)
+
+
+def _ws_send(sock: socket.socket, opcode: int, data: bytes) -> None:
+    """One masked client frame (RFC 6455 5.2)."""
+    n = len(data)
+    head = bytes([0x80 | opcode]) + (bytes([0x80 | n]) if n < 126 else
+                                     bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 else
+                                     bytes([0x80 | 127]) + n.to_bytes(8, "big"))
+    mask = os.urandom(4)
+    sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+
+def _ws_read(reader) -> Tuple[Optional[int], bytes]:
+    """(opcode, payload) of the next server frame; (None, b"") when the connection ends."""
+    head = reader.read(2)
+    if len(head) < 2:
+        return None, b""
+    n = head[1] & 0x7F
+    if n >= 126:
+        n = int.from_bytes(reader.read(2 if n == 126 else 8), "big")
+    mask = reader.read(4) if head[1] & 0x80 else b""
+    payload = reader.read(n)
+    if mask:
+        payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return head[0] & 0x0F, payload
+
+
+def listen_accepts(options: dict, timeout_s: float = 5) -> bool:
+    """C2's stop: the host's /v1/listen WebSocket answers a hands-free start, as the app sends it, with ready.
+    The session is stopped at once."""
+    start = {"type": "start", "audio": {"encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1},
+             "options": options, "vad": {"model": "silero", "end_silence_ms": 512, "partials": True}}
+    try:
+        with socket.create_connection(("127.0.0.1", HOST_PORT), timeout=timeout_s) as sock:
+            key = base64.b64encode(os.urandom(16)).decode()
+            sock.sendall((f"GET /v1/listen HTTP/1.1\r\nHost: 127.0.0.1:{HOST_PORT}\r\nUpgrade: websocket\r\n"
+                          f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            reader = sock.makefile("rb")
+            if b" 101 " not in reader.readline():
+                return False
+            while reader.readline() not in (b"\r\n", b""):
+                pass
+            _ws_send(sock, 0x1, json.dumps(start).encode())
+            while True:
+                opcode, payload = _ws_read(reader)
+                if opcode == 0x1:
+                    kind = json.loads(payload).get("type")
+                    if kind == "ready":
+                        _ws_send(sock, 0x1, b'{"type": "stop"}')
+                        _ws_send(sock, 0x8, (1000).to_bytes(2, "big"))
+                        return True
+                    if kind == "error":
+                        return False
+                elif opcode is None or opcode == 0x8:
+                    return False
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def spawned_ns(port: int, build: Build) -> Optional[int]:
+    """When the build's process listening on the port was spawned."""
+    starts = [pid_started_ns(pid) for pid in listeners(port) if build.owns(pid_path(pid))]
+    starts = [s for s in starts if s is not None]
+    return min(starts) if starts else None
 
 
 def normalized(text: str) -> str:
@@ -389,7 +485,8 @@ def prepare(state: str, build: Build, args) -> Optional[str]:
             return why
         subprocess.run(["open", "-n", str(build.app)], check=True)
         deadline = time.monotonic() + args.timeout
-        while not all(model_ready(MODEL_PORTS[name]) for name in args.services) and time.monotonic() < deadline:
+        while not all(get_json(MODEL_PORTS[name], "/v1/models") for name in args.services) \
+                and time.monotonic() < deadline:
             time.sleep(0.5)
         time.sleep(2)
     quit_app()
@@ -402,6 +499,68 @@ def prepare(state: str, build: Build, args) -> Optional[str]:
     if not all(build.owns(pid_path(pid)) for name in kept for pid in listeners(MODEL_PORTS[name])):
         return "a kept model server belongs to another build"
     return None
+
+
+SPEECH_SERVICES = ("asr", "asr_fast")
+
+
+class Stamps:
+    """When each stage was first seen (time.monotonic_ns), set by the watcher threads."""
+
+    def __init__(self):
+        self.at: Dict[str, int] = {}
+        self.cond = threading.Condition()
+
+    def set(self, name: str, at: Optional[int] = None) -> None:
+        with self.cond:
+            self.at.setdefault(name, time.monotonic_ns() if at is None else at)
+            self.cond.notify_all()
+
+    def get(self, name: str) -> Optional[int]:
+        with self.cond:
+            return self.at.get(name)
+
+    def has(self, *names: str) -> bool:
+        with self.cond:
+            return all(name in self.at for name in names)
+
+
+def watch_host(stamps: Stamps, build: Build, options: dict, halt: threading.Event) -> None:
+    """The host answers /v1/capabilities ("host"), then /v1/listen accepts a session ("listen", C2's stop)."""
+    while not halt.is_set():
+        if not stamps.has("host") and get_json(HOST_PORT, "/v1/capabilities") is not None:
+            stamps.set("host")
+            spawned = spawned_ns(HOST_PORT, build)
+            if spawned is not None:
+                stamps.set("host_spawned", spawned)
+        if stamps.has("host") and listen_accepts(options):
+            stamps.set("listen")
+            return
+        halt.wait(POLL_EVERY_S)
+
+
+def watch_model(stamps: Stamps, build: Build, name: str, wav: bytes, timeout_s: float,
+                halt: threading.Event) -> None:
+    """The server answers /v1/models (name), then, for a speech server, a transcription (name_transcribed,
+    C3's stop)."""
+    port, model = MODEL_PORTS[name], None
+    while not halt.is_set():
+        if not stamps.has(name):
+            listed = get_json(port, "/v1/models")
+            if listed is not None:
+                stamps.set(name)
+                spawned = spawned_ns(port, build)
+                if spawned is not None:
+                    stamps.set(name + "_spawned", spawned)
+                data = listed.get("data")
+                model = data[0].get("id") if isinstance(data, list) and data and isinstance(data[0], dict) else None
+        if stamps.has(name):
+            if name not in SPEECH_SERVICES:
+                return
+            if transcribes(port, model, wav, timeout_s):
+                stamps.set(name + "_transcribed")
+                return
+        halt.wait(POLL_EVERY_S)
 
 
 def measure(build: Build, state: str, run: int, wav: bytes, args) -> dict:
@@ -422,22 +581,25 @@ def measure(build: Build, state: str, run: int, wav: bytes, args) -> dict:
         return row
 
     speech = args.speech_services[0]
-    ready: Dict[str, Optional[int]] = {name: None for name in ["host"] + args.services}
+    speech_run = [name for name in args.services if name in SPEECH_SERVICES]
+    # Every stage the run waits for; the first dictation waits for C2 and its speech server's C3.
+    stages = ["host", "listen"] + args.services + [name + "_transcribed" for name in speech_run]
+    needed = ["host", "listen", speech, speech + "_transcribed"]
+    stamps, halt = Stamps(), threading.Event()
+    watchers = [threading.Thread(target=watch_host, args=(stamps, build, args.options, halt), daemon=True)]
+    watchers += [threading.Thread(target=watch_model, args=(stamps, build, name, wav, args.dictate_timeout, halt),
+                                  daemon=True) for name in args.services]
+    for watcher in watchers:
+        watcher.start()
     deadline = t0 + int(args.timeout * 1e9)
     attempts: List[dict] = []
     correct: Optional[dict] = None
     while True:
         now = time.monotonic_ns()
-        if ready["host"] is None and host_ready():
-            ready["host"] = time.monotonic_ns()
-        for name in args.services:
-            if ready[name] is None and model_ready(MODEL_PORTS[name]):
-                ready[name] = time.monotonic_ns()
-        if ready["host"] is not None and ready[speech] is not None:
-            # The first dictation goes as soon as what it needs answers, as the app's own wait does.
+        if stamps.has(*needed):
             # With --until-correct a wrong one is sent again once the text model answers, then every 0.5 s.
             again = (args.until_correct and correct is None and attempts
-                     and ready.get("llm", now) is not None and now - attempts[-1]["end"] >= 5e8)
+                     and ("llm" not in args.services or stamps.has("llm")) and now - attempts[-1]["end"] >= 5e8)
             if not attempts or again:
                 start = time.monotonic_ns()
                 status, body, error = dictate(wav, args.options, args.dictate_timeout)
@@ -447,14 +609,28 @@ def measure(build: Build, state: str, run: int, wav: bytes, args) -> dict:
                 if status == 200 and normalized(text) == normalized(args.expect):
                     correct = attempt
         done = attempts and (correct is not None or not args.until_correct)
-        if done and all(v is not None for v in ready.values()):
+        if done and stamps.has(*stages):
             break
         if now > deadline:
             break
         time.sleep(POLL_EVERY_S)
+    halt.set()
+    for watcher in watchers:
+        watcher.join(timeout=1)
 
-    row["ready_ms"] = {name: ms(t0, at) for name, at in ready.items()}
-    missing = [name for name, at in ready.items() if at is None]
+    row["ready_ms"] = {name: ms(t0, stamps.get(name)) for name in ["host"] + args.services}
+    row["listen_ms"] = ms(t0, stamps.get("listen"))
+    row["first_transcription_ms"] = {name: ms(t0, stamps.get(name + "_transcribed")) for name in speech_run}
+    row["spawned_ms"] = {name: ms(t0, stamps.get(name + "_spawned")) for name in ["host"] + args.services}
+
+    def since_spawn(name: str, stop: str) -> Optional[int]:
+        """A target from the process's spawn; None when it was spawned before the launch (kept-loaded)."""
+        spawned, at = stamps.get(name + "_spawned"), stamps.get(stop)
+        return None if spawned is None or at is None or spawned < t0 else ms(spawned, at)
+
+    row["targets_ms"] = {"C2": since_spawn("host", "listen"),
+                         "C3": {name: since_spawn(name, name + "_transcribed") for name in speech_run}}
+    missing = [name for name in stages if stamps.get(name) is None]
     if not attempts:
         sampler.stop()
         row.update(status="timeout", detail=f"not ready within {args.timeout:g} s: {', '.join(missing)}",
@@ -477,10 +653,10 @@ def measure(build: Build, state: str, run: int, wav: bytes, args) -> dict:
             row["first_correct_ms"] = ms(t0, correct["end"])
             row["correct_dictate_ms"] = ms(correct["start"], correct["end"])
             row["correct_dictation"] = described(correct)
-    if first["http"] != 200:
-        row["status"] = "dictation_failed"
-    elif correct is None:
-        row["status"] = "wrong_text"
+    # C1-lite stops at the first correct result: with --until-correct a later attempt may be it.
+    row["targets_ms"]["C1_lite"] = ms(t0, correct["end"]) if correct is not None else None
+    if correct is None:
+        row["status"] = "wrong_text" if any(a["http"] == 200 for a in attempts) else "dictation_failed"
     elif missing:
         row.update(status="timeout", detail=f"not ready within {args.timeout:g} s: {', '.join(missing)}")
     else:
@@ -506,14 +682,25 @@ def summarize(rows: List[dict], builds: List[Build]) -> dict:
     summary = {}
     for build in builds:
         mine = [r for r in rows if r["build"] == build.label]
-        ok = [r for r in mine if r["status"] == "ok"]
+        # A row marked "excluded" by hand (a setup fault, such as another measurement on the Mac) stays in the
+        # rows and is counted apart, never as a result.
+        ok = [r for r in mine if r["status"] == "ok" and not r.get("excluded")]
         failures: Dict[str, int] = {}
         for r in mine:
-            if r["status"] != "ok":
-                failures[r["status"]] = failures.get(r["status"], 0) + 1
+            if r not in ok:
+                kind = "excluded" if r.get("excluded") else r["status"]
+                failures[kind] = failures.get(kind, 0) + 1
         stages = {name: describe([r["ready_ms"][name] for r in ok]) for name in (ok[0]["ready_ms"] if ok else {})}
+
+        def target(pick) -> dict:
+            values = [pick(r.get("targets_ms") or {}) for r in ok]
+            return describe([v for v in values if v is not None])
+
+        speech_run = sorted({name for r in ok for name in (r.get("targets_ms") or {}).get("C3", {})})
         summary[build.label] = {
             "runs": len(mine), "ok": len(ok), "failures": failures,
+            "targets_ms": {"C1_lite": target(lambda t: t.get("C1_lite")), "C2": target(lambda t: t.get("C2")),
+                           "C3": {name: target(lambda t, name=name: t.get("C3", {}).get(name)) for name in speech_run}},
             "first_dictation_ms": describe([r["first_dictation_ms"] for r in ok]),
             "dictate_ms": describe([r["dictate_ms"] for r in ok]),
             "first_correct_ms": describe([r["first_correct_ms"] for r in ok if "first_correct_ms" in r]),
@@ -529,17 +716,23 @@ def print_summary(summary: dict) -> None:
         first, idle, peak = s["first_dictation_ms"], s["memory_idle_total_mib"], s["memory_peak_total_mib"]
         print(f"{label}: {s['ok']}/{s['runs']} ok" + (f", failures {s['failures']}" if s["failures"] else ""))
         if first["n"]:
-            print(f"  first dictation  median {first['median']:.0f} ms  (min {first['min']}, max {first['max']})")
-            right = s["first_correct_ms"]
-            if right["n"]:
-                print(f"  first correct    median {right['median']:.0f} ms  (min {right['min']}, max {right['max']})")
+            targets = s["targets_ms"]
+            shown = [("C1-lite", "launch -> first correct /v1/dictate", targets["C1_lite"]),
+                     ("C2", "host spawned -> /v1/listen ready", targets["C2"])]
+            shown += [(f"C3 {name}", f"{name} spawned -> first transcription", stat)
+                      for name, stat in targets["C3"].items()]
+            for name, what, stat in shown:
+                value = f"median {stat['median']:.0f} ms  (min {stat['min']}, max {stat['max']})" if stat["n"] \
+                    else "not measured (spawned before launch)"
+                print(f"  {name:12} {what:38} {value}")
+            print(f"  first dictation (the first result, right or not) median {first['median']:.0f} ms")
             for name, stage in s["ready_ms"].items():
-                print(f"  {name + ' ready':16} median {stage['median']:.0f} ms")
+                print(f"  {name + ' answers':16} median {stage['median']:.0f} ms after launch")
             print(f"  memory idle      median {idle['median']:.0f} MiB, peak median {peak['median']:.0f} MiB")
     labels = list(summary)
-    if len(labels) == 2 and all(summary[l]["first_dictation_ms"]["n"] for l in labels):
-        a, b = (summary[l]["first_dictation_ms"]["median"] for l in labels)
-        print(f"{labels[1]} vs {labels[0]}: first dictation median {100 * (b - a) / a:+.1f}%")
+    if len(labels) == 2 and all(summary[l]["targets_ms"]["C1_lite"]["n"] for l in labels):
+        a, b = (summary[l]["targets_ms"]["C1_lite"]["median"] for l in labels)
+        print(f"{labels[1]} vs {labels[0]}: C1-lite median {100 * (b - a) / a:+.1f}%")
 
 
 # ---------------------------------------------------------------- main

@@ -23,7 +23,28 @@ States:
 - **kept-loaded**: the model servers kept running after quit ("keep models
   loaded"); only the app and host start.
 
-| | ok | first dictation: median (min–max) | first cleaned result | host ready | speech ready | fast speech ready | clean-up model ready | idle memory | peak memory |
+## #264's cold-start targets
+
+[#264](https://github.com/ThinkFlowLab/OpenVoice/issues/264) names three
+cold-start targets. This baseline covers them as follows:
+
+- **C1** stops at the first correct paste in TextEdit. The first-dictation
+  column is a lighter version of it, **C1-lite**: launch to a correct result
+  from the host's `/v1/dictate`, with no microphone and no paste.
+- **C2** runs from the host process's spawn to `/v1/listen` accepting a
+  session, and **C3** from a speech server's spawn to its first answered
+  transcription. These runs predate the script measuring them: the stage
+  columns here are times from launch until the host answers
+  `/v1/capabilities` and each model server answers `/v1/models`, which come
+  earlier than C2's and C3's stops. They are not C2 or C3.
+
+The script now reports C1-lite, C2 and C3 under these names
+(`targets_ms` in each row). It also sends the first dictation only after C2
+and the C3 of its speech server, so it never shares that server with the C3
+probe, which may add up to one transcription to C1-lite against the numbers
+below. A rerun with this version, on this Mac, will replace the table.
+
+| | ok | C1-lite: first dictation, median (min–max) | first cleaned result | host answers `/v1/capabilities` | speech server answers `/v1/models` | fast speech, same | clean-up model, same | idle memory | peak memory |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | process-cold | 10/10 | **1.88 s** (1.80–1.95) | — | 0.62 s | 1.68 s | 3.87 s | 11.2 s | 10.3 GiB | 10.6 GiB |
 | true-cold | 9/10 ¹ | **3.77 s** (3.70–3.81) | — | 1.84 s | 3.54 s | 6.04 s | 14.3 s | 10.3 GiB | 10.6 GiB |

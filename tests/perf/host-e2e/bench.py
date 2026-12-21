@@ -33,6 +33,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 RUST_BIN = ROOT / "host/macos-rust/target/release/openvoice-macos-experiment"
 PY = ROOT / ".venv/bin/python"
 HOSTS = ("python", "rust")
+JOB_DEADLINE_S = 120
 
 
 # ---------------------------------------------------------------- audio
@@ -127,7 +128,11 @@ class Host:
         self.log = open(out / f"host-{kind}-{tag}.log", "w")
         self.t0 = time.perf_counter()
         self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=self.log, stderr=subprocess.STDOUT)
-        self.startup_ms = self.wait_ready()
+        try:
+            self.startup_ms = self.wait_ready()
+        except BaseException:
+            self.close()  # the caller never gets this object
+            raise
 
     def wait_ready(self):
         deadline = time.perf_counter() + 60
@@ -206,7 +211,7 @@ async def push_to_talk(host, pcm):
     finals = [e for e in events if e["type"] == "final"]
     if len(finals) != 1:
         raise RuntimeError(f"{host.kind} push-to-talk gave {len(finals)} finals")
-    return ready_ms, (finals[0]["_t"] - stop_at) * 1000
+    return ready_ms, (finals[0]["_t"] - stop_at) * 1000, finals[0]["result"]["text"]
 
 
 async def hands_free(host, pcm, partials):
@@ -238,7 +243,7 @@ async def throughput(host, pcm, seconds, clients):
                                       files={"audio": ("a.wav", wav_bytes(pcm), "audio/wav")},
                                       data={"options": json.dumps({"mode": "transcribe"})})
                 if r.status_code == 200:
-                    lat.append((time.perf_counter() - t) * 1000)
+                    lat.append(round((time.perf_counter() - t) * 1000, 3))
                 elif r.status_code == 429:
                     rejected += 1
                 else:
@@ -260,15 +265,20 @@ async def job(client, host, pcm):
         raise RuntimeError(f"{host.kind} job HTTP {r.status_code}")
     jid = r.json()["id"]
     while True:
-        j = (await client.get(f"{host.base}/v1/jobs/{jid}")).json()
+        r = await client.get(f"{host.base}/v1/jobs/{jid}")
+        if r.status_code != 200:
+            raise RuntimeError(f"{host.kind} job poll HTTP {r.status_code}")
+        j = r.json()
         if j["status"] in ("done", "failed", "cancelled"):
             break
+        if time.perf_counter() - t > JOB_DEADLINE_S:
+            raise RuntimeError(f"{host.kind} job still {j['status']} after {JOB_DEADLINE_S} s")
         await asyncio.sleep(0.05)
     ms = (time.perf_counter() - t) * 1000
     await client.delete(f"{host.base}/v1/jobs/{jid}")
     if j["status"] != "done":
         raise RuntimeError(f"{host.kind} job {j['status']}: {j.get('error')}")
-    return ms, len((j.get("text") or "").split())
+    return ms, j.get("text") or ""
 
 
 # ---------------------------------------------------------------- runner
@@ -315,25 +325,26 @@ async def run(args):
                     ("stub", "short", args.n_stub), ("stub", "long", args.n)]
             for backend, clip, n in plan:
                 key = f"dictate/{backend}/{clip}"
-                S[key] = {h: dict(ms=[], text=None) for h in HOSTS}
+                S[key] = {h: dict(ms=[], texts=[]) for h in HOSTS}
                 for skip, order in interleaved(n, 2):
                     for h in order:
                         ms, text = await dictate(client, hosts[h, backend], clips[clip])
                         if not skip:
                             S[key][h]["ms"].append(ms)
-                            S[key][h]["text"] = text
+                            S[key][h]["texts"].append(text)
                 print(key, "done", flush=True)
 
             # Push-to-talk: stop to final.
             for backend, n in (("real", args.n), ("stub", args.n_stub)):
                 key = f"push_to_talk/{backend}/short"
-                S[key] = {h: dict(ready_ms=[], final_ms=[]) for h in HOSTS}
+                S[key] = {h: dict(ready_ms=[], final_ms=[], texts=[]) for h in HOSTS}
                 for skip, order in interleaved(n, 2):
                     for h in order:
-                        ready_ms, final_ms = await push_to_talk(hosts[h, backend], clips["short"])
+                        ready_ms, final_ms, text = await push_to_talk(hosts[h, backend], clips["short"])
                         if not skip:
                             S[key][h]["ready_ms"].append(ready_ms)
                             S[key][h]["final_ms"].append(final_ms)
+                            S[key][h]["texts"].append(text)
                 print(key, "done", flush=True)
 
             # Hands-free Silero at real-time pace.
@@ -348,13 +359,13 @@ async def run(args):
                 print(key, "done", flush=True)
 
             # Durable job.
-            S["job/real/66.8s"] = {h: dict(ms=[], words=[]) for h in HOSTS}
+            S["job/real/66.8s"] = {h: dict(ms=[], texts=[]) for h in HOSTS}
             for skip, order in interleaved(args.n_jobs, 1):
                 for h in order:
-                    ms, words = await job(client, hosts[h, "real"], clips["job"])
+                    ms, text = await job(client, hosts[h, "real"], clips["job"])
                     if not skip:
                         S["job/real/66.8s"][h]["ms"].append(ms)
-                        S["job/real/66.8s"][h]["words"].append(words)
+                        S["job/real/66.8s"][h]["texts"].append(text)
             print("job done", flush=True)
 
         # Throughput: 4 clients in parallel against the stub, one host at a time.
@@ -383,20 +394,20 @@ async def run(args):
 
 
 async def run_throughput(args):
-    """Throughput in short rounds. The Rust host opens a new TCP connection to the model server for every request,
-    so a long round at ~2,000 req/s fills the ephemeral port range with TIME_WAIT sockets (macOS: 16,384 ports)
-    and later requests fail. Rounds of --round-s stay under that, with a 30 s pause before each round so the
-    sockets drain (they cleared within 20 s here). netstat prints nothing when run from this script, so the
-    pause is fixed rather than measured."""
+    """Throughput in short rounds, merged into an existing results.json with their own provenance. A fixed 30 s pause
+    before each round lets closed sockets leave TIME_WAIT, so a host that opens a connection per request (as the Rust
+    host did before 7a8eccc) can't fill the ephemeral ports. The full run's single long round stays as a soak check,
+    without its per-request samples."""
     out = pathlib.Path(args.out).resolve()
     results = json.loads((out / "results.json").read_text())
     clips = corpus(out)
     t_start = time.strftime("%Y-%m-%d %H:%M:%S")
     stub = subprocess.Popen([str(PY), "-I", str(HERE / "stub_asr.py"), str(args.stub_port)])
     time.sleep(0.5)
-    hosts = {h: Host(h, 18711 if h == "rust" else 18721, args.stub_port, out, "tput") for h in HOSTS}
-    rounds = {h: [] for h in HOSTS}
+    hosts, rounds = {}, {h: [] for h in HOSTS}
     try:
+        for h in HOSTS:
+            hosts[h] = Host(h, 18711 if h == "rust" else 18721, args.stub_port, out, "tput")
         for i in range(args.rounds + 1):
             for h in (HOSTS if i % 2 == 0 else HOSTS[::-1]):
                 time.sleep(30)
@@ -409,15 +420,17 @@ async def run_throughput(args):
             host.close()
         stub.terminate()
     S = results["scenarios"]
-    if "throughput/stub/short/4_clients" in S and "throughput_15s_exhaustion" not in S:
-        S["throughput_15s_exhaustion"] = S.pop("throughput/stub/short/4_clients")
+    if "throughput/stub/short/4_clients" in S and "throughput_soak" not in S:
+        S["throughput_soak"] = S.pop("throughput/stub/short/4_clients")
+        for h in HOSTS:
+            S["throughput_soak"][h]["latency_ms"] = stats(S["throughput_soak"][h]["latency_ms"])
     S["throughput/stub/short/4_clients"] = {
         h: dict(ok=sum(r["ok"] for r in rs), per_s=statistics.median(r["per_s"] for r in rs),
                 per_s_rounds=[r["per_s"] for r in rs], rejected=sum(r["rejected"] for r in rs),
                 errors=sum(r["errors"] for r in rs), latency_ms=[x for r in rs for x in r["latency_ms"]],
                 cpu_s=sum(r["cpu_s"] for r in rs), wall_s=sum(r["wall_s"] for r in rs))
         for h, rs in rounds.items()}
-    results["meta"]["throughput"] = dict(rounds=args.rounds, round_s=args.round_s, start=t_start,
+    results["meta"]["throughput"] = dict(**provenance(), rounds=args.rounds, round_s=args.round_s, start=t_start,
                                          end=time.strftime("%Y-%m-%d %H:%M:%S"))
     results["meta"]["throughput"]["sleep_events"] = sleep_events(t_start, results["meta"]["throughput"]["end"])
     if results["meta"]["throughput"]["sleep_events"]:
@@ -433,20 +446,28 @@ def sleep_events(since, until):
             if since <= line[:19] <= until and any(m in line for m in marks)]
 
 
-def meta(clips, args):
+def provenance():
+    """What was measured. The Rust binary may come from another checkout, so its hash identifies it, not `commit`."""
     git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.strip()  # noqa: E731
+    return dict(commit=git("rev-parse", "--short", "HEAD"),
+                dirty=bool(git("status", "--porcelain", "--untracked-files=no")),
+                rust_bin_sha256=hashlib.sha256(RUST_BIN.read_bytes()).hexdigest()[:16])
+
+
+def meta(clips, args):
     hw = lambda k: subprocess.run(["sysctl", "-n", k], capture_output=True, text=True).stdout.strip()  # noqa: E731
     llama = subprocess.run(["llama-server", "--version"], capture_output=True, text=True)
     return dict(
-        date=time.strftime("%Y-%m-%d %H:%M:%S %Z"), start=time.strftime("%Y-%m-%d %H:%M:%S"), commit=git("rev-parse", "--short", "HEAD"),
-        dirty=bool(git("status", "--porcelain", "--untracked-files=no")),
+        date=time.strftime("%Y-%m-%d %H:%M:%S %Z"), start=time.strftime("%Y-%m-%d %H:%M:%S"), **provenance(),
         machine=f"{hw('hw.model')} ({hw('machdep.cpu.brand_string')}, {int(hw('hw.memsize')) >> 30} GB, "
                 f"{hw('hw.ncpu')} cores), macOS {platform.mac_ver()[0]}",
         power=subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout.splitlines()[0],
-        python=sys.version.split()[0], rust_bin_sha256=hashlib.sha256(RUST_BIN.read_bytes()).hexdigest()[:16],
+        python=sys.version.split()[0],
         llama_server=(llama.stdout + llama.stderr).splitlines()[0] if llama.returncode == 0 else "unknown",
         clips_s={k: round(len(v) / 32000, 2) for k, v in clips.items()},
-        args=vars(args))
+        # Only the full run's own settings: no local paths, and the short rounds record theirs in meta.throughput.
+        args={k: v for k, v in vars(args).items()
+              if k not in ("out", "rust_bin", "report", "throughput_only", "rounds", "round_s")})
 
 
 # ---------------------------------------------------------------- report
@@ -468,6 +489,10 @@ def report(out):
              f"Run {M.get('start')} to {M.get('end')}; sleep during run: {M.get('sleep_events') or 'none'}; "
              f"throughput rounds {M.get('throughput', {}).get('start')} to {M.get('throughput', {}).get('end')}, "
              f"sleep: {M.get('throughput', {}).get('sleep_events') or 'none'}.", ""]
+    if "throughput" in M and any(M["throughput"][k] != M[k] for k in ("commit", "dirty", "rust_bin_sha256")):
+        lines.insert(-1, f"WARNING: the throughput rounds measured other code: commit {M['throughput']['commit']}"
+                         f"{' (dirty)' if M['throughput']['dirty'] else ''}, "
+                         f"Rust binary sha256 {M['throughput']['rust_bin_sha256']}…")
 
     def row(name, p, r, unit="ms", lower_better=True):
         if p is None or r is None:
@@ -475,9 +500,9 @@ def report(out):
         ratio = (p["median"] / r["median"]) if r["median"] else float("inf")
         faster = "Rust" if (r["median"] < p["median"]) == lower_better else "Python"
         lines.append(f"| {name} | {p['median']:.1f} / {p['p95']:.1f} | {r['median']:.1f} / {r['p95']:.1f} | "
-                     f"{ratio:.2f}× | {faster} | {p['n']} |")
+                     f"{ratio:.2f}× | {faster} | {p['n'] if p['n'] == r['n'] else f'{p["n"]} / {r["n"]}'} |")
 
-    lines += ["| Scenario (median / p95, ms) | Python | Rust | Python ÷ Rust | Better | n |",
+    lines += ["| Scenario (median / p95, ms) | Python | Rust | Python ÷ Rust | Better | n (Python / Rust if they differ) |",
               "|---|---|---|---|---|---|"]
     st = S["startup"]
     row("Startup to first 200", stats(st["python"]["ms"]), stats(st["rust"]["ms"]))
@@ -520,20 +545,23 @@ def report(out):
     lines.append(f"| Throughput 429s / errors | {t['python']['rejected']} / {t['python']['errors']} | "
                  f"{t['rust']['rejected']} / {t['rust']['errors']} | |")
 
-    x = S.get("throughput_15s_exhaustion")
+    x = S.get("throughput_soak")
     if x:
-        lines.append(f"| Earlier single 15 s round: ok / errors | {x['python']['ok']} / {x['python']['errors']} | "
+        lines.append(f"| Single {M['args']['tput_s']:.0f} s soak round: ok / errors | {x['python']['ok']} / {x['python']['errors']} | "
                      f"{x['rust']['ok']} / {x['rust']['errors']} | |")
-    lines += ["", "Same output check (real model):"]
-    for key in [k for k in S if k.startswith("dictate/real")]:
-        same = S[key]["python"]["text"] == S[key]["rust"]["text"]
-        lines.append(f"- {key}: {'identical' if same else 'DIFFERENT'} text")
-    for key in [k for k in S if k.startswith("hands_free/real")]:
-        tp = [r["texts"] for r in S[key]["python"]]
-        tr = [r["texts"] for r in S[key]["rust"]]
-        lines.append(f"- {key}: Python {tp[0]}, Rust {tr[0]}; partials per run Python "
-                     f"{[r['partials'] for r in S[key]['python']]}, Rust {[r['partials'] for r in S[key]['rust']]}")
-    lines.append(f"- job words: Python {j['python']['words']}, Rust {j['rust']['words']}")
+    # Every kept sample of both hosts must give one and the same text.
+    lines += ["", "Same output check, over every sample of both hosts:"]
+    for key in [k for k in S if k.split("/")[0] in ("dictate", "push_to_talk", "hands_free", "job")]:
+        texts = {h: [" | ".join(x["texts"]) for x in S[key][h]] if key.startswith("hands_free/") else S[key][h]["texts"]
+                 for h in HOSTS}
+        distinct = sorted(set(texts["python"] + texts["rust"]))
+        counts = f"{len(texts['python'])} + {len(texts['rust'])} samples"
+        lines.append(f"- {key}: identical ({counts})" if len(distinct) == 1 else
+                     f"- {key}: DIFFERENT ({counts}): " + "; ".join(
+                         f"{t!r} Python ×{texts['python'].count(t)}, Rust ×{texts['rust'].count(t)}" for t in distinct))
+    for key in [k for k in S if k.startswith("hands_free/") and k.endswith("partials=on")]:
+        lines.append(f"- {key}: partials per run Python {[x['partials'] for x in S[key]['python']]}, "
+                     f"Rust {[x['partials'] for x in S[key]['rust']]}")
     text = "\n".join(lines) + "\n"
     (out / "tables.md").write_text(text)
     print(text)

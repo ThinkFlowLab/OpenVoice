@@ -410,12 +410,15 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
                 return {row["id"] for row in response.json()["data"]}
             except (httpx.HTTPError, KeyError, TypeError, ValueError):
                 return set()
+        # Some cloud servers (OpenRouter) keep a stage's models in a list of its own, apart from /v1/models.
+        separate = {"asr": "/v1/audio/transcriptions/models", "asr_fast": "/v1/audio/transcriptions/models",
+                    "embed": "/v1/embeddings/models", "tts": "/v1/audio/speech/models"}
         async def probe(k):
             if models[k] in await listed(urls[k] + "/v1/models"):
                 return True
-            # Some cloud servers (OpenRouter) list speech models apart from the others.
-            return (k.startswith("asr") and not routes[k].local
-                    and models[k] in await listed(urls[k] + "/v1/audio/transcriptions/models"))
+            # A stage's own list is only tried off this device: a local server answers /v1/models or it is down.
+            return (not routes[k].local and k in separate
+                    and models[k] in await listed(urls[k] + separate[k]))
         names = [k for k in ("asr", "llm", "asr_fast") if k in urls] + (["embed"] if index else []) + (["tts"] if speak_on else [])
         if (urls["mt"], models["mt"]) != (urls["llm"], models["llm"]):
             names.append("mt")  # a separate translation model

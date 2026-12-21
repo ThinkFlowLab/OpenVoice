@@ -456,8 +456,8 @@ These mechanical checks cannot verify language, meaning, facts or quality.
 ## Translation
 
 Translation follows the Python host (`translate` in
-[`host/sessions/app.py`](../../sessions/app.py) and the Hy-MT2 prompts in
-[`host/sessions/prompts`](../../sessions/prompts/__init__.py)). With MT
+[`host/sessions/app.py`](../sessions/app.py) and the Hy-MT2 prompts in
+[`host/sessions/prompts`](../sessions/prompts/__init__.py)). With MT
 enabled, capabilities add `translate` and `output_languages`, Python's 35
 targets (`ar` … `zh`, `zh-Hant`, `yue`). Use the same VAD-off start as above
 with these options.
@@ -509,7 +509,7 @@ to `done`; silence and empty recognition give empty finals without MT.
 
 With ASR and polish configured, capabilities include `polish`. Use `options: {}`
 or `options: {"mode":"polish"}`. Clean-up follows the Python host
-([`host/sessions/prompts`](../../sessions/prompts/__init__.py)) and is
+([`host/sessions/prompts`](../sessions/prompts/__init__.py)) and is
 checked against its functions: `src/polish.rs` runs the cases in
 `tests/fixtures/polish-parity.json`, which
 `tests/fixtures/polish_parity.py` writes from the Python code. Rerun it after

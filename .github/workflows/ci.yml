@@ -85,6 +85,40 @@ jobs:
           echo "::warning::Experimental Python host contract setup or checks failed. The workflow may still pass."
           echo "**Experimental Python host contract (partial) failed.** See the failed step in this job. The workflow may still pass." >> "$GITHUB_STEP_SUMMARY"
 
+  # The experimental Rust macOS host (#265) against the same contract runner. Unlike the Python job above, a
+  # failure here fails the workflow. The host is portable Rust, so Ubuntu runs it; macOS minutes cost more.
+  rust-host-contract:
+    name: Experimental Rust host contract (partial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up stable Rust with rustfmt and Clippy
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Check the Rust host
+        timeout-minutes: 12
+        run: |
+          manifest=host/macos-rust/Cargo.toml
+          cargo fmt --manifest-path "$manifest" --check
+          cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+          cargo test --locked --manifest-path "$manifest"
+      - name: Build the host and the contract runner
+        timeout-minutes: 8
+        run: |
+          cargo build --locked --manifest-path host/macos-rust/Cargo.toml
+          cargo build --locked --manifest-path tests/contract/Cargo.toml
+      - name: Rust host black-box checks (partial coverage, loopback stubs)
+        timeout-minutes: 5
+        run: |
+          echo "::notice::Skipping positive Silero speech only. The optional recording is outside the repository."
+          tests/contract/target/debug/contract --host-cmd \
+            'host/macos-rust/target/debug/openvoice-macos-experiment --contract-asr --contract-polish --contract-mt --contract-summarize'
+
   repo-rules:
     runs-on: ubuntu-latest
     steps:

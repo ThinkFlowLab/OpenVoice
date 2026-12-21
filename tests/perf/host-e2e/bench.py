@@ -450,7 +450,8 @@ def provenance():
     """What was measured. The Rust binary may come from another checkout, so its hash identifies it, not `commit`."""
     git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.strip()  # noqa: E731
     return dict(commit=git("rev-parse", "--short", "HEAD"),
-                dirty=bool(git("status", "--porcelain", "--untracked-files=no")),
+                # out/ doesn't count: the full run rewrites its tracked results before the throughput rounds.
+                dirty=bool(git("status", "--porcelain", "--untracked-files=no", "--", ".", f":!{HERE.relative_to(ROOT)}/out")),
                 rust_bin_sha256=hashlib.sha256(RUST_BIN.read_bytes()).hexdigest()[:16])
 
 

@@ -1,5 +1,9 @@
 # Python host vs Rust host: end-to-end performance
 
+> **Archived, not merged.** This lives on the `test/266-host-perf` branch (#315) as the instructions for
+> benchmarking the two hosts, with the last results. To run it again, check out this branch, merge `dev` into it
+> so it measures the current Python host, and follow [Setup](#setup).
+
 Compares the Python host (`python -m host.sessions`) with the experimental Rust host
 (`host/macos-rust`, #265). Both run on the same Mac, behind the same model servers, with the same audio. Only
 the host differs.
@@ -10,12 +14,17 @@ the host differs.
   `out/tables.md`. `--report` rebuilds the tables from an existing `results.json`.
 - `stub_asr.py` is an instant ASR server. It reads the whole upload and answers at once with a fixed
   transcript, so the time measured is the host's own.
-- `out/` holds the audio made by `say`, the host logs, `results.json` and `tables.md`.
+- `out/` holds the audio made by `say`, the host logs, `results.json` and `tables.md`. Only the last two are
+  committed.
 
 ## Setup
 
+You need an Apple Silicon Mac on AC power, the repository's `.venv` (Python 3.12 with `host/requirements.txt`),
+Rust, and Homebrew's `llama.cpp`. A full run takes about 10 minutes.
+
 1. Real ASR: Qwen3-ASR 1.7B, Q8_0 GGUF, served by Homebrew llama-server on loopback port 18100. The model
-   uses the Mac's GPU (Metal):
+   uses the Mac's GPU (Metal). Get both files from
+   [ggml-org/Qwen3-ASR-1.7B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF) (about 2.5 GB) into `$G`:
 
    ```sh
    G=~/Library/Caches/OpenVoice/experiments/qwen3-asr-1.7b-gguf
@@ -24,9 +33,10 @@ the host differs.
      --ctx-size 8192 --no-webui --offline --jinja --n-predict 1024 --temp 0
    ```
 
-2. Rust host release build. The host isn't on `dev` yet; it lives on the `experiment/rust-host` branch (#314):
+2. Rust host release build. The host isn't on `dev` yet; it's in #314 (`feat/265-rust-host`), for the
+   `experiment/rust-host` branch:
    `cargo build --release --locked --manifest-path host/macos-rust/Cargo.toml` in a checkout of that branch.
-   Pass the binary with `--rust-bin`, unless you run from that checkout.
+   Pass the binary with `--rust-bin` to both commands below, unless you run from that checkout.
 3. Run from the repository root. Keep the Mac awake (an earlier run was spoiled by idle sleep in the middle):
 
    ```sh
@@ -35,7 +45,8 @@ the host differs.
    pmset -g log | grep -E "Entering Sleep|DarkWake"   # nothing should fall inside the run
    ```
 
-   The second command reruns throughput in 2 s rounds (see "Throughput" below) and rewrites the tables.
+   The second command reruns throughput in 2 s rounds (see "Throughput" below) and rewrites the tables. In `out/tables.md`, look for `WARNING` (the two
+   steps measured different code) and `DIFFERENT` (the hosts' texts don't match) before using the numbers.
 
 The script starts the stub on port 18101, then two instances of each host: one behind the real model and one
 behind the stub. Host settings:
@@ -89,7 +100,7 @@ frees ports.
 
 - One Mac (M6, 32 GB) on AC power. Absolute numbers will differ on other Macs and on battery. The ratios
   matter more than the absolute values.
-- The Python host is the one from this repository (`dev` plus the 204 fix), run from `.venv`. It isn't the
+- The Python host is the one from this repository (`dev`; it needs #311, or the client breaks after a job is deleted), run from `.venv`. It isn't the
   bundled app runtime.
 - `ps` reports CPU time in 10 ms steps, so CPU figures for short phases are rough. Each real-time
   Silero figure covers 5 runs of 6.12 s, about 30 s of audio.

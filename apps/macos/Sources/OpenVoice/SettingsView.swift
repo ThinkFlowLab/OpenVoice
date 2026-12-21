@@ -189,6 +189,23 @@ struct SettingsView: View {
                     "这个构建没有内置 host：请在 \(AppSettings.hostURL.absoluteString) 启动一个"))
                 .foregroundStyle(.orange)
         }
+        if HostSupervisor.bundledRustHost != nil {
+            Picker(tr("Run the host with", "Host 运行方式"), selection: $settings.hostImplementation) {
+                Text("Python").tag(HostImplementation.python)
+                Text(tr("Rust (experimental)", "Rust（实验性）")).tag(HostImplementation.rust)
+            }
+            if supervisor.rustHostFellBack {
+                Text(tr("The Rust host kept stopping, so the Python host runs instead. Pick a host again to retry.",
+                        "Rust host 反复退出，已改用 Python host。重新选择 host 即可再试。"))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if settings.hostImplementation == .rust {
+                Text(tr("The Rust host serves the same API with the same models. It is new: if something doesn't work, switch back to Python.",
+                        "Rust host 提供相同的 API，使用相同的模型。它还是新的：如有问题，请切回 Python。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
         ForEach(HostSupervisor.Service.allCases) { service in
             if let (text, color) = describe(service, supervisor.states[service] ?? .off) {
                 LabeledContent(service.label) {

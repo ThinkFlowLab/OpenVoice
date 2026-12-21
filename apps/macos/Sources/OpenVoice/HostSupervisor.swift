@@ -120,6 +120,14 @@ final class HostSupervisor: ObservableObject {
         return dir
     }
 
+    /// The bundled Rust host (#318), if this build carries one beside the Python host.
+    nonisolated static var bundledRustHost: URL? {
+        guard let file = Bundle.main.resourceURL?.appending(path: "rust-host/openvoice-host"),
+              FileManager.default.isExecutableFile(atPath: file.path)
+        else { return nil }
+        return file
+    }
+
     /// The bundled model runtime's packages, if this build has them.
     nonisolated static var bundledRuntime: URL? {
         guard bundledHost != nil, let dir = Bundle.main.resourceURL?.appending(path: "runtime/site-packages"),
@@ -144,6 +152,20 @@ final class HostSupervisor: ObservableObject {
     @Published private(set) var sessionRunning = false
     /// A Notes & tools change waits for the session to end.
     @Published private(set) var restartPending = false
+    /// Which host runs now, when the app started it.
+    @Published private(set) var runningHost: HostImplementation?
+    /// The Rust host kept stopping, so this launch runs the Python host
+    /// instead; cleared when the user picks a host again.
+    @Published private(set) var rustHostFellBack = false
+
+    /// The host to start: Rust when chosen and bundled, unless it kept stopping.
+    var wantedHost: HostImplementation {
+        Self.host(chosen: HostImplementation.chosen, rustBundled: Self.bundledRustHost != nil, fellBack: rustHostFellBack)
+    }
+
+    nonisolated static func host(chosen: HostImplementation, rustBundled: Bool, fellBack: Bool) -> HostImplementation {
+        chosen == .rust && rustBundled && !fellBack ? .rust : .python
+    }
 
     func sessionStarted() { sessionRunning = true }
 
@@ -213,12 +235,13 @@ final class HostSupervisor: ObservableObject {
 
     private enum Launch: Equatable {
         case notBundled, notDownloaded, notNeeded
-        case run(arguments: [String], environment: [String: String])
+        case run(executable: URL, arguments: [String], environment: [String: String])
     }
 
     /// How to start `service`, as start_local.sh does.
     private func launch(_ service: Service) -> Launch {
         guard let host = Self.bundledHost else { return .notBundled }
+        let python = host.appending(path: "python/bin/python3")
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         if service == .host {
@@ -229,7 +252,11 @@ final class HostSupervisor: ObservableObject {
             NotesAndTools.shared.write(settings)
             environment.merge(settings.environment) { _, new in new }
             hostSettings = settings
-            return .run(arguments: ["-s", "-m", "host.sessions"], environment: environment)
+            // The Rust host reads the same environment (#318); --app takes the model servers from it.
+            if wantedHost == .rust, let rust = Self.bundledRustHost {
+                return .run(executable: rust, arguments: ["--app"], environment: environment)
+            }
+            return .run(executable: python, arguments: ["-s", "-m", "host.sessions"], environment: environment)
         }
         guard let runtime = Self.bundledRuntime else { return .notBundled }
         var paths = [runtime.path]
@@ -255,7 +282,7 @@ final class HostSupervisor: ObservableObject {
                 let speech = SpeechModel.chosen
                 guard let snapshot = Self.snapshot(speech.repo) else { return .notDownloaded }
                 environment["PYTHONPATH"] = paths.joined(separator: ":")
-                return .run(arguments: Self.speechArguments(speech, snapshot: snapshot.path, host: host.path),
+                return .run(executable: python, arguments: Self.speechArguments(speech, snapshot: snapshot.path, host: host.path),
                             environment: environment)
             } else {
                 // A Cohere model is faster than the fast model already; the host is told there is none.
@@ -263,7 +290,7 @@ final class HostSupervisor: ObservableObject {
                 if SpeechRuntime.chosen == .mlx {
                     guard let snapshot = Self.snapshot(SpeechModel.qwen.repo) else { return .notDownloaded }
                     environment["PYTHONPATH"] = paths.joined(separator: ":")
-                    return .run(arguments: Self.fastSpeechArguments(snapshot: snapshot.path, host: host.path),
+                    return .run(executable: python, arguments: Self.fastSpeechArguments(snapshot: snapshot.path, host: host.path),
                                 environment: environment)
                 }
                 guard FileManager.default.fileExists(atPath: Self.fastModel.appending(path: "model.safetensors").path)
@@ -278,7 +305,7 @@ final class HostSupervisor: ObservableObject {
                      "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
         }
         environment["PYTHONPATH"] = paths.joined(separator: ":")
-        return .run(arguments: ["-s", "-m", "vllm.entrypoints.cli.main", "serve", model,
+        return .run(executable: python, arguments: ["-s", "-m", "vllm.entrypoints.cli.main", "serve", model,
                                 "--host", "127.0.0.1", "--port", String(service.port)] + extra,
                     environment: environment)
     }
@@ -308,12 +335,12 @@ final class HostSupervisor: ObservableObject {
             break
         }
         let how = launch(service)
-        guard let host = Self.bundledHost, case .run(let arguments, let environment) = how else {
+        guard case .run(let executable, let arguments, let environment) = how else {
             states[service] = how == .notDownloaded ? .notDownloaded : .off
             return
         }
         let process = Process()
-        process.executableURL = host.appending(path: "python/bin/python3")
+        process.executableURL = executable
         process.arguments = arguments
         process.environment = environment
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
@@ -330,6 +357,7 @@ final class HostSupervisor: ObservableObject {
             return
         }
         processes[service] = process
+        if service == .host { runningHost = executable == Self.bundledRustHost ? .rust : .python }
         let deadline = ContinuousClock.now + service.readyTimeout
         while processes[service] === process && ContinuousClock.now < deadline {
             if await Self.probe(service) == .ours {
@@ -376,7 +404,15 @@ final class HostSupervisor: ObservableObject {
         let now = Date()
         let recent = (exits[service] ?? []).filter { now.timeIntervalSince($0) < 60 } + [now]
         exits[service] = recent
+        if service == .host { runningHost = nil }
         guard recent.count < 3 else {
+            // The Rust host is experimental: when it keeps stopping, the Python host takes over (#318).
+            if service == .host, wantedHost == .rust {
+                rustHostFellBack = true
+                exits[service] = []
+                Task { await start(service) }
+                return
+            }
             states[service] = .failed(tr("It keeps stopping.", "它反复退出。"))
             return
         }
@@ -467,7 +503,8 @@ final class HostSupervisor: ObservableObject {
         restartPending = false
         guard processes[.host] != nil, let running = hostSettings else { return applyNotesModel() }
         // The host rereads the notes file by itself; the rest it reads only when it starts.
-        if running.environment != settings.environment || running.servers != settings.servers {
+        if running.environment != settings.environment || running.servers != settings.servers
+            || (runningHost != nil && runningHost != wantedHost) {
             if sessionRunning {
                 restartPending = true
             } else {
@@ -483,6 +520,13 @@ final class HostSupervisor: ObservableObject {
     /// The Model tab changed where a stage runs: the host restarts with it,
     /// as for Notes & tools, once no session is running.
     func applyEndpoints() {
+        applyNotesAndTools()
+    }
+
+    /// The user picked a host in Settings: it replaces the running one, as
+    /// for Notes & tools, once no session is running.
+    func applyHostImplementation() {
+        rustHostFellBack = false
         applyNotesAndTools()
     }
 
@@ -873,11 +917,12 @@ final class HostSupervisor: ObservableObject {
         ours.forEach { kill($0, SIGKILL) }
     }
 
-    /// The processes running this app's Python: the host, the model servers
-    /// and vLLM's engine processes, a download or an install.
+    /// The processes running this app's Python or its Rust host: the host,
+    /// the model servers and vLLM's engine processes, a download or an install.
     private static func ourPythons() -> [pid_t] {
         guard let host = bundledHost else { return [] }
         let prefix = host.appending(path: "python").resolvingSymlinksInPath().path + "/"
+        let rust = bundledRustHost?.resolvingSymlinksInPath().path
         let me = getpid()
         var pids = [pid_t](repeating: 0, count: 8192)
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
@@ -885,7 +930,8 @@ final class HostSupervisor: ObservableObject {
             guard pid > 0, pid != me else { return false }
             var path = [UInt8](repeating: 0, count: 4096)
             let length = proc_pidpath(pid, &path, UInt32(path.count))
-            return length > 0 && isPython(String(decoding: path.prefix(Int(length)), as: UTF8.self), under: prefix)
+            guard length > 0 else { return false }
+            return isOurs(String(decoding: path.prefix(Int(length)), as: UTF8.self), python: prefix, rustHost: rust)
         }
     }
 
@@ -897,5 +943,11 @@ final class HostSupervisor: ObservableObject {
 
     nonisolated static func isPython(_ path: String, under prefix: String) -> Bool {
         path.hasPrefix(prefix)
+    }
+
+    /// A process of this app: on its Python, or exactly its Rust host. Never
+    /// another copy of OpenVoice's, or a host someone started elsewhere.
+    nonisolated static func isOurs(_ path: String, python prefix: String, rustHost: String?) -> Bool {
+        isPython(path, under: prefix) || path == rustHost
     }
 }

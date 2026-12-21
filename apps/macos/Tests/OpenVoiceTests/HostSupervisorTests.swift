@@ -37,6 +37,38 @@ struct HostSupervisorTests {
         #expect(!HostSupervisor.isPython("/Volumes/OpenVoice/OpenVoice.app/Contents/Resources/host/python/bin/python3.12", under: prefix))
     }
 
+    /// The Rust host runs only when chosen and bundled, and the Python host
+    /// takes over when it keeps stopping (#318).
+    @Test func theRustHostRunsOnlyWhenChosenAndBundled() {
+        #expect(HostSupervisor.host(chosen: .python, rustBundled: true, fellBack: false) == .python)
+        #expect(HostSupervisor.host(chosen: .rust, rustBundled: true, fellBack: false) == .rust)
+        #expect(HostSupervisor.host(chosen: .rust, rustBundled: false, fellBack: false) == .python)
+        #expect(HostSupervisor.host(chosen: .rust, rustBundled: true, fellBack: true) == .python)
+    }
+
+    @Test func pythonIsTheDefaultHost() {
+        let saved = UserDefaults.standard.string(forKey: HostImplementation.defaultsKey)
+        defer { UserDefaults.standard.set(saved, forKey: HostImplementation.defaultsKey) }
+        UserDefaults.standard.removeObject(forKey: HostImplementation.defaultsKey)
+        #expect(HostImplementation.chosen == .python)
+        UserDefaults.standard.set("rust", forKey: HostImplementation.defaultsKey)
+        #expect(HostImplementation.chosen == .rust)
+        UserDefaults.standard.set("go", forKey: HostImplementation.defaultsKey)
+        #expect(HostImplementation.chosen == .python)
+    }
+
+    /// Only this app's own Rust host counts as a leftover, never another copy's.
+    @Test func onlyThisAppsRustHostIsTakenForALeftover() {
+        let python = "/Applications/OpenVoice.app/Contents/Resources/host/python/"
+        let rust = "/Applications/OpenVoice.app/Contents/Resources/rust-host/openvoice-host"
+        #expect(HostSupervisor.isOurs(rust, python: python, rustHost: rust))
+        #expect(HostSupervisor.isOurs(python + "bin/python3.12", python: python, rustHost: rust))
+        #expect(!HostSupervisor.isOurs("/Volumes/OpenVoice/OpenVoice.app/Contents/Resources/rust-host/openvoice-host",
+                                       python: python, rustHost: rust))
+        #expect(!HostSupervisor.isOurs(rust + "-old", python: python, rustHost: rust))
+        #expect(!HostSupervisor.isOurs(rust, python: python, rustHost: nil))
+    }
+
     @Test func onlyAnOpenVoiceHostsCapabilitiesPass() {
         func passes(_ json: String) -> Bool { HostSupervisor.isOpenVoiceHost(Data(json.utf8)) }
         #expect(passes(#"{"contract": "0.7", "modes": ["polish", "raw"], "speeds": ["accurate"]}"#))

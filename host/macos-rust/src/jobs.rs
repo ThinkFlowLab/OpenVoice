@@ -10,7 +10,7 @@ use crate::{
 use axum::{
     Json,
     extract::Request,
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -337,11 +337,16 @@ impl Jobs {
             Err(response) => return response,
         };
         let Ok(_permit) = inner.uploads.try_acquire() else {
-            return fail(
+            // As /v1/dictate and docs/reference.md: 429 carries Retry-After.
+            let mut response = fail(
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limited",
                 "Another upload is running.",
             );
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+            return response;
         };
         match accept(&inner, req).await {
             Ok(job) => (StatusCode::ACCEPTED, Json(job)).into_response(),
@@ -504,7 +509,17 @@ async fn work(inner: Arc<Inner>, mut queue: mpsc::UnboundedReceiver<String>) {
 /// Each piece not done yet, as /v1/dictate would do it, saved after each.
 async fn run(inner: Arc<Inner>, mut job: Job) {
     let store = &inner.store;
-    let Ok(options) = listen::options(Some(&job.options), Some(&inner.worker)) else {
+    // Check the mode as creation does: a job stored with omitted options
+    // (polish) must not resume as plain transcription if polish is gone.
+    let Some(options) = listen::options(Some(&job.options), Some(&inner.worker))
+        .ok()
+        .filter(|o| {
+            matches!(
+                o.mode,
+                Mode::Transcribe | Mode::Polish | Mode::Translate { .. }
+            )
+        })
+    else {
         return store.end(
             &mut job,
             "failed",

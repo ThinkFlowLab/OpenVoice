@@ -485,8 +485,27 @@ fn transcripts_without_a_language_field_are_accepted() {
         check_final(&mut ws, raw, raw, language);
     }
     let mut ws = press(&host, &[vec![1; 640]]);
-    reply(host.upload(&[1; 640]), 200, r#"{"text":"x","language":""}"#);
-    failure(&mut ws, "asr_failed", true);
+    reply(
+        host.upload(&[1; 640]),
+        200,
+        r#"{"text":"x","language":null}"#,
+    );
+    assert_eq!(event(&mut ws, "transcript")["language"], "auto");
+    check_final(&mut ws, "x", "x", "auto");
+    // A present language that is not a 1–32 byte string is malformed.
+    for language in [
+        json!(""),
+        json!("x".repeat(33)),
+        json!(42),
+        json!(true),
+        json!([]),
+        json!({}),
+    ] {
+        let mut ws = press(&host, &[vec![1; 640]]);
+        let body = json!({"text":"x","language":language}).to_string();
+        reply(host.upload(&[1; 640]), 200, &body);
+        failure(&mut ws, "asr_failed", true);
+    }
 }
 
 #[test]

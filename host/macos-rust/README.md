@@ -111,8 +111,9 @@ split check.
 The ASR stub receives a multipart POST to
 `http://127.0.0.1:<port>/v1/audio/transcriptions` with model
 `experimental-stub` and a PCM WAV file. A 200 response needs a JSON string
-`text`. As in Python, `language` (1–32 bytes) is optional: real servers
-such as llama-server send none. Without it, a Qwen3-ASR prefix
+`text`. As in Python, `language` is optional: real servers such as
+llama-server send none. When present and not null it must be a string of
+1–32 bytes; anything else gives `asr_failed`. Without it, a Qwen3-ASR prefix
 `language English<asr_text>` or `language Chinese<asr_text>` gives `en` or
 `zh` and is removed, and otherwise the language is `auto`. The response
 body limit is 16 KiB. Model requests time out after 60 seconds, as in

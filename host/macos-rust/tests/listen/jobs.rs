@@ -271,3 +271,74 @@ fn invalid_jobs_fail_before_anything_is_stored() {
         ErrorKind::WouldBlock
     );
 }
+
+// Python's 429s carry Retry-After; so does a second concurrent upload here.
+#[test]
+fn a_second_concurrent_upload_gets_429_with_retry_after() {
+    let data = Data::new();
+    let host = launch(&data);
+    let body = form(Some(&wav(&speech(1000), 1)), Some(TRANSCRIBE));
+    // Hold the first upload open: headers and half the body.
+    let mut first = TcpStream::connect_timeout(&host.addr, WAIT).unwrap();
+    deadlines(&first);
+    write!(
+        first,
+        "POST /v1/jobs HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {}\r\n\r\n",
+        host.addr,
+        body.len()
+    )
+    .unwrap();
+    first.write_all(&body[..body.len() / 2]).unwrap();
+    sleep(Duration::from_millis(200));
+    let mut second = TcpStream::connect_timeout(&host.addr, WAIT).unwrap();
+    deadlines(&second);
+    write!(
+        second,
+        "POST /v1/jobs HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {}\r\n\r\n",
+        host.addr,
+        body.len()
+    )
+    .unwrap();
+    // Headers only: the host refuses before reading the body, and unread
+    // body bytes would reset the connection before the reply is read.
+    let mut response = String::new();
+    second.read_to_string(&mut response).unwrap();
+    let head = response
+        .split_once("\r\n\r\n")
+        .unwrap()
+        .0
+        .to_ascii_lowercase();
+    assert!(head.starts_with("http/1.1 429"), "{head}");
+    assert!(head.contains("\r\nretry-after: 1"), "{head}");
+    assert!(response.contains("rate_limited"));
+}
+
+// A job stored with omitted options means polish. Resumed on a host that
+// can't polish, it fails instead of silently running as transcribe.
+#[test]
+fn a_resumed_job_fails_when_its_mode_is_no_longer_available() {
+    let data = Data::new();
+    let id = {
+        let host = launch(&data);
+        let id = submit(&host, &speech(2000), TRANSCRIBE).1["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let _held = piece(&host);
+        id
+    };
+    let path = data.job(&id).join("job.json");
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["status"], "running");
+    stored["options"] = json!({});
+    std::fs::write(&path, stored.to_string()).unwrap();
+    let host = launch(&data);
+    let failed = poll(&host, &id, "failed");
+    assert_eq!(failed["mode"], "polish");
+    assert!(failed["error"].as_str().is_some_and(|e| !e.is_empty()));
+    sleep(Duration::from_millis(200));
+    assert_eq!(
+        host.stub.accept().unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+}

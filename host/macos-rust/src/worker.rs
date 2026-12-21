@@ -150,11 +150,12 @@ impl Worker {
                 _ => language,
             };
         }
-        if let Some(given) = data["language"].as_str() {
-            if given.is_empty() || given.len() > 32 {
-                return Err(FAILED);
-            }
-            language = given;
+        // Absent or null: keep the above. A string must be 1–32 bytes; any
+        // other type is a malformed reply.
+        match data.get("language") {
+            None | Some(Value::Null) => (),
+            Some(Value::String(given)) if (1..=32).contains(&given.len()) => language = given,
+            Some(_) => return Err(FAILED),
         }
         Ok((text.into(), language.into()))
     }

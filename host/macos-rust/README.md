@@ -70,6 +70,15 @@ URL is dropped and one server may serve several stages. Unlike Python, only
 value, so the app can fall back to the Python host. `--app` excludes the
 `--contract-*` flags and the experimental ports.
 
+As in Python, the models are warmed: at start-up each stage gets one tiny
+real request (a second of quiet audio, or a one-token chat), tried every 5
+seconds for up to 10 minutes while its server is not up yet, and left alone
+once it answers, even with an error. A listen session warms, when it opens,
+the speech model at its speed and the text or translation model its mode
+uses. A stage warmed within 30 seconds is not warmed again, and only servers
+on this Mac are warmed. `OPENVOICE_WARM_UP=0` turns warming off; the
+`--contract-*` stubs are never warmed.
+
 As in Python, `speed: "fast"` selects the fast speech model, live partials
 use it whenever it is configured, and `/v1/capabilities` lists `speeds`
 accordingly. Without one, `speed: "fast"` is `unsupported_option`.

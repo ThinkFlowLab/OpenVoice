@@ -5,10 +5,11 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     env, io,
     num::NonZeroU16,
-    sync::{Arc, OnceLock},
-    time::Duration,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone)]
@@ -27,7 +28,17 @@ pub struct Worker {
     mt: Option<String>,
     seconds: usize,
     models: Arc<Models>,
+    /// `--app` only, unless OPENVOICE_WARM_UP=0: when each stage was last
+    /// warmed.
+    warmed: Option<Arc<Mutex<HashMap<&'static str, Instant>>>>,
 }
+
+// Python's warm-up: a model warmed this recently is not warmed again when a
+// session opens; at start-up, tries every 5 s for 10 minutes, as the app
+// may still be starting the servers.
+const WARM_GAP: Duration = Duration::from_secs(30);
+const WARM_RETRY: Duration = Duration::from_secs(5);
+const WARM_TRIES: usize = 120;
 
 /// The model each request names: the configured ones with `--app`, the
 /// runner's stub names otherwise.
@@ -171,6 +182,7 @@ impl Worker {
             summarize: true,
             mt: Some(chat(mt)),
             seconds,
+            warmed: (env::var_os("OPENVOICE_WARM_UP").is_none_or(|v| v != "0")).then(Arc::default),
             models: Arc::new(Models {
                 asr: asr_model,
                 fast: fast.map(|(_, model)| model).unwrap_or_default(),
@@ -255,6 +267,7 @@ impl Worker {
             summarize,
             mt,
             seconds,
+            warmed: None,
             models: Arc::new(Models::stubs()),
         }))
     }
@@ -356,6 +369,105 @@ impl Worker {
             }
         }
         names
+    }
+
+    /// A stage's endpoint and model: `asr`, `asr_fast`, `llm` or `mt`.
+    fn stage(&self, name: &str) -> Option<(&str, &str)> {
+        match name {
+            "asr" => Some((&self.endpoint, &self.models.asr)),
+            "asr_fast" => Some((self.fast.as_deref()?, &self.models.fast)),
+            "llm" => Some((self.chat.as_deref()?, &self.models.llm)),
+            "mt" => Some((self.mt.as_deref()?, &self.models.mt)),
+            _ => None,
+        }
+    }
+
+    /// Translation on a model of its own, not the text one.
+    fn separate_mt(&self) -> bool {
+        self.mt.is_some() && self.stage("mt") != self.stage("llm")
+    }
+
+    /// Python's start-up warm-up: every stage, in the background, retried
+    /// while its server is not up yet.
+    pub fn warm_all(&self) {
+        let mut names = vec!["asr", "asr_fast", "llm"];
+        if self.separate_mt() {
+            names.push("mt");
+        }
+        for name in names {
+            self.warm(name, WARM_TRIES);
+        }
+    }
+
+    /// Python's `warm_for`: when a listen session opens, the models it will
+    /// use, while the user starts to speak.
+    pub fn warm_session(&self, fast: bool, chat: bool, translate: bool) {
+        self.warm(if fast { "asr_fast" } else { "asr" }, 1);
+        if translate {
+            self.warm(if self.separate_mt() { "mt" } else { "llm" }, 1);
+        } else if chat {
+            self.warm("llm", 1);
+        }
+    }
+
+    /// One tiny real request, in the background; failures are ignored (a
+    /// real request reports them). Only servers on this Mac: a cloud model
+    /// has no weights here to page in, and each warm-up would be billed.
+    fn warm(&self, name: &'static str, tries: usize) {
+        let Some(warmed) = &self.warmed else { return };
+        let Some((endpoint, _)) = self.stage(name) else {
+            return;
+        };
+        if !local(endpoint) {
+            return;
+        }
+        {
+            let mut warmed = warmed.lock().unwrap();
+            if warmed.get(name).is_some_and(|at| at.elapsed() < WARM_GAP) {
+                return;
+            }
+            warmed.insert(name, Instant::now());
+        }
+        let worker = self.clone();
+        tokio::spawn(async move { worker.warm_up(name, tries).await });
+    }
+
+    async fn warm_up(&self, name: &str, tries: usize) {
+        let Some((endpoint, model)) = self.stage(name) else {
+            return;
+        };
+        for attempt in 1..=tries {
+            let request = if name.starts_with("asr") {
+                // 1 s of a quiet 4 kHz square wave, as Python's WARM_AUDIO.
+                let Ok(file) = Part::bytes(wav(&[0x40, 0x00, 0xc0, 0xff].repeat(8000)))
+                    .file_name("warm.wav")
+                    .mime_str("audio/wav")
+                else {
+                    return;
+                };
+                self.client.post(endpoint).multipart(
+                    Form::new()
+                        .text("model", model.to_owned())
+                        .part("file", file),
+                )
+            } else {
+                let body = json!({"model":model,"messages":[{"role":"user","content":"Hi"}],"max_tokens":1});
+                self.client
+                    .post(endpoint)
+                    .header("Content-Type", "application/json")
+                    .body(body.to_string())
+            };
+            // An answer, even an error status, ends it; only a server not
+            // up yet is tried again.
+            if let Ok(response) = request.send().await
+                && response.bytes().await.is_ok()
+            {
+                return;
+            }
+            if attempt < tries {
+                tokio::time::sleep(WARM_RETRY).await;
+            }
+        }
     }
 
     pub fn has_fast(&self) -> bool {
@@ -679,4 +791,12 @@ fn wav(pcm: &[u8]) -> Vec<u8> {
     data.extend(len.to_le_bytes());
     data.extend(pcm);
     data
+}
+
+/// On this Mac, as Python's `Route.local`.
+fn local(endpoint: &str) -> bool {
+    let host = endpoint.split_once("://").map_or("", |(_, rest)| {
+        rest.split(['/', ':']).next().unwrap_or_default()
+    });
+    matches!(host, "127.0.0.1" | "localhost")
 }

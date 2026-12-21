@@ -63,7 +63,9 @@ impl Host {
             .env_clear()
             .env("OPENVOICE_PORT", "0")
             .env("OPENVOICE_MAX_AUDIO_SECONDS", "3")
-            .env("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "3000");
+            .env("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "3000")
+            // --app warms its models; only the warm-up tests want that.
+            .env("OPENVOICE_WARM_UP", "0");
         configure(&mut command, stub.local_addr().unwrap());
         let mut child = command
             .stdout(Stdio::piped())
@@ -1178,6 +1180,9 @@ mod jobs;
 
 #[path = "listen/health.rs"]
 mod health;
+
+#[path = "listen/warm.rs"]
+mod warm;
 
 // The app sends the whole dictionary in `start`: far over the 4 KiB other
 // controls may use.

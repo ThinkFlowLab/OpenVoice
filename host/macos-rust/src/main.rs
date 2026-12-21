@@ -94,6 +94,9 @@ async fn main() -> io::Result<()> {
     } else {
         worker::Worker::configured(bridge, polish, mt, summarize, seconds, timeout)?
     };
+    if let Some(worker) = &worker {
+        worker.warm_all();
+    }
     listen::silero::load();
     let jobs = jobs(worker.as_ref())?;
     let listener = TcpListener::bind(addr).await?;

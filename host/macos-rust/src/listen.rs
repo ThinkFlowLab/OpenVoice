@@ -449,6 +449,14 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
     if config.options.mode == Mode::Transcribe && worker.is_none() {
         return Err(UNSUPPORTED);
     }
+    if let Some(worker) = worker {
+        let mode = &config.options.mode;
+        worker.warm_session(
+            config.options.fast,
+            matches!(mode, Mode::Polish | Mode::Summarize(_)),
+            matches!(mode, Mode::Translate { .. }),
+        );
+    }
     event(ws, json!({"type":"ready","request_id":config.options.id})).await?;
     let mut session = Session {
         ws,

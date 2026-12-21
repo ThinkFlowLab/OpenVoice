@@ -502,6 +502,7 @@ name = "openvoice-macos-experiment"
 version = "0.1.0-experimental"
 dependencies = [
  "axum",
+ "memchr",
  "reqwest",
  "serde_json",
  "tokio",

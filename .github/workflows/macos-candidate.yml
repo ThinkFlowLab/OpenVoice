@@ -44,6 +44,15 @@ jobs:
       - name: Tests
         run: swift test
 
+      # The app bundles the Rust host beside the Python one (#318).
+      - name: Set up stable Rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          "$HOME/.cargo/bin/rustup" toolchain install stable --profile minimal --no-self-update
+
       - name: Version
         id: version
         run: |

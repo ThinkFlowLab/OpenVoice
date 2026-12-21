@@ -11,7 +11,9 @@
 # (scripts/bundle-host.sh), OPENVOICE_WITH_RUNTIME=1 also the model runtime
 # (scripts/bundle-runtime.sh), OPENVOICE_HARDENED=1 signs with the hardened
 # runtime and a timestamp, as notarization needs; release.sh sets both as
-# needed.
+# needed. A bundled host also gets the Rust host beside it
+# (scripts/bundle-rust-host.sh, #318); OPENVOICE_WITH_RUST_HOST=0 leaves it
+# out, =1 adds it to a build without the Python host.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -105,6 +107,13 @@ if [ "${OPENVOICE_WITH_HOST:-0}" = 1 ] || [ "${OPENVOICE_WITH_RUNTIME:-0}" = 1 ]
 fi
 if [ "${OPENVOICE_WITH_RUNTIME:-0}" = 1 ]; then
     ./scripts/bundle-runtime.sh "$APP_BUNDLE"
+fi
+WITH_PYTHON_HOST=0
+if [ "${OPENVOICE_WITH_HOST:-0}" = 1 ] || [ "${OPENVOICE_WITH_RUNTIME:-0}" = 1 ]; then
+    WITH_PYTHON_HOST=1
+fi
+if [ "${OPENVOICE_WITH_RUST_HOST:-$WITH_PYTHON_HOST}" = 1 ]; then
+    ./scripts/bundle-rust-host.sh "$APP_BUNDLE"
 fi
 
 # Ad hoc without OPENVOICE_SIGN_IDENTITY; see sign-app.sh.

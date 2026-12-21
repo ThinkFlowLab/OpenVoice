@@ -318,8 +318,8 @@ cd apps/macos
 builds a release into `.build/OpenVoice-0.1.N-arm64.dmg`, N the number of
 commits up to HEAD (a candidate built from `main` gets the same number), and checks it
 with `scripts/release-verify.sh`: the app and an Applications link, the
-version, Apple silicon, a valid signature, a host inside that starts and
-a runtime that finds vllm-metal.
+version, Apple silicon, a valid signature, a host inside that starts, a Rust host that starts,
+and a runtime that finds vllm-metal.
 
 A release carries the host (`scripts/bundle-host.sh`, needs
 [uv](https://docs.astral.sh/uv/)): a standalone Python with
@@ -338,8 +338,16 @@ about 7 minutes (lzma, for the smallest download); signing the runtime's
 binaries takes under a minute. Downloaded once into
 `.build/runtime-cache`.
 
+Beside the Python host it carries the Rust host (`scripts/bundle-rust-host.sh`,
+needs [Rust](https://rustup.rs), #318): a release build of `host/macos-rust`
+for Apple silicon in `Contents/Resources/rust-host/openvoice-host`, about
+7 MB. The Python host stays the default, and the way back; the app starts
+the Rust host only when Settings asks for it.
+
 For a development build with the host: `OPENVOICE_WITH_HOST=1
 ./scripts/build-app.sh`; with the runtime too: `OPENVOICE_WITH_RUNTIME=1`.
+Either also bundles the Rust host; `OPENVOICE_WITH_RUST_HOST=0` leaves it
+out, and `OPENVOICE_WITH_RUST_HOST=1` bundles only it.
 
 A release is signed with `OPENVOICE_SIGN_IDENTITY` (below), ad hoc without
 one. With a Developer ID and `OPENVOICE_NOTARY_PROFILE`, a `notarytool`

@@ -661,7 +661,8 @@ fn configured_discovery_advertises_silero_level_and_off() {
         capabilities(&host),
         json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["pcm_s16le"],
         "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},"max_audio_seconds":3,"jobs":{"enabled":false},
-        "speeds":["accurate"],"max_dictionary_terms":500,"languages":["auto","en","zh"]})
+        "speeds":["accurate"],"max_dictionary_terms":500,"languages":["auto","en","zh"],
+        "tools":{"enabled":false,"mcp":[]}})
     );
 }
 
@@ -987,7 +988,7 @@ fn default_and_explicit_polish_keep_raw_and_skip_clean_text() {
     let p = Polish::launch();
     assert_eq!(
         capabilities(&p.host)["modes"],
-        json!(["transcribe", "polish"])
+        json!(["transcribe", "polish", "respond"])
     );
     for (raw, edit, explicit) in [
         ("um hi there", "Hi there.", false),
@@ -1187,6 +1188,8 @@ mod warm;
 #[path = "listen/keys.rs"]
 mod keys;
 
+#[path = "listen/respond.rs"]
+mod respond;
 #[path = "listen/text.rs"]
 mod text;
 

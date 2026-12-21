@@ -164,7 +164,10 @@ impl Mt {
 fn every_python_target_and_no_implicit_polish() {
     let t = Mt::launch(true);
     let caps = capabilities(&t.host);
-    assert_eq!(caps["modes"], json!(["transcribe", "polish", "translate"]));
+    assert_eq!(
+        caps["modes"],
+        json!(["transcribe", "polish", "translate", "respond"])
+    );
     assert_eq!(caps["output_languages"].as_array().unwrap().len(), 35);
     assert_eq!(caps["output_languages"][0], "ar");
     // Only clear hesitations go first; "I mean" and repeats are left to

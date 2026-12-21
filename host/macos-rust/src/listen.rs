@@ -5,6 +5,7 @@ use crate::{
     dictionary::Dictionary,
     polish,
     replacements::Replacements,
+    respond::{self, Turn},
     summary, translate,
     worker::Worker,
 };
@@ -24,7 +25,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::Semaphore,
+    sync::{Semaphore, mpsc},
     time::{Instant, timeout, timeout_at},
 };
 
@@ -166,6 +167,8 @@ pub(crate) enum Mode {
         target: &'static str,
     },
     Summarize(summary::Form),
+    /// The Agent: the text model answers, with tools.
+    Respond,
     EmptyOnly,
 }
 
@@ -189,6 +192,10 @@ pub(crate) struct Options {
     /// Polish only: the request's style, dictionary and context as Python
     /// sends them to the clean-up model (`settings` in its JSON envelope).
     pub(crate) settings: String,
+    /// Respond only: earlier turns, the selection and the answer's language.
+    history: Vec<Turn>,
+    selected_text: String,
+    output_language: Option<&'static str>,
 }
 
 fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
@@ -246,6 +253,22 @@ fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
     })
 }
 
+impl Options {
+    /// What respond mode asks the model about `raw`, after `history`.
+    pub(crate) fn ask(&self, raw: &str, history: &[Turn]) -> respond::Ask {
+        respond::Ask {
+            raw: raw.to_owned(),
+            history: history.to_vec(),
+            selected_text: self.selected_text.clone(),
+            output_language: self.output_language,
+        }
+    }
+
+    pub(crate) fn history(&self) -> &[Turn] {
+        &self.history
+    }
+}
+
 /// `DictateOptions` this host supports, shared by /v1/listen and /v1/dictate.
 pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<Options> {
     let can_polish = worker.is_some_and(Worker::can_polish);
@@ -254,12 +277,14 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     let options = given.map(|v| v.as_object().ok_or(BAD)).transpose()?;
     let summarizing = value["mode"] == "summarize";
     let translating = value["mode"] == "translate";
+    let responding = value["mode"] == "respond";
     if options.is_some_and(|opts| {
         opts.keys().any(|k| match k.as_str() {
             "mode" | "request_id" | "replacements" | "speed" | "dictionary" | "language"
             | "history" | "context" => false,
             "form" => !summarizing,
-            "output_language" | "clean_up" => !translating,
+            "output_language" => !translating && !responding,
+            "clean_up" => !translating,
             _ => true,
         })
     }) {
@@ -300,7 +325,28 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             };
             Mode::Translate { clean_up, target }
         }
+        _ if responding && worker.is_some_and(Worker::has_chat) => Mode::Respond,
         _ => return Err(UNSUPPORTED),
+    };
+    // Respond may name the answer's language; empty means the request's.
+    let output_language = match value.get("output_language") {
+        Some(tag) if responding => {
+            let given = tag.as_str().ok_or(BAD)?;
+            if given.is_empty() {
+                None
+            } else if !context::valid_language(given) {
+                return Err(BAD);
+            } else {
+                Some(
+                    translate::LANGUAGES
+                        .iter()
+                        .find(|(code, _)| *code == given)
+                        .map(|(code, _)| *code)
+                        .ok_or(UNSUPPORTED)?,
+                )
+            }
+        }
+        _ => None,
     };
     let id = match value.get("request_id") {
         Some(id) => id
@@ -312,11 +358,11 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     };
     let entries = value.get("replacements");
     // As Python, replacements apply after transcription, clean-up or a
-    // summary, and before translation.
+    // summary, and before translation; respond accepts and ignores them.
     if entries.is_some()
         && !matches!(
             mode,
-            Mode::Transcribe | Mode::Polish | Mode::Translate { .. }
+            Mode::Transcribe | Mode::Polish | Mode::Translate { .. } | Mode::Respond
         )
         && !summarizing
     {
@@ -345,7 +391,8 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             .filter(|t| context::valid_language(t))
             .ok_or(BAD)?,
     };
-    let style = Context::parse(value.get("context")).ok_or(BAD)?.style();
+    let context = Context::parse(value.get("context")).ok_or(BAD)?;
+    let style = context.style();
     // Python infers a style only for polish; translate's clean-up has none.
     let hinted = if mode == Mode::Polish {
         style
@@ -365,6 +412,9 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
         language: language.to_owned(),
         style,
         settings,
+        history: context::history(value.get("history")),
+        selected_text: context.selected_text,
+        output_language,
     })
 }
 
@@ -453,7 +503,7 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         let mode = &config.options.mode;
         worker.warm_session(
             config.options.fast,
-            matches!(mode, Mode::Polish | Mode::Summarize(_)),
+            matches!(mode, Mode::Polish | Mode::Summarize(_) | Mode::Respond),
             matches!(mode, Mode::Translate { .. }),
         );
     }
@@ -469,10 +519,22 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         worker,
         partial: None,
         partial_from: 0,
+        history: config.options.history.clone(),
+        asking: None,
+        reply: None,
     };
     loop {
-        if let Some((n, pcm)) = session.pending.pop_front() {
-            recognize(&mut session, worker.ok_or(UNSUPPORTED)?, n, &pcm, &config).await?;
+        if let Some(item) = session.pending.pop_front() {
+            match item {
+                Item::Utterance(n, pcm) => {
+                    recognize(&mut session, worker.ok_or(UNSUPPORTED)?, n, &pcm, &config).await?
+                }
+                // Queued, so it applies after the utterances spoken before it.
+                Item::Reset => {
+                    session.history.clear();
+                    event(session.ws, json!({"type":"reset"})).await?;
+                }
+            }
         } else if session.stopped {
             return Ok(());
         } else {
@@ -497,16 +559,55 @@ async fn partial_done(slot: &mut Option<Partial<'_>>) -> (usize, Option<String>)
     }
 }
 
+// A spoken answer to a waiting action: the utterance, its audio, the
+// action's id and the recognition.
+struct Reply<'a> {
+    n: usize,
+    pcm: Vec<u8>,
+    id: String,
+    request: Request<'a>,
+}
+
+async fn reply_done(slot: &mut Option<Reply<'_>>) -> Option<String> {
+    match slot {
+        Some(reply) => (&mut reply.request).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_event(
+    events: &mut Option<(&mut mpsc::UnboundedReceiver<(&'static str, Value)>, usize)>,
+) -> (usize, (&'static str, Value)) {
+    match events {
+        Some((rx, n)) => match rx.recv().await {
+            Some(event) => (*n, event),
+            None => std::future::pending().await,
+        },
+        None => std::future::pending().await,
+    }
+}
+
+pub(crate) enum Item {
+    Utterance(usize, Vec<u8>),
+    /// `{"type":"reset"}`: respond mode forgets the conversation.
+    Reset,
+}
+
 pub(crate) struct Session<'a> {
     ws: &'a mut WebSocket,
     stopped: bool,
     segmenter: Option<Segmenter>,
-    pending: VecDeque<(usize, Vec<u8>)>,
+    pending: VecDeque<Item>,
     press: Press,
     worker: Option<&'a Worker>,
     partial: Option<Partial<'a>>,
     // Utterance bytes, pre-roll included, when the last partial started.
     partial_from: usize,
+    /// Respond mode: the conversation so far, each utterance a follow-up.
+    history: Vec<Turn>,
+    /// The action this session was last asked to confirm.
+    asking: Option<String>,
+    reply: Option<Reply<'a>>,
 }
 
 impl<'a> Session<'a> {
@@ -573,7 +674,50 @@ impl<'a> Session<'a> {
                 self.partial = None;
                 self.deliver(n, text, config).await
             }
+            heard = reply_done(&mut self.reply) => self.answered(heard).await,
         }
+    }
+
+    /// A spoken answer to the waiting action: a yes or no answers it;
+    /// anything else declines it and is processed as a new request. Nothing
+    /// recognised (a cough) leaves the action waiting.
+    async fn answered(&mut self, heard: Option<String>) -> Result<()> {
+        let Some(Reply { n, pcm, id, .. }) = self.reply.take() else {
+            return Ok(());
+        };
+        let heard = heard.unwrap_or_default();
+        let heard = heard.trim();
+        if heard.is_empty() {
+            return Ok(());
+        }
+        let said = respond::yes_or_no(heard);
+        respond::resolve(&id, said == Some(true));
+        match said {
+            None => {
+                self.pending.push_back(Item::Utterance(n, pcm));
+                Ok(())
+            }
+            Some(yes) => {
+                event(
+                    self.ws,
+                    json!({"type":"transcript","utterance":n,"raw":heard,
+                           "answer":if yes {"yes"} else {"no"}}),
+                )
+                .await
+            }
+        }
+    }
+
+    /// An event of the answer being written, for utterance `n`.
+    async fn forward(&mut self, n: usize, (kind, data): (&'static str, Value)) -> Result<()> {
+        if kind == "confirm" {
+            self.asking = data["id"].as_str().map(str::to_owned);
+        }
+        let mut value = json!({"type":kind,"utterance":n});
+        if let (Some(out), Value::Object(fields)) = (value.as_object_mut(), data) {
+            out.extend(fields);
+        }
+        event(self.ws, value).await
     }
 
     async fn input(&mut self, frame: Message, config: &Start) -> Result<()> {
@@ -597,7 +741,21 @@ impl<'a> Session<'a> {
                 }
             }
             frame => {
-                if control(frame)? != json!({"type":"stop"}) {
+                let message = control(frame)?;
+                if message == json!({"type":"reset"}) {
+                    if self.pending.len() >= MAX_PENDING {
+                        return Err("rate_limited");
+                    }
+                    self.pending.push_back(Item::Reset);
+                    return Ok(());
+                }
+                if message["type"] == "confirm" {
+                    if let Some(id) = message["id"].as_str() {
+                        respond::resolve(id, message["approve"] == true);
+                    }
+                    return Ok(());
+                }
+                if message != json!({"type":"stop"}) {
                     return Err(BAD);
                 }
                 self.stopped = true;
@@ -627,12 +785,39 @@ impl<'a> Session<'a> {
                     // Cancel a partial still running: none may follow speech_end.
                     self.partial = None;
                     let kind = if let Some(audio) = pcm {
-                        // Stop can move one active span into the FIFO. No more audio follows.
-                        let limit = MAX_PENDING + usize::from(self.stopped);
-                        if self.pending.len() >= limit {
-                            return Err("rate_limited");
+                        let asked = self
+                            .asking
+                            .clone()
+                            .filter(|id| respond::waiting(id) && self.reply.is_none());
+                        if let (Some(id), Some(worker)) = (asked, self.worker) {
+                            // The action asked about now, not whichever waits
+                            // once the reply is recognised.
+                            let fast = worker.has_fast();
+                            let language = config.options.language.clone();
+                            let heard = audio.clone();
+                            self.reply = Some(Reply {
+                                n,
+                                pcm: audio,
+                                id,
+                                request: Box::pin(async move {
+                                    if heard.iter().all(|&b| b == 0) {
+                                        return None;
+                                    }
+                                    worker
+                                        .recognize(&heard, fast, None, &language)
+                                        .await
+                                        .ok()
+                                        .map(|r| r.0)
+                                }),
+                            });
+                        } else {
+                            // Stop can move one active span into the FIFO. No more audio follows.
+                            let limit = MAX_PENDING + usize::from(self.stopped);
+                            if self.pending.len() >= limit {
+                                return Err("rate_limited");
+                            }
+                            self.pending.push_back(Item::Utterance(n, audio));
                         }
-                        self.pending.push_back((n, audio));
                         "speech_end"
                     } else {
                         "speech_dropped"
@@ -651,28 +836,51 @@ impl<'a> Session<'a> {
     // Keep capturing while one request is outstanding. No spawned work
     // survives a disconnect. After stop only transport controls are valid.
     async fn wait<T>(&mut self, config: &Start, request: impl Future<Output = T>) -> Result<T> {
+        self.wait_events(config, request, None).await
+    }
+
+    /// `wait`, forwarding the events of the answer being written.
+    async fn wait_events<T>(
+        &mut self,
+        config: &Start,
+        request: impl Future<Output = T>,
+        mut events: Option<(&mut mpsc::UnboundedReceiver<(&'static str, Value)>, usize)>,
+    ) -> Result<T> {
         tokio::pin!(request);
-        while !self.stopped {
+        let result = loop {
+            if self.stopped {
+                // After stop the client has nothing more to send, so silence
+                // is no error: the request is bounded by its own timeouts.
+                // Only a frame other than ping or pong ends the session.
+                tokio::select! {
+                    biased;
+                    incoming = next_frame(self.ws) => {
+                        incoming?;
+                        return Err(BAD);
+                    }
+                    (n, e) = next_event(&mut events) => self.forward(n, e).await?,
+                    heard = reply_done(&mut self.reply) => self.answered(heard).await?,
+                    result = &mut request => break result,
+                }
+                continue;
+            }
             tokio::select! {
                 incoming = receive(self.ws) => self.input(incoming?,config).await?,
                 (n, text) = partial_done(&mut self.partial) => {
                     self.partial = None;
                     self.deliver(n, text, config).await?;
                 }
-                result = &mut request => return Ok(result),
+                (n, e) = next_event(&mut events) => self.forward(n, e).await?,
+                heard = reply_done(&mut self.reply) => self.answered(heard).await?,
+                result = &mut request => break result,
+            }
+        };
+        if let Some((rx, n)) = events {
+            while let Ok(e) = rx.try_recv() {
+                self.forward(n, e).await?;
             }
         }
-        // After stop the client has nothing more to send, so silence is no
-        // error: the request is bounded by its own worker timeout (up to
-        // 60 s). Only a frame other than ping or pong ends the session.
-        tokio::select! {
-            biased;
-            incoming = next_frame(self.ws) => {
-                incoming?;
-                Err(BAD)
-            }
-            result = &mut request => Ok(result),
-        }
+        Ok(result)
     }
 }
 
@@ -701,6 +909,36 @@ impl Waiter<'_, '_> {
         match self {
             Self::Session(session, config) => session.wait(config, request).await,
             Self::Direct => Ok(request.await),
+        }
+    }
+
+    /// The conversation so far: the session's, else the request's.
+    fn history<'h>(&'h self, options: &'h Options) -> &'h [Turn] {
+        match self {
+            Self::Session(session, _) => &session.history,
+            Self::Direct => &options.history,
+        }
+    }
+
+    /// The Agent's answer. A session sees it being written and can confirm
+    /// actions; a direct request cannot, so its actions are declined.
+    async fn respond(
+        &mut self,
+        worker: &Worker,
+        ask: &respond::Ask,
+        n: usize,
+    ) -> Result<respond::Answer> {
+        match self {
+            Self::Session(session, config) => {
+                let (sender, mut receiver) = mpsc::unbounded_channel();
+                let answer = respond::respond(worker, ask, Some(&sender));
+                let result = session
+                    .wait_events(config, answer, Some((&mut receiver, n)))
+                    .await;
+                drop(sender);
+                result
+            }
+            Self::Direct => Ok(respond::respond(worker, ask, None).await),
         }
     }
 
@@ -739,6 +977,26 @@ async fn recognize(
         &config.options,
     )
     .await?;
+    if let (Ok(result), Mode::Respond) = (&outcome, &config.options.mode) {
+        let said = |key: &str| {
+            result[key]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(8000).collect::<String>())
+        };
+        if let (Some(raw), Some(text)) = (said("raw"), said("text")) {
+            session.history.push(Turn {
+                user: true,
+                content: raw,
+            });
+            session.history.push(Turn {
+                user: false,
+                content: text,
+            });
+            let extra = session.history.len().saturating_sub(20);
+            session.history.drain(..extra);
+        }
+    }
     let value = match outcome {
         Ok(result) => json!({"type":"final","utterance":n,"result":result}),
         Err(Failure::Recognition(code)) => json!({"type":"error","utterance":n,
@@ -799,6 +1057,7 @@ pub(crate) async fn process(
     };
     let mut timings = json!({"asr":elapsed});
     let mut warnings = Vec::new();
+    let mut tool_calls = None;
     if !silence && language == "auto" {
         warnings.push("language_uncertain");
     }
@@ -900,12 +1159,30 @@ pub(crate) async fn process(
             }
         }
         "summarize"
+    } else if options.mode == Mode::Respond {
+        if !raw.is_empty() {
+            let started = Instant::now();
+            models["llm"] = json!(worker.models().llm);
+            let ask = options.ask(raw, waiter.history(options));
+            let answer = waiter.respond(worker, &ask, n).await?;
+            text = answer.text.unwrap_or_default();
+            if text.is_empty() {
+                warnings.push("respond_failed");
+            }
+            tool_calls = Some(answer.calls);
+            timings["respond"] = json!(started.elapsed().as_millis());
+        }
+        "respond"
     } else {
         "transcribe"
     };
     timings["total"] = json!(began.elapsed().as_millis());
-    Ok(Ok(json!({
+    let mut result = json!({
         "request_id":options.id,"raw":raw,"text":text,"mode":mode,"language":language,
         "warnings":warnings,"models":models,"timings_ms":timings
-    })))
+    });
+    if let Some(calls) = tool_calls {
+        result["tool_calls"] = json!(calls);
+    }
+    Ok(Ok(result))
 }

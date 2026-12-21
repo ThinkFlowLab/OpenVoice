@@ -1,0 +1,431 @@
+// Respond mode (the Agent): POST /v1/respond, its SSE stream, MCP tools
+// with POST /v1/confirm, and a listen session in respond mode.
+use super::*;
+use std::thread;
+
+// An MCP server on stdio: `ring` acts (asks first), `clock` is read-only.
+const SERVER: &str = r#"
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    if m["method"] == "initialize":
+        r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "stub", "version": "1"}}
+    elif m["method"] == "tools/list":
+        r = {"tools": [
+            {"name": "ring", "description": "Rings someone", "inputSchema": {"type": "object", "properties": {"who": {"type": "string"}}}},
+            {"name": "clock", "description": "The time", "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": True}}]}
+    else:
+        p = m["params"]
+        r = {"content": [{"type": "text", "text": "called " + p["name"] + " " + json.dumps(p["arguments"], sort_keys=True)}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#;
+
+struct Agent {
+    host: Host,
+    llm: TcpListener,
+    _dir: Option<std::path::PathBuf>,
+}
+
+impl Agent {
+    fn launch(mcp: bool) -> Self {
+        let llm = TcpListener::bind("127.0.0.1:0").unwrap();
+        llm.set_nonblocking(true).unwrap();
+        let dir = mcp.then(|| {
+            let dir = std::env::temp_dir().join(format!(
+                "openvoice-mcp-{}-{:?}",
+                std::process::id(),
+                thread::current().id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("server.py"), SERVER).unwrap();
+            let config = json!({"mcpServers": {"stub": {
+                "command": "/usr/bin/python3", "args": ["-I", dir.join("server.py")]}}});
+            std::fs::write(dir.join("mcp.json"), config.to_string()).unwrap();
+            dir
+        });
+        let host = Host::configured(|cmd, addr| {
+            cmd.args(["--contract-asr", "--contract-polish"])
+                .env("OPENVOICE_ASR_URL", format!("http://{addr}"))
+                .env(
+                    "OPENVOICE_LLM_URL",
+                    format!("http://{}", llm.local_addr().unwrap()),
+                );
+            if let Some(dir) = &dir {
+                cmd.env("OPENVOICE_MCP", dir.join("mcp.json"));
+            }
+        });
+        Self {
+            host,
+            llm,
+            _dir: dir,
+        }
+    }
+
+    /// The next chat request, which must be streamed.
+    fn chat(&self) -> (TcpStream, Value) {
+        let (stream, body) = request(&self.llm, "/v1/chat/completions", 1 << 20);
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["stream"], true);
+        assert_eq!(payload["temperature"], 0);
+        assert_eq!(payload["model"], "experimental-polish-stub");
+        (stream, payload)
+    }
+}
+
+/// A streamed chat completion: content pieces, or one tool call.
+fn streamed(pieces: &[&str], call: Option<(&str, &str)>, finish: &str) -> String {
+    let mut body = String::new();
+    for piece in pieces {
+        let chunk = json!({"choices":[{"delta":{"content":piece},"finish_reason":null}]});
+        body += &format!("data: {chunk}\n\n");
+    }
+    if let Some((name, arguments)) = call {
+        let chunk = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",
+            "function":{"name":name,"arguments":arguments}}]},"finish_reason":null}]});
+        body += &format!("data: {chunk}\n\n");
+    }
+    let end = json!({"choices":[{"delta":{},"finish_reason":finish}]});
+    body + &format!("data: {end}\n\ndata: [DONE]\n\n")
+}
+
+fn post(host: &Host, path: &str, body: &str) -> thread::JoinHandle<(u16, Value)> {
+    let (addr, path, body) = (host.addr, path.to_owned(), body.to_owned());
+    thread::spawn(move || {
+        let mut stream = TcpStream::connect_timeout(&addr, WAIT).unwrap();
+        deadlines(&stream);
+        write!(
+            stream,
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (head, json) = response.split_once("\r\n\r\n").unwrap();
+        (
+            head[9..12].parse().unwrap(),
+            serde_json::from_str(json).unwrap(),
+        )
+    })
+}
+
+/// An SSE request; its events are read with `next_event`.
+fn sse(host: &Host, body: &str) -> BufReader<TcpStream> {
+    let mut stream = TcpStream::connect_timeout(&host.addr, WAIT).unwrap();
+    deadlines(&stream);
+    write!(
+        stream,
+        "POST /v1/respond?stream=1 HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        host.addr,
+        body.len()
+    )
+    .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.starts_with("HTTP/1.1 200"), "{line}");
+    let mut sse = false;
+    loop {
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        if line == "\r\n" {
+            break;
+        }
+        sse |= line.eq_ignore_ascii_case("content-type: text/event-stream\r\n");
+    }
+    assert!(sse);
+    reader
+}
+
+fn next_event(reader: &mut BufReader<TcpStream>) -> (String, Value) {
+    let (mut kind, mut data) = (String::new(), Value::Null);
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let line = line.trim_end();
+        if let Some(k) = line.strip_prefix("event: ") {
+            kind = k.to_owned();
+        } else if let Some(d) = line.strip_prefix("data: ") {
+            data = serde_json::from_str(d).unwrap();
+        } else if line.is_empty() && !kind.is_empty() {
+            return (kind, data);
+        }
+        // Chunk sizes of the chunked body are skipped.
+    }
+}
+
+#[test]
+fn respond_answers_typed_requests_with_history_and_selection() {
+    let a = Agent::launch(false);
+    let answer = post(
+        &a.host,
+        "/v1/respond",
+        &json!({"request_id": "r1", "text": "Now in French.", "output_language": "fr",
+                "history": [{"role": "user", "content": "Say hi."}, {"role": "assistant", "content": "Hi!"}],
+                "context": {"selected_text": "See you at 3."}})
+        .to_string(),
+    );
+    let (stream, payload) = a.chat();
+    // No tools without OPENVOICE_TOOLS or MCP servers.
+    assert!(payload.get("tools").is_none());
+    assert_eq!(payload["max_tokens"], 400 + 2 * "See you at 3.".len());
+    let messages = payload["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    let system = messages[0]["content"].as_str().unwrap();
+    assert!(system.starts_with("You are OpenVoice, a voice assistant"));
+    assert!(system.contains("You have no tools that act on the computer"));
+    assert!(system.ends_with("Write the answer in French."));
+    assert_eq!(messages[1], json!({"role": "user", "content": "Say hi."}));
+    assert_eq!(messages[2], json!({"role": "assistant", "content": "Hi!"}));
+    assert_eq!(
+        messages[3]["content"],
+        "Request: Now in French.\n\nSelected text:\nSee you at 3.\n\n(Write the answer in French.)"
+    );
+    reply(
+        stream,
+        200,
+        &streamed(&["Bien sûr, voici :\n\n", "\"À **15 h**.\""], None, "stop"),
+    );
+    let (status, result) = answer.join().unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["request_id"], "r1");
+    assert_eq!(result["mode"], "respond");
+    assert_eq!(result["raw"], "Now in French.");
+    // Bold and quotes go; this intro is not one Python removes.
+    assert_eq!(result["text"], "Bien sûr, voici :\n\n\"À 15 h.\"");
+    assert_eq!(result["warnings"], json!([]));
+    assert_eq!(result["tool_calls"], json!([]));
+    assert_eq!(result["models"], json!({"llm": "experimental-polish-stub"}));
+    assert!(result["timings_ms"]["respond"].is_u64());
+
+    // Cut off: never inserted.
+    let answer = post(
+        &a.host,
+        "/v1/respond",
+        r#"{"text":"Write an endless story."}"#,
+    );
+    let (stream, _) = a.chat();
+    reply(stream, 200, &streamed(&["Once upon"], None, "length"));
+    let (status, result) = answer.join().unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(
+        (result["text"].clone(), result["warnings"].clone()),
+        (json!(""), json!(["respond_failed"]))
+    );
+    assert!(
+        result["request_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("experimental-")
+    );
+
+    for (body, code) in [
+        (r#"{"text":""}"#, "bad_request"),
+        (
+            r#"{"text":"x","history":[{"role":"tool","content":"y"}]}"#,
+            "bad_request",
+        ),
+        (r#"{"text":"x","extra":1}"#, "bad_request"),
+        (
+            r#"{"text":"x","output_language":"xx"}"#,
+            "unsupported_option",
+        ),
+    ] {
+        let (status, result) = post(&a.host, "/v1/respond", body).join().unwrap();
+        assert_eq!(
+            (status, &result["error"]["code"]),
+            (400, &json!(code)),
+            "{body}"
+        );
+    }
+    let (status, result) = post(&a.host, "/v1/confirm", r#"{"id":"nope","approve":true}"#)
+        .join()
+        .unwrap();
+    assert_eq!(
+        (status, &result["error"]["code"]),
+        (404, &json!("not_found"))
+    );
+    let caps = capabilities(&a.host);
+    assert!(
+        caps["modes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("respond"))
+    );
+    assert_eq!(caps["tools"], json!({"enabled": false, "mcp": []}));
+}
+
+#[test]
+fn respond_streams_and_asks_before_an_mcp_action() {
+    let a = Agent::launch(true);
+    let caps = capabilities(&a.host);
+    assert_eq!(
+        caps["tools"],
+        json!({"enabled": false, "mcp": ["clock", "ring"]})
+    );
+
+    // A plain request cannot ask: the action is declined, not run.
+    let answer = post(&a.host, "/v1/respond", r#"{"text":"Ring Sam."}"#);
+    let (stream, payload) = a.chat();
+    let names: Vec<&str> = payload["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["ring", "clock"]);
+    let system = payload["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("Today is ") && system.contains("Some tools act on"));
+    reply(
+        stream,
+        200,
+        &streamed(&[], Some(("ring", r#"{"who":"Sam"}"#)), "tool_calls"),
+    );
+    let (stream, payload) = a.chat();
+    let messages = payload["messages"].as_array().unwrap();
+    assert_eq!(messages[2]["tool_calls"][0]["function"]["name"], "ring");
+    assert_eq!(messages[3]["role"], "tool");
+    assert!(
+        messages[3]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not done")
+    );
+    reply(
+        stream,
+        200,
+        &streamed(&["I can't do that here."], None, "stop"),
+    );
+    let (_, result) = answer.join().unwrap();
+    assert_eq!(
+        result["tool_calls"],
+        json!([{"name": "ring", "arguments": {"who": "Sam"}, "ms": 0, "approved": false}])
+    );
+
+    // A read-only tool runs without asking; a call written as text counts.
+    let answer = post(&a.host, "/v1/respond", r#"{"text":"What time is it?"}"#);
+    let (stream, _) = a.chat();
+    reply(stream, 200, &streamed(&["clock{}"], None, "stop"));
+    let (stream, payload) = a.chat();
+    assert_eq!(payload["messages"][3]["content"], "called clock {}");
+    reply(stream, 200, &streamed(&["It is noon."], None, "stop"));
+    let (_, result) = answer.join().unwrap();
+    assert_eq!(result["text"], "It is noon.");
+    assert_eq!(result["tool_calls"][0]["name"], "clock");
+    assert!(result["tool_calls"][0].get("approved").is_none());
+
+    // Streamed: the action asks, POST /v1/confirm answers, the tool runs.
+    let mut events = sse(&a.host, r#"{"text":"Ring Sam."}"#);
+    let (chat, _) = a.chat();
+    reply(
+        chat,
+        200,
+        &streamed(&[], Some(("ring", r#"{"who":"Sam"}"#)), "tool_calls"),
+    );
+    let (kind, confirm) = next_event(&mut events);
+    assert_eq!(kind, "confirm");
+    assert_eq!(confirm["name"], "ring");
+    assert_eq!(confirm["label"], "stub: ring");
+    assert_eq!(confirm["arguments"], json!({"who": "Sam"}));
+    assert_eq!(confirm["timeout_s"], 60);
+    let id = confirm["id"].as_str().unwrap();
+    assert_eq!(id.len(), 32);
+    let (status, answered) = post(
+        &a.host,
+        "/v1/confirm",
+        &json!({"id": id, "approve": true}).to_string(),
+    )
+    .join()
+    .unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(answered, json!({"id": id, "approve": true}));
+    assert_eq!(
+        next_event(&mut events),
+        (
+            "tool".into(),
+            json!({"name": "ring", "arguments": {"who": "Sam"}})
+        )
+    );
+    let (chat, payload) = a.chat();
+    assert_eq!(
+        payload["messages"][3]["content"],
+        "Done. called ring {\"who\": \"Sam\"} Tell the user in one short sentence what was done."
+    );
+    reply(chat, 200, &streamed(&["Ringing ", "Sam."], None, "stop"));
+    assert_eq!(
+        next_event(&mut events),
+        ("delta".into(), json!({"text": "Ringing "}))
+    );
+    assert_eq!(
+        next_event(&mut events),
+        ("delta".into(), json!({"text": "Sam."}))
+    );
+    let (kind, result) = next_event(&mut events);
+    assert_eq!(kind, "final");
+    assert_eq!(result["text"], "Ringing Sam.");
+    assert_eq!(result["tool_calls"][0]["approved"], true);
+}
+
+#[test]
+fn listen_respond_forwards_the_answer_as_it_is_written() {
+    let a = Agent::launch(true);
+    let mut ws = a.host.connect("", &[]);
+    let mut input = start();
+    input["options"] = json!({"mode": "respond", "request_id": "case",
+        "history": [{"role": "user", "content": "Hi."}, {"role": "assistant", "content": "Hello!"}]});
+    ready(&mut ws, input);
+    let mut ws = send_audio(ws, &[vec![3; 640]]);
+    reply(
+        a.host.upload(&[3; 640]),
+        200,
+        &json!({"text": "Ring Sam.", "language": "en"}).to_string(),
+    );
+    assert_eq!(event(&mut ws, "transcript")["raw"], "Ring Sam.");
+    let (chat, payload) = a.chat();
+    assert_eq!(
+        payload["messages"][1],
+        json!({"role": "user", "content": "Hi."})
+    );
+    assert_eq!(
+        payload["messages"][3],
+        json!({"role": "user", "content": "Ring Sam."})
+    );
+    reply(
+        chat,
+        200,
+        &streamed(&[], Some(("ring", r#"{"who":"Sam"}"#)), "tool_calls"),
+    );
+    let confirm = event(&mut ws, "confirm");
+    assert_eq!(confirm["utterance"], 1);
+    // After stop the socket is not read: the app answers by POST.
+    let id = confirm["id"].as_str().unwrap();
+    let (status, _) = post(
+        &a.host,
+        "/v1/confirm",
+        &json!({"id": id, "approve": false}).to_string(),
+    )
+    .join()
+    .unwrap();
+    assert_eq!(status, 200);
+    let (chat, payload) = a.chat();
+    assert!(
+        payload["messages"][5]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("The user declined")
+    );
+    reply(chat, 200, &streamed(&["OK, I won't."], None, "stop"));
+    assert_eq!(
+        event(&mut ws, "delta"),
+        json!({"type": "delta", "utterance": 1, "text": "OK, I won't."})
+    );
+    let value = event(&mut ws, "final");
+    let r = &value["result"];
+    assert_eq!(r["mode"], "respond");
+    assert_eq!(r["text"], "OK, I won't.");
+    assert_eq!(r["tool_calls"][0]["approved"], false);
+    assert!(r["timings_ms"]["respond"].is_u64());
+    done(&mut ws);
+}

@@ -1,13 +1,19 @@
 // POST /v1/translate and POST /v1/summarize: typed text in, as Python's
 // `translate_text` and `summarize_text`. The same model, prompt and checks
 // as translate and summarize modes, without audio.
-use crate::{dictate::fail, dictionary::Dictionary, summary::Form, translate, worker::Worker};
+use crate::{
+    dictate::fail, dictionary::Dictionary, listen, respond, summary::Form, translate,
+    worker::Worker,
+};
 use axum::{
     Json,
     body::to_bytes,
-    extract::Request,
+    extract::{Query, Request},
     http::{StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, Sse},
+    },
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -17,7 +23,7 @@ use std::{
     },
     time::Instant,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, mpsc};
 
 // A request is at most 8,000 characters of text and 500 dictionary entries
 // of up to 11 strings of 100 characters each; 4 MiB bounds both with JSON
@@ -134,6 +140,159 @@ impl Text {
         }))
         .into_response()
     }
+}
+
+impl Text {
+    /// POST /v1/respond: a typed request or follow-up in respond mode, the
+    /// same answers as speech without audio. `?stream=1` sends the answer
+    /// as it is written, as server-sent events ending in `final` or `error`.
+    pub async fn respond(self, req: Request) -> Response {
+        let started = Instant::now();
+        let stream = match Query::<Vec<(String, String)>>::try_from_uri(req.uri()) {
+            Ok(Query(params)) => {
+                let mut values = params.iter().filter(|(k, _)| k == "stream");
+                match values.next().map(|(_, v)| v.to_ascii_lowercase()) {
+                    None => false,
+                    Some(v) if matches!(v.as_str(), "1" | "true" | "yes" | "on") => true,
+                    Some(v) if matches!(v.as_str(), "0" | "false" | "no" | "off") => false,
+                    Some(_) => return invalid(),
+                }
+            }
+            Err(_) => return invalid(),
+        };
+        let Ok(slot) = self.slots.clone().try_acquire_owned() else {
+            return busy();
+        };
+        let fields = match body(
+            req,
+            &[
+                "request_id",
+                "text",
+                "output_language",
+                "history",
+                "context",
+            ],
+        )
+        .await
+        {
+            Ok(fields) => fields,
+            Err(response) => return response,
+        };
+        let (Some(id), Some(text)) = (request_id(&fields), source_text(&fields)) else {
+            return invalid();
+        };
+        let mut given = json!({"mode": "respond", "request_id": id});
+        for key in ["output_language", "history", "context"] {
+            if let Some(v) = fields.get(key) {
+                given[key] = v.clone();
+            }
+        }
+        let options = match listen::options(Some(&given), self.worker.as_ref()) {
+            Ok(options) => options,
+            Err("unsupported_option") => return unsupported("This host cannot answer requests."),
+            Err(_) => return invalid(),
+        };
+        let Some(worker) = self.worker.clone() else {
+            return unsupported("This host cannot answer requests.");
+        };
+        let ask = options.ask(text, options.history());
+        let raw = text.to_owned();
+        let work = async move |events: Option<respond::Events>| {
+            let answer = respond::respond(&worker, &ask, events.as_ref()).await;
+            let text = answer.text.unwrap_or_default();
+            let warnings: Vec<&str> = if text.is_empty() {
+                vec!["respond_failed"]
+            } else {
+                vec![]
+            };
+            json!({
+                "request_id": id, "mode": "respond", "raw": raw, "text": text,
+                "warnings": warnings, "tool_calls": answer.calls,
+                "timings_ms": {"respond": started.elapsed().as_millis()},
+                "models": {"llm": worker.models().llm},
+            })
+        };
+        if !stream {
+            return Json(work(None).await).into_response();
+        }
+        let (sender, receiver) = mpsc::unbounded_channel();
+        // Ends with the client: dropping the stream aborts the answer.
+        let task = tokio::spawn(async move {
+            let _slot = slot;
+            let result = work(Some(sender.clone())).await;
+            let _ = sender.send(("final", result));
+        });
+        Sse::new(Events {
+            receiver,
+            task,
+            done: false,
+        })
+        .into_response()
+    }
+}
+
+/// The answer's events as SSE; `final` is the last.
+struct Events {
+    receiver: mpsc::UnboundedReceiver<(&'static str, Value)>,
+    task: tokio::task::JoinHandle<()>,
+    done: bool,
+}
+
+impl Drop for Events {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl futures_core::Stream for Events {
+    type Item = Result<Event, std::convert::Infallible>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        if self.done {
+            return std::task::Poll::Ready(None);
+        }
+        match self.receiver.poll_recv(cx) {
+            std::task::Poll::Ready(Some((kind, data))) => {
+                self.done = kind == "final";
+                std::task::Poll::Ready(Some(Ok(Event::default()
+                    .event(kind)
+                    .data(data.to_string()))))
+            }
+            std::task::Poll::Ready(None) => {
+                self.done = true;
+                let error =
+                    json!({"code": "internal", "message": "Host error.", "retryable": true});
+                std::task::Poll::Ready(Some(Ok(Event::default()
+                    .event("error")
+                    .data(error.to_string()))))
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
+
+/// POST /v1/confirm: the answer to a `confirm` event, `{"id", "approve"}`.
+pub async fn confirm(req: Request) -> Response {
+    let fields = match body(req, &["id", "approve"]).await {
+        Ok(fields) => fields,
+        Err(response) => return response,
+    };
+    let (Some(Value::String(id)), Some(Value::Bool(approve))) =
+        (fields.get("id"), fields.get("approve"))
+    else {
+        return invalid();
+    };
+    if !respond::resolve(id, *approve) {
+        return fail(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "No action is waiting for that id.",
+        );
+    }
+    Json(json!({"id": id, "approve": approve})).into_response()
 }
 
 /// The request's JSON object, refused as Python's strict models refuse it:

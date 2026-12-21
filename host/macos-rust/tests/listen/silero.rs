@@ -19,12 +19,16 @@ fn signal(chunks: usize) -> Vec<u8> {
 #[test]
 fn silero_is_the_default_and_silence_reaches_no_worker() {
     let host = Host::launch(false, true);
-    for model in [Some("silero"), None] {
+    // An explicit model, an omitted model, and (as in Python) an omitted or
+    // null `vad` object all mean Silero.
+    for case in 0..4 {
         let mut ws = host.connect("", &[]);
         let mut msg = start();
-        match model {
-            Some(name) => msg["vad"]["model"] = json!(name),
-            None => drop(msg["vad"].as_object_mut().unwrap().remove("model")),
+        match case {
+            0 => msg["vad"]["model"] = json!("silero"),
+            1 => drop(msg["vad"].as_object_mut().unwrap().remove("model")),
+            2 => drop(msg.as_object_mut().unwrap().remove("vad")),
+            _ => msg["vad"] = Value::Null,
         }
         ready(&mut ws, msg);
         ws.send(Message::binary(vec![0; 32000])).unwrap();

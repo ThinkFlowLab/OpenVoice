@@ -190,9 +190,13 @@ fn number(text: &str) -> Result<Option<Cardinal>, ()> {
         };
         let tail = &lower[start + word.len()..];
         let before = lower[..start].trim_end();
+        // "- " at the start of a line is a bullet marker, not a sign.
+        let bullet = before
+            .strip_suffix('-')
+            .is_some_and(|b| b.is_empty() || b.ends_with('\n'));
         if found.is_some()
             || (start != 0 && !lower[..start].ends_with(' '))
-            || before.ends_with(['-', '+', '$', '/'])
+            || (before.ends_with(['-', '+', '$', '/']) && !bullet)
         {
             return Err(());
         }
@@ -328,6 +332,28 @@ mod tests {
             assert!(checked(source, edit, Form::Paragraph, "en").is_none());
         }
         assert!(checked(source, "Need 3 dollars.", Form::Paragraph, "en").is_some());
+    }
+
+    #[test]
+    fn bullet_marker_is_not_a_sign() {
+        let source = "We need three apples for the picnic this Friday, and blankets as well.";
+        for edit in [
+            "- 3 apples for the picnic.",
+            "- Three apples for the picnic.",
+            "- Picnic on Friday.\n- 3 apples.",
+        ] {
+            assert!(
+                checked(source, edit, Form::Bullets, "en").is_some(),
+                "{edit}"
+            );
+        }
+        for edit in ["- Need - 3 apples.", "- Need -3 apples.", "- 4 apples."] {
+            assert!(
+                checked(source, edit, Form::Bullets, "en").is_none(),
+                "{edit}"
+            );
+        }
+        assert!(checked(source, "Need - 3 apples.", Form::Paragraph, "en").is_none());
     }
 
     #[test]

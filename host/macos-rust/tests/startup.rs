@@ -223,6 +223,23 @@ fn polish_needs_separate_opt_in_and_unambiguous_endpoints() {
     }
 }
 
+fn accepted(cmd: &mut Command) {
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let read = BufReader::new(child.stderr.take().unwrap()).read_line(&mut line);
+    let _ = child.kill();
+    let _ = child.wait();
+    read.unwrap();
+    assert!(
+        line.starts_with("Experimental OpenVoice host listening on "),
+        "{line}"
+    );
+}
+
 fn mt_command() -> Command {
     let mut cmd = command();
     cmd.args(["--contract-asr", "--contract-mt"])
@@ -247,6 +264,18 @@ fn mt_requires_a_separate_explicit_endpoint() {
             .env("OPENVOICE_LLM_URL", url),
     );
     rejected(mt_command().env("OPENVOICE_MT_URL", "http://127.0.0.1:8100"));
+    // The shared runner gives translation-only hosts the same stub as both
+    // MT and LLM URL; a different, unused LLM URL is still refused.
+    accepted(
+        mt_command()
+            .env("OPENVOICE_MT_URL", url)
+            .env("OPENVOICE_LLM_URL", url),
+    );
+    rejected(
+        mt_command()
+            .env("OPENVOICE_MT_URL", url)
+            .env("OPENVOICE_LLM_URL", "http://127.0.0.1:8300"),
+    );
     rejected(mt_command().env(
         "OPENVOICE_MT_URL",
         OsString::from_vec(b"fixture\xff".to_vec()),

@@ -66,8 +66,10 @@ impl Worker {
         if (translate && !bridge) || env::var_os("OPENVOICE_EXPERIMENTAL_MT_PORT").is_some() {
             return Err(io::Error::other("Conflicting or disabled MT settings"));
         }
+        // Without polish or summary, an LLM URL is accepted only as the
+        // runner's shared text stub (equal to the MT URL), and is unused.
         if (needs_llm && !bridge)
-            || (!needs_llm && llm.is_some())
+            || (!needs_llm && llm.is_some() && llm != mt)
             || (!translate && mt.is_some() && mt != llm)
             || env::var_os("OPENVOICE_EXPERIMENTAL_LLM_PORT").is_some()
         {
@@ -87,9 +89,9 @@ impl Worker {
             Ok(format!("http://127.0.0.1:{p}/v1/chat/completions"))
         };
         let chat = match llm {
-            Some(base) => Some(chat_url(&base)?),
+            Some(base) if needs_llm => Some(chat_url(&base)?),
             None if needs_llm => return Err(io::Error::other("Missing LLM endpoint")),
-            None => None,
+            _ => None,
         };
         let mt = if translate {
             Some(chat_url(

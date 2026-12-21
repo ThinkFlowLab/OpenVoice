@@ -667,6 +667,29 @@ fn worker_connections_are_reused() {
     );
 }
 
+// After stop the host waits for an outstanding request as long as its own
+// worker timeout allows, not a fixed 5 s.
+#[test]
+fn stop_waits_for_a_slow_worker_up_to_its_timeout() {
+    let host = Host::configured(|command, addr| {
+        command
+            .env("OPENVOICE_EXPERIMENTAL_ASR_PORT", addr.port().to_string())
+            .env("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "10000");
+    });
+    let mut ws = press(&host, &[vec![1; 640]]);
+    ws.get_mut()
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let stream = host.upload(&[1; 640]);
+    std::thread::sleep(Duration::from_secs(6));
+    reply(
+        stream,
+        200,
+        r#"{"text":"synthetic fixture","language":"en"}"#,
+    );
+    result(&mut ws, "synthetic fixture");
+}
+
 fn capabilities(host: &Host) -> Value {
     let mut stream = TcpStream::connect_timeout(&host.addr, WAIT).unwrap();
     deadlines(&stream);

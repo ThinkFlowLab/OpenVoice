@@ -107,12 +107,27 @@ async fn receive(ws: &mut WebSocket, deadline: Instant) -> Result<Message> {
         if Instant::now() >= until {
             return Err(BAD);
         }
-        match timeout_at(until, ws.recv()).await.map_err(|_| BAD)? {
-            None | Some(Ok(Message::Close(_))) => return Err(DISCONNECTED),
-            Some(Err(_)) => return Err(BAD),
-            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-            Some(Ok(frame)) => return Ok(frame),
+        if let Some(frame) = frame(timeout_at(until, ws.recv()).await.map_err(|_| BAD)?)? {
+            return Ok(frame);
         }
+    }
+}
+
+/// The next frame other than ping or pong, however long it takes.
+async fn next_frame(ws: &mut WebSocket) -> Result<Message> {
+    loop {
+        if let Some(frame) = frame(ws.recv().await)? {
+            return Ok(frame);
+        }
+    }
+}
+
+fn frame(received: Option<std::result::Result<Message, axum::Error>>) -> Result<Option<Message>> {
+    match received {
+        None | Some(Ok(Message::Close(_))) => Err(DISCONNECTED),
+        Some(Err(_)) => Err(BAD),
+        Some(Ok(Message::Ping(_) | Message::Pong(_))) => Ok(None),
+        Some(Ok(frame)) => Ok(Some(frame)),
     }
 }
 
@@ -162,11 +177,13 @@ fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
     {
         return Err(UNSUPPORTED);
     }
-    let vad = value
-        .get("vad")
-        .ok_or(UNSUPPORTED)?
-        .as_object()
-        .ok_or(BAD)?;
+    // Like Python (`msg.get("vad") or {}`), an omitted or null `vad` takes
+    // the defaults: Silero, partials on, 512 ms.
+    let defaults = serde_json::Map::new();
+    let vad = match value.get("vad") {
+        None | Some(Value::Null) => &defaults,
+        Some(given) => given.as_object().ok_or(BAD)?,
+    };
     if vad
         .keys()
         .any(|k| !matches!(k.as_str(), "model" | "partials" | "end_silence_ms"))
@@ -481,9 +498,12 @@ impl<'a> Session<'a> {
                 result = &mut request => return Ok(result),
             }
         }
+        // After stop the client has nothing more to send, so silence is no
+        // error: the request is bounded by its own worker timeout (up to
+        // 60 s). Only a frame other than ping or pong ends the session.
         tokio::select! {
             biased;
-            incoming = receive(self.ws, Instant::now() + Duration::from_secs(5)) => {
+            incoming = next_frame(self.ws) => {
                 incoming?;
                 Err(BAD)
             }

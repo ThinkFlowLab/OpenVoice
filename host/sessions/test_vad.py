@@ -2,7 +2,7 @@ import hashlib
 
 import numpy as np
 
-from .vad import CHUNK_BYTES, MODEL, LevelVAD, Segmenter, SileroVAD
+from .vad import CHUNK_BYTES, MODEL, LevelVAD, Segmenter, SileroVAD, pieces
 
 
 def test_bundled_model_is_the_pinned_one():
@@ -27,6 +27,35 @@ def test_segmenter_drops_blips_and_flushes_at_stop():
     for p in [0.9] * 10:
         seg.feed(b"y" * CHUNK_BYTES, p)
     assert seg.flush()[0] == "end" and not seg.active
+
+
+def talk(*parts):
+    """(seconds, loud) pairs as 16 kHz PCM; a 'quiet' sample of 1 that the level VAD below calls silence."""
+    return b"".join((b"\1\2" if loud else b"\1\0") * int(16000 * s) for s, loud in parts)
+
+
+def level(chunk):
+    return 0.9 if b"\2" in chunk else 0.0
+
+
+def test_pieces_keep_all_the_audio_and_cut_in_the_middle_of_pauses():
+    pcm = talk((10, True), (1, False), (10, True), (1, False), (10, True))
+    out = pieces(pcm, level)
+    assert b"".join(out) == pcm  # the quiet, and anything said below the VAD's threshold, is kept
+    assert len(out) == 3 and all(abs(len(p) / 32000 - 10.7) < 0.5 for p in out[:2])
+
+
+def test_pieces_cut_a_recording_that_ends_mid_speech():
+    """The last utterance is flushed at the end of the stream, not by a pause; it still gets its own piece."""
+    for seconds in (10, 20):
+        pcm = talk((seconds, True), (1, False), (seconds, True))
+        out = pieces(pcm, level)
+        assert b"".join(out) == pcm and len(out) == 2
+
+
+def test_pieces_without_a_pause_is_the_whole_recording():
+    pcm = talk((12, True))
+    assert pieces(pcm, level) == [pcm]
 
 
 def test_silero_ignores_noise():

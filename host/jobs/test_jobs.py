@@ -115,7 +115,8 @@ def test_cancel_stops_the_model_request_and_keeps_the_text_so_far(host):
         t = time.monotonic()
         job = c.post(f"/v1/jobs/{jid}/cancel").json()
         assert job["status"] == "cancelled" and time.monotonic() - t < 2 and stopped
-        assert c.delete(f"/v1/jobs/{jid}").status_code == 204
+        deleted = c.delete(f"/v1/jobs/{jid}")
+        assert deleted.status_code == 204 and deleted.content == b""
         assert c.get(f"/v1/jobs/{jid}").status_code == 404
     assert not (host / "jobs" / jid).exists()
 

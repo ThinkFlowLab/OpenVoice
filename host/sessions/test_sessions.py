@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from . import app as app_module
-from .app import create_app, wav
+from .app import PARALLEL, create_app, wav
 from .noise import without_noise
 
 START = {"type": "start", "audio": {"encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1}}
@@ -135,6 +135,42 @@ def test_health_finds_a_cloud_speech_model_in_its_server_s_speech_list(monkeypat
         assert c.get("/v1/health").json()["status"] == "down"
 
 
+def test_health_finds_cloud_embed_and_tts_models_in_their_stage_lists(tmp_path, monkeypatch):
+    """OpenRouter keeps embedding models at /v1/embeddings/models and speech-output models at
+    /v1/audio/speech/models, apart from /v1/models (issue #281)."""
+    monkeypatch.delenv("OPENVOICE_TOKEN", raising=False)
+    monkeypatch.setenv("OPENVOICE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OPENVOICE_WARM_UP", "0")
+    notes_setup(tmp_path, monkeypatch)  # notes on: the embed stage appears in health
+    monkeypatch.setenv("OPENVOICE_LABS", "1")  # speech output on (Labs)
+    monkeypatch.setenv("OPENVOICE_EMBED_URL", "https://openrouter.ai/api")
+    monkeypatch.setenv("OPENVOICE_EMBED_MODEL", "baai/bge-base-en-v1.5")
+    monkeypatch.setenv("OPENVOICE_TTS_URL", "https://openrouter.ai/api")
+    monkeypatch.setenv("OPENVOICE_TTS_MODEL", "assemblyai/assemblyai-tts-1")
+    lists = {"/v1/models": ["Qwen/Qwen3-ASR-1.7B", "mlx-community/Qwen3-4B-Instruct-2507-4bit"],
+             "/api/v1/models": ["qwen/qwen3-14b"],  # the embed and tts models are not in the main list
+             "/api/v1/embeddings/models": ["baai/bge-base-en-v1.5"],
+             "/api/v1/audio/speech/models": ["assemblyai/assemblyai-tts-1"]}
+    paths = []
+    def serve(req):
+        paths.append(req.url.path)
+        return httpx.Response(200, json={"data": [{"id": i} for i in lists.get(req.url.path, [])]})
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        health = c.get("/v1/health").json()
+    assert health["status"] == "ok" and health["backends"]["embed"] == dict(
+        ok=True, model="baai/bge-base-en-v1.5", local=False, host="openrouter.ai")
+    assert health["backends"]["tts"] == dict(ok=True, model="assemblyai/assemblyai-tts-1", local=False, host="openrouter.ai")
+    # Each cloud stage is looked up in its own list exactly once; a stage whose model the main list already
+    # has is never tried against a separate list.
+    assert paths.count("/api/v1/embeddings/models") == 1 and paths.count("/api/v1/audio/speech/models") == 1
+    assert "/v1/audio/transcriptions/models" not in paths
+    lists["/api/v1/embeddings/models"] = ["another/model"]  # a model the server doesn't have is still down
+    paths.clear()
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        health = c.get("/v1/health").json()
+    assert health["backends"]["embed"]["ok"] is False
+
+
 def test_health_degraded_without_the_text_model(backend, monkeypatch):
     monkeypatch.setenv("OPENVOICE_LLM_MODEL", "not-loaded")
     with connect(backend) as c:
@@ -162,6 +198,86 @@ def test_dictate(backend):
         assert result["warnings"] == [] and result["models"] == {"asr": "Qwen/Qwen3-ASR-1.7B"}
         assert b"OpenVoice" in backend[1][-1].content  # dictionary terms go to the speech model as hints
         assert post(c).json()["request_id"] != post(c).json()["request_id"]
+
+
+def test_openai_style_transcription_gives_the_clean_text(backend):
+    """Apps that only speak the OpenAI speech-to-text shape (a chat app's mic button) get dictation's clean-up."""
+    with connect(backend) as c:
+        clip = {"file": ("task-recording.wav", wav(b"\1\0"*1600))}
+        assert c.post("/v1/audio/transcriptions", files=clip, data={"model": "any"}).json() == {"text": "Hi there."}
+        assert c.post("/v1/audio/transcriptions", files=clip, data={"model": "transcribe"}).json() == {"text": "um hi there"}
+        plain = c.post("/v1/audio/transcriptions", files=clip, data={"model": "any", "response_format": "text"})
+        assert plain.text == "Hi there." and plain.headers["content-type"].startswith("text/plain")
+        missing = c.post("/v1/audio/transcriptions", data={"model": "any"})
+        assert missing.status_code == 400 and missing.json()["error"]["message"]
+
+
+def test_openai_style_long_recording_is_cut_at_pauses_and_cleaned_without_the_model(backend, monkeypatch):
+    """Over 20 s: the VAD's pauses cut it, the pieces are recognized at once, and fillers go by rule. The clean-up
+    model was slow on these, and its guard then threw its answer away."""
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "60")
+    talk = (b"\1\0" * 16000 * 8 + b"\0\0" * 16000) * 3  # three 8 s stretches of speech, a second of quiet after each
+    with TestClient(create_app(backend[0], vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        r = c.post("/v1/audio/transcriptions", files={"file": ("long.wav", wav(talk))}, data={"model": "any"})
+    paths = [q.url.path for q in backend[1]]
+    assert r.json() == {"text": "hi there hi there hi there"}
+    assert paths.count("/v1/audio/transcriptions") == 3 and "/v1/chat/completions" not in paths
+
+
+def test_openai_style_long_recording_still_resolves_spoken_corrections(monkeypatch):
+    """A piece with a self-correction ("3 pm, no, 4 pm") goes to the clean-up model, as in dictation."""
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "60")
+    sent = []
+    def serve(req):
+        sent.append(req.url.path)
+        if req.url.path == "/v1/chat/completions":
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Meet at 4 pm."}}]})
+        return httpx.Response(200, json={"text": "language English<asr_text>um meet at 3 pm, no, 4 pm"})
+    talk = (b"\1\0" * 16000 * 8 + b"\0\0" * 16000) * 3
+    with TestClient(create_app(httpx.MockTransport(serve), vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        r = c.post("/v1/audio/transcriptions", files={"file": ("long.wav", wav(talk))}, data={"model": "any"})
+    assert r.json() == {"text": "Meet at 4 pm. Meet at 4 pm. Meet at 4 pm."}
+    assert sent.count("/v1/chat/completions") == 3
+
+
+def test_openai_style_long_recording_cleans_a_repeat_as_dictation_does(monkeypatch):
+    """A repeated word ("I I think") sends a piece to the clean-up model, as polish mode does for dictation."""
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "60")
+    sent = []
+    def serve(req):
+        sent.append(req.url.path)
+        if req.url.path == "/v1/chat/completions":
+            return httpx.Response(200, json={"choices": [{"message": {"content": "I think so."}}]})
+        return httpx.Response(200, json={"text": "language English<asr_text>I I think so"})
+    talk = (b"\1\0" * 16000 * 8 + b"\0\0" * 16000) * 3
+    with TestClient(create_app(httpx.MockTransport(serve), vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        r = c.post("/v1/audio/transcriptions", files={"file": ("long.wav", wav(talk))}, data={"model": "any"})
+    assert r.json() == {"text": "I think so. I think so. I think so."}
+    assert sent.count("/v1/chat/completions") == 3
+
+
+def test_openai_style_long_recording_failure_cancels_the_other_pieces(monkeypatch):
+    """At most PARALLEL pieces run at once, and when one fails the rest are cancelled before the response."""
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "120")
+    started, running, most, finished = [], [], [], []
+    async def serve(req):
+        started.append(req.url.path)
+        if len(started) == 1:
+            return httpx.Response(500, json={})
+        running.append(1)
+        most.append(len(running))
+        try:
+            await asyncio.sleep(1)
+        finally:
+            running.pop()
+        finished.append(req.url.path)
+        return httpx.Response(200, json={"text": "language English<asr_text>hi there"})
+    talk = (b"\1\0" * 16000 * 8 + b"\0\0" * 16000) * 8  # eight pieces
+    with TestClient(create_app(httpx.MockTransport(serve), vad_factory=FakeVAD), base_url="http://127.0.0.1") as c:
+        r = c.post("/v1/audio/transcriptions", files={"file": ("long.wav", wav(talk))}, data={"model": "any"})
+        time.sleep(1.2)
+    assert r.status_code >= 500
+    assert max(most) <= PARALLEL and len(started) < 8 and not finished
 
 
 # --- clean-up (polish, the default mode) ---

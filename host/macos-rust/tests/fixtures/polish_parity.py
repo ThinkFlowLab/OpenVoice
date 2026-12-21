@@ -139,5 +139,16 @@ out = {
     "ratio": ratio_cases,
     "messages": messages,
 }
-OUT.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def one_case_per_line(fixture):
+    """The fixture as JSON with one case per line, so a change shows as the cases it changes."""
+    sections = []
+    for key, cases in fixture.items():
+        rows = ",\n".join("  " + json.dumps(case, ensure_ascii=False) for case in cases)
+        sections.append(f" {json.dumps(key)}: [\n{rows}\n ]")
+    return "{\n" + ",\n".join(sections) + "\n}\n"
+
+
+OUT.write_text(one_case_per_line(out), encoding="utf-8")
 print(f"{OUT}: {len(raws)} transcripts, {len(pairs)} edits, {len(messages)} requests")

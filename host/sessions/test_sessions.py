@@ -135,6 +135,42 @@ def test_health_finds_a_cloud_speech_model_in_its_server_s_speech_list(monkeypat
         assert c.get("/v1/health").json()["status"] == "down"
 
 
+def test_health_finds_cloud_embed_and_tts_models_in_their_stage_lists(tmp_path, monkeypatch):
+    """OpenRouter keeps embedding models at /v1/embeddings/models and speech-output models at
+    /v1/audio/speech/models, apart from /v1/models (issue #281)."""
+    monkeypatch.delenv("OPENVOICE_TOKEN", raising=False)
+    monkeypatch.setenv("OPENVOICE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("OPENVOICE_WARM_UP", "0")
+    notes_setup(tmp_path, monkeypatch)  # notes on: the embed stage appears in health
+    monkeypatch.setenv("OPENVOICE_LABS", "1")  # speech output on (Labs)
+    monkeypatch.setenv("OPENVOICE_EMBED_URL", "https://openrouter.ai/api")
+    monkeypatch.setenv("OPENVOICE_EMBED_MODEL", "baai/bge-base-en-v1.5")
+    monkeypatch.setenv("OPENVOICE_TTS_URL", "https://openrouter.ai/api")
+    monkeypatch.setenv("OPENVOICE_TTS_MODEL", "assemblyai/assemblyai-tts-1")
+    lists = {"/v1/models": ["Qwen/Qwen3-ASR-1.7B", "mlx-community/Qwen3-4B-Instruct-2507-4bit"],
+             "/api/v1/models": ["qwen/qwen3-14b"],  # the embed and tts models are not in the main list
+             "/api/v1/embeddings/models": ["baai/bge-base-en-v1.5"],
+             "/api/v1/audio/speech/models": ["assemblyai/assemblyai-tts-1"]}
+    paths = []
+    def serve(req):
+        paths.append(req.url.path)
+        return httpx.Response(200, json={"data": [{"id": i} for i in lists.get(req.url.path, [])]})
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        health = c.get("/v1/health").json()
+    assert health["status"] == "ok" and health["backends"]["embed"] == dict(
+        ok=True, model="baai/bge-base-en-v1.5", local=False, host="openrouter.ai")
+    assert health["backends"]["tts"] == dict(ok=True, model="assemblyai/assemblyai-tts-1", local=False, host="openrouter.ai")
+    # Each cloud stage is looked up in its own list exactly once; a stage whose model the main list already
+    # has is never tried against a separate list.
+    assert paths.count("/api/v1/embeddings/models") == 1 and paths.count("/api/v1/audio/speech/models") == 1
+    assert "/v1/audio/transcriptions/models" not in paths
+    lists["/api/v1/embeddings/models"] = ["another/model"]  # a model the server doesn't have is still down
+    paths.clear()
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        health = c.get("/v1/health").json()
+    assert health["backends"]["embed"]["ok"] is False
+
+
 def test_health_degraded_without_the_text_model(backend, monkeypatch):
     monkeypatch.setenv("OPENVOICE_LLM_MODEL", "not-loaded")
     with connect(backend) as c:

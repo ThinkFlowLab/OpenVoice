@@ -77,22 +77,22 @@ means the Rust host took less time, or used less memory.
 
 ## Throughput and connection reuse
 
-The Rust host opens a new TCP connection to the model server for every request, and keeps no idle
-connections. At about 2,000 requests a second, the connections it closes (in TIME_WAIT for about 15–30 s on
-macOS) fill the 16,384 ephemeral ports (49152–65535) in about 8 s. After that, new requests fail with
-`503 backend_unavailable`. The single 15 s round shows this. Measured from the shell after it: 16,334
-loopback sockets in TIME_WAIT, and 15,813 of the requests that followed got 503. Python's httpx client reuses
-connections, so it never hits this. The 2 s rounds stay under the limit, so they compare the hosts themselves.
-At real dictation rates (a few requests a second) the limit can't be reached.
+The script runs one 15 s throughput round, then (with `--throughput-only`) short 2 s rounds with a 30 s pause
+between them. The 15 s round is a soak check: before `7a8eccc` the Rust host opened a new TCP connection to
+the model server for every request. At about 2,000 requests a second, the closed connections (in TIME_WAIT
+for about 15–30 s on macOS) filled the 16,384 ephemeral ports in about 8 s, and new requests failed with
+`503 backend_unavailable`. The host now keeps idle connections, as Python's httpx does, and the 15 s round
+has no errors. The 2 s rounds are the ones compared, because they don't depend on how quickly the kernel
+frees ports.
 
 ## Limits of this comparison
 
-- One Mac (M6, 32 GB) **on battery power**. Absolute numbers will differ on AC power and on other Macs. The
-  ratios matter more than the absolute values.
+- One Mac (M6, 32 GB) on AC power. Absolute numbers will differ on other Macs and on battery. The ratios
+  matter more than the absolute values.
 - The Python host is the one from this repository (`dev` plus the 204 fix), run from `.venv`. It isn't the
   bundled app runtime.
-- `ps` reports CPU time in 10 ms steps, so CPU figures for short phases are rough. The real-time Silero CPU was
-  also checked separately over 20 s streams (see the report).
+- `ps` reports CPU time in 10 ms steps, so CPU figures for short phases are rough. Each real-time
+  Silero figure covers 5 runs of 6.12 s, about 30 s of audio.
 - Partials with the real model call the model about every 0.6 s, so the real-model hands-free run also loads
   the model server.
 - Not measured: compressed audio (the Rust host takes only WAV and PCM), language-model modes, the macOS app,

@@ -1,9 +1,11 @@
 # End-to-end performance: Python host vs Rust host
 
-**Run:** 2026-12-20, 16:50:46–17:00:21. The power log shows no sleep during the run.
-**Machine:** Mac18,1 (Apple M6, 12 cores, 32 GB), macOS 27.3, on battery.
+**Run:** 2026-12-20, 19:40:31–19:49:56 (scenarios to 19:45:39, then throughput rounds). The power log shows
+no sleep during the run.
+**Machine:** Mac18,1 (Apple M6, 12 cores, 32 GB), macOS 27.3, on AC power.
 **Code:**
-- Rust host at commit `1ec062c`, release build;
+- Rust host at commit `3bead46` (#314), release build. This includes connection reuse (`7a8eccc`) and the
+  vectorized Silero (`3bead46`);
 - Python host from the same checkout (`dev` plus the 204 fix), Python 3.12.16;
 - real speech model: Qwen3-ASR 1.7B Q8_0 on llama-server 1.2.0 (GPU via Metal).
 
@@ -16,24 +18,24 @@ Method and scripts: [README.md](README.md), [bench.py](bench.py), [stub_asr.py](
    jobs all fall within 1% of each other. Recognition takes 120 ms to 2.6 s, and either host adds 1–4 ms. Both
    hosts produced identical text in every scenario.
 2. **Measured alone (instant fake model), the Rust host adds less latency:**
-   - push-to-talk stop to result: 0.3 vs 0.9 ms;
-   - a short dictation: 0.9 vs 1.3 ms;
-   - hands-free speech end to result: 0.7 vs 2.4 ms.
+   - push-to-talk stop to result: 0.2 vs 0.9 ms;
+   - a short dictation: 0.8 vs 1.4 ms;
+   - hands-free speech end to result: 0.3 vs 3.2 ms.
 
    Users won't notice the difference.
 3. **Startup and memory are where Rust clearly wins:**
-   - startup to first answer: 10 ms vs 210 ms (21×);
-   - memory at idle: 5.7 vs 67 MiB (12×);
-   - memory at peak: about 9–11× lower.
-4. **Throughput with 4 parallel clients and the fake model:** Rust handles 2,019 requests a second against
-   Python's 1,196 (1.7×), using about a fifth of the CPU per request (0.13 vs 0.66 ms).
-5. **Two findings against the Rust host:**
-   - **Silero uses more CPU in Rust:** 30 vs 23 ms per second of audio (1.3×; a separate 20 s check gave 40 vs
-     26 ms). Python's onnxruntime kernels beat the Rust port's plain loops. It's about 3–4% of one core.
-   - **No connection reuse to the model server.** Under sustained load of about 2,000 requests a second, the
-     Rust host runs out of local ports after about 8 s, and then fails requests with 503. Python reuses
-     connections and doesn't. At real dictation rates this can't happen. Fixed since, in `7a8eccc` (see
-     Findings).
+   - startup to first answer: 10 ms vs 209 ms (21×);
+   - memory at idle: 6.3 vs 67 MiB (11×);
+   - memory at peak: about 9–10× lower.
+4. **Rust uses less CPU everywhere, Silero included:**
+   - hands-free Silero: 8.5 vs 22.9 ms per second of audio (2.7× less; under 1% of one core);
+   - CPU over the whole real-model run: 0.40 vs 1.30 s.
+5. **Throughput with 4 parallel clients and the fake model:** Rust handles 2,339 requests a second against
+   Python's 1,214 (1.9×), using about a sixth of the CPU per request (0.10 vs 0.66 ms). Neither host failed a
+   request, in the 2 s rounds or in the 15 s soak round.
+
+No finding against the Rust host is left from this run. The two from the first run are fixed (see
+"Changes since the first run").
 
 ## Results
 
@@ -43,13 +45,13 @@ Times are median / p95 in milliseconds. "Python ÷ Rust" above 1 means Rust is f
 
 | Scenario | Python | Rust | Python ÷ Rust | n |
 |---|---|---|---|---|
-| Dictation, 1.18 s clip | 122.9 / 124.8 | 121.7 / 124.3 | 1.01× | 20 |
-| Dictation, 3.82 s clip | 229.4 / 231.1 | 228.5 / 233.2 | 1.00× | 20 |
-| Dictation, 45 s clip | 2,608.8 / 2,619.5 | 2,606.6 / 2,621.1 | 1.00× | 10 |
-| Push-to-talk, stop → final | 121.9 / 122.8 | 121.4 / 123.6 | 1.00× | 20 |
-| Hands-free, `speech_end` → final (partials on) | 160.1 / 182.8 | 159.2 / 182.4 | 1.01× | 10 |
-| Hands-free, `speech_end` delay after its audio | 2.4 / 5.6 | 2.7 / 11.7 | 0.89× | 10 |
-| Durable job, 66.8 s, POST → done | 3,069.0 / 3,085.1 | 3,063.3 / 3,070.6 | 1.00× | 3 |
+| Dictation, 1.18 s clip | 122.0 / 123.7 | 120.8 / 121.8 | 1.01× | 20 |
+| Dictation, 3.82 s clip | 228.9 / 230.2 | 228.3 / 231.3 | 1.00× | 20 |
+| Dictation, 45 s clip | 2,608.0 / 2,626.8 | 2,604.5 / 2,631.9 | 1.00× | 10 |
+| Push-to-talk, stop → final | 122.2 / 123.3 | 121.2 / 122.7 | 1.01× | 20 |
+| Hands-free, `speech_end` → final (partials on) | 158.5 / 182.2 | 157.6 / 180.4 | 1.01× | 10 |
+| Hands-free, `speech_end` delay after its audio | 2.3 / 2.5 | 2.0 / 18.2 | 1.13× | 10 |
+| Durable job, 66.8 s, POST → done | 3,050.7 / 3,068.4 | 3,023.3 / 3,043.5 | 1.01× | 3 |
 
 Output was identical: the same text for every dictation, the same hands-free transcripts, 5 partials per run
 on both hosts, and 182 words per job on both. (The model hears "bill" for "build" on both hosts.)
@@ -58,66 +60,64 @@ on both hosts, and 182 words per job on both. (The model hears "bill" for "build
 
 | Scenario | Python | Rust | Python ÷ Rust | n |
 |---|---|---|---|---|
-| Startup to first 200 | 209.7 / 213.5 | 9.8 / 14.3 | 21.3× | 5 |
-| Dictation, 1.18 s clip | 1.3 / 1.6 | 0.9 / 1.0 | 1.46× | 100 |
-| Dictation, 45 s clip (1.4 MB upload) | 3.9 / 4.4 | 3.2 / 3.5 | 1.23× | 20 |
+| Startup to first 200 | 209.3 / 211.9 | 9.8 / 11.5 | 21.4× | 5 |
+| Dictation, 1.18 s clip | 1.4 / 1.6 | 0.8 / 0.9 | 1.66× | 100 |
+| Dictation, 45 s clip (1.4 MB upload) | 3.8 / 4.5 | 2.7 / 2.8 | 1.38× | 20 |
 | `/v1/listen` connect → ready | 0.6 / 0.6 | 0.4 / 0.5 | 1.33× | 100 |
-| Push-to-talk, stop → final | 0.9 / 1.1 | 0.3 / 0.3 | 3.25× | 100 |
-| Hands-free, `speech_end` → final | 2.4 / 4.3 | 0.7 / 1.0 | 3.34× | 10 |
-| Hands-free, `speech_end` delay after its audio | 2.1 / 15.2 | 2.4 / 17.4 | 0.88× | 10 |
-| 4 parallel clients, latency per request | 3.2 / 4.1 | 1.9 / 2.3 | 1.63× | 7,086 |
+| Push-to-talk, stop → final | 0.9 / 1.1 | 0.2 / 0.2 | 5.09× | 100 |
+| Hands-free, `speech_end` → final | 3.2 / 18.0 | 0.3 / 0.9 | 12.8× | 10 |
+| Hands-free, `speech_end` delay after its audio | 2.3 / 3.2 | 2.0 / 16.4 | 1.16× | 10 |
+| 4 parallel clients, latency per request | 3.1 / 4.0 | 1.7 / 2.0 | 1.87× | 7,236 |
 
 The `speech_end` delay is the time from the audio position where speech ended to the event's arrival, while
-streaming at microphone pace. Both hosts take about 2 ms. The difference is within noise: 10 samples, and a
-p95 set by event-loop timing.
+streaming at microphone pace. Both hosts take about 2 ms at the median. Rust's p95 of 16–18 ms is one or two
+of the 10 samples; the first run had p95s of 15–17 ms on both hosts. It isn't Silero's compute (34 µs a
+chunk) and is most likely event-loop and client timing, but 10 samples can't tell.
 
 ### Resources
 
 | Resource | Python | Rust | Python ÷ Rust |
 |---|---|---|---|
-| Memory at idle, 1 s after start | 67.0 MiB | 5.7 MiB | 11.7× |
-| Peak memory over the run, real-model host | 139.2 MiB | 15.6 MiB | 8.9× |
-| Peak memory over the run, fake-model host | 130.9 MiB | 12.2 MiB | 10.7× |
-| CPU time over the run, real-model host | 1.35 s | 1.16 s | 1.2× |
-| CPU time over the run, fake-model host | 14.16 s | 7.23 s | 2.0× |
-| CPU per audio second, hands-free Silero, partials off | 22.9 ms | 30.1 ms | 0.76× |
-| CPU per audio second, hands-free Silero, partials on | 24.5 ms | 29.4 ms | 0.83× |
-| Throughput, 4 clients (req/s; median of 3 two-second rounds) | 1,196 (1,203, 1,196, 1,169) | 2,019 (2,019, 2,049, 1,982) | Rust 1.69× higher |
-| CPU per request under throughput | 0.66 ms | 0.13 ms | 5.1× |
+| Memory at idle, 1 s after start | 67.0 MiB | 6.3 MiB | 10.7× |
+| Peak memory over the run, real-model host | 138.7 MiB | 15.4 MiB | 9.0× |
+| Peak memory over the run, fake-model host | 133.9 MiB | 13.6 MiB | 9.8× |
+| CPU time over the run, real-model host | 1.30 s | 0.40 s | 3.2× |
+| CPU time over the run, fake-model host | 14.18 s | 4.12 s | 3.4× |
+| CPU per audio second, hands-free Silero, partials off | 22.9 ms | 8.5 ms | 2.7× |
+| CPU per audio second, hands-free Silero, partials on | 24.2 ms | 8.8 ms | 2.7× |
+| Throughput, 4 clients (req/s; median of 3 two-second rounds) | 1,214 (1,217, 1,214, 1,213) | 2,339 (2,341, 2,339, 2,339) | Rust 1.93× higher |
+| CPU per request under throughput | 0.66 ms | 0.10 ms | 6.6× |
+| Single 15 s soak round: served / errors | 16,699 / 0 | 32,661 / 0 | |
 
-A separate check, streaming 20 s at microphone pace through the fake model: idle CPU was 0 (Rust) vs 2 ms/s
-(Python), push-to-talk 2 vs 8 ms/s, and Silero 40.5 vs 26.4 ms/s.
+## Changes since the first run
 
-## Findings
+The first clean run (16:50–17:00 the same day, Rust at `1ec062c`, on battery) found two problems in the Rust
+host. Both are fixed in #314, and this run measures the fixes:
 
-1. **Silero costs more CPU in Rust (1.3–1.5×).** A stack sample of the Rust host during Silero streaming put
-   about 92% of its busy time in `Silero::probability`, about 1.2–1.3 ms per 32 ms chunk. The port computes
-   the STFT, convolutions and LSTM with plain loops. onnxruntime uses vectorized kernels. It doesn't affect
-   latency here (both detect speech end within about 2 ms), but it does affect battery during long hands-free
-   sessions. Possible fixes are SIMD-friendly loops or Apple's Accelerate framework for the matrix work. The
-   host README's earlier figure of 0.2 ms per chunk was wrong and is corrected in `b83a978` (#314).
-2. **The Rust host opens a new connection to the model server for every request.** Its HTTP client keeps no
-   idle connections. In the first, 15 s throughput round, it served 12,654 requests, then failed 16,546 with
-   503 `backend_unavailable`. Checked from the shell after a repeat: 16,334 loopback sockets in TIME_WAIT,
-   which is the whole ephemeral port range (49152–65535). Python served 16,730 with no errors. It takes about
-   2,000 requests a second to trigger, far above real dictation rates, but a busy job queue or a future
-   multi-client setup shouldn't depend on that.
-   **Fixed in `7a8eccc`:** the client keeps up to 20 idle connections (as httpx does) and drops them after
-   4 s, before llama-server closes them at 5 s. The same 15 s round then served 34,976 requests with no errors,
-   and TIME_WAIT stayed at about 100. Against the real llama-server, 21 dictations with gaps from 0.2 s to
-   10 s all succeeded. The tables above were measured before this fix, on `1ec062c`.
-3. **The rest of the host's own time favours Rust.** That covers the HTTP and WebSocket stack, multipart
-   parsing, WAV handling and the event path. The savings are fractions of a millisecond against model times
-   of 120 ms and more, so the user-visible benefit is startup, memory and CPU, not latency.
+1. **Silero used more CPU in Rust:** 30.1 vs 22.9 ms per audio second (a separate 20 s check gave 40.5 vs
+   26.4). The port computed the STFT, convolutions and LSTM with plain loops, about 1.2–1.3 ms per 32 ms chunk
+   in the running host. **`3bead46`** vectorizes them: dot products in 16 independent lanes (which the
+   compiler turns into SIMD), one contiguous dot product per convolution output, and the LSTM's two
+   matrix-vector products joined into one. A warm loop now takes 33.5 µs per chunk, against onnxruntime's
+   54 µs. Its output matches onnxruntime's to within 5e-6. In this run Rust's Silero CPU fell from 30.1 to
+   8.5 ms per audio second, and the real-model host's total CPU from 1.16 to 0.40 s. The joined LSTM weights
+   cost about 0.5 MiB, which matches the idle memory going from 5.7 to 6.3 MiB.
+2. **No connection reuse to the model server.** The first 15 s round served 12,654 requests and then failed
+   16,546 with 503, because the closed connections filled the ephemeral port range with TIME_WAIT.
+   **`7a8eccc`** keeps up to 20 idle connections (as httpx does) and drops them after 4 s, before
+   llama-server closes them at 5 s. The 15 s round now serves 32,661 requests with no errors.
+
+Throughput also rose from 2,019 to 2,339 req/s, and CPU per request fell from 0.13 to 0.10 ms. That's
+probably the reused connections, though the change to AC power may contribute. Python's numbers moved by
+1–2% between the runs.
 
 ## How far these results go
 
-- One Mac, on battery. The ratios are more meaningful than the absolute values. A rerun on AC power is worth
-  doing before quoting any number.
+- One Mac, on AC power. The ratios are more meaningful than the absolute values.
 - Transcribe mode only. No language model is installed, so polish, translate and summary weren't measured.
   The Rust host also accepts only WAV and PCM, so compressed uploads (m4a, mp3) weren't compared.
 - The Python host is run from `.venv`, not the bundled app runtime. The macOS app wasn't part of the run.
 - Not measured: long sessions (hours), many simultaneous sessions, and memory growth over time.
-- **Discarded runs.** The first full run (15:44) and a rerun (16:39) overlapped macOS sleep (Mac idle or in a
-  maintenance wake), so I threw them away. The script now records the start and end times and any sleep or
-  wake events from `pmset -g log`, and warns when any fall inside the run. This run had none.
+- **Discarded runs.** Two earlier full runs (15:44 and 16:39) overlapped macOS sleep, so I threw them away.
+  The script records the start and end times and any sleep or wake events from `pmset -g log`, and warns when
+  any fall inside the run. This run had none.

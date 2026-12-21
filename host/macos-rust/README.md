@@ -624,7 +624,9 @@ and `host/jobs/__init__.py`, with the same routes, statuses and errors
   flight.
 - **Cancel and delete:** both abort the job's task, which drops its model
   request at once, and wait for it. A job that finished meanwhile stays
-  `done`. Delete then removes the folder.
+  `done`. Delete then removes the folder. A cancel that cannot be saved
+  gets `500 internal`, as in Python, and can be repeated: the job would
+  otherwise resume after a restart.
 
 ## Remaining gaps
 

@@ -248,6 +248,35 @@ fn cancel_drops_the_request_in_flight_and_keeps_the_text_so_far() {
     );
 }
 
+// A cancel that cannot be saved must not look done: after a restart the
+// job would run again. 500 as in Python, and a second try can succeed.
+#[test]
+fn a_cancel_that_cannot_be_saved_is_an_error_and_can_be_repeated() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let data = Data::new();
+    let host = launch(&data);
+    let id = submit(&host, &speech(2), TRANSCRIBE).1["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _held = piece(&host);
+    let folder = data.job(&id);
+    let cancel = || http(&host, "POST", &format!("/v1/jobs/{id}/cancel"), "", b"");
+    std::fs::set_permissions(&folder, Permissions::from_mode(0o500)).unwrap();
+    let refused = cancel();
+    let stored = get(&host, &id).1;
+    // Restored before any assert, so the folder can always be removed.
+    std::fs::set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        (refused.0, &refused.1["error"]["code"]),
+        (500, &json!("internal"))
+    );
+    assert_eq!(stored["status"], "running");
+    let (status, job) = cancel();
+    assert_eq!((status, &job["status"]), (200, &json!("cancelled")));
+    assert!(!folder.join("audio.pcm").exists());
+}
+
 #[test]
 fn invalid_jobs_fail_before_anything_is_stored() {
     let data = Data::new();

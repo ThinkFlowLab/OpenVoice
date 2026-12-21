@@ -1,0 +1,62 @@
+{
+  "schema": null,
+  "illustration_version": "0.2.1",
+  "schema_status": "illustrative-unresolved",
+  "execution_authorized": false,
+  "failure_policy": null,
+  "coverage_policy": null,
+  "sampling_interval_ms": null,
+  "rss_windows_ms": null,
+  "rss_limits_bytes": null,
+  "status": "proposal-only",
+  "contract": "manifest-contract.md",
+  "protocol": "benchmark-v0.2.1.md",
+  "source_commit": "445766599b4b3b283d6231b4bc53e65ce594bce3",
+  "assets": [
+    {
+      "id": "text-regression",
+      "kind": "jsonl",
+      "source": "host/eval/cases.jsonl",
+      "revision": "445766599b4b3b283d6231b4bc53e65ce594bce3",
+      "sha256": "4c805366e752e2f7c6bc454dc8b641d6308774d8a61f2f915d64e04f2eb6f4b3",
+      "split": "tuning",
+      "rights": null,
+      "reference": null,
+      "transform": null
+    },
+    {"id":"contract-generated","kind":"generated","source":null,"revision":null,"sha256":null,"split":null,"rights":null,"reference":null,"transform":null},
+    {"id":"hello","kind":"external","source":null,"revision":null,"sha256":null,"split":null,"rights":null,"reference":null,"transform":null},
+    {"id":"release-pangram","kind":"wav","source":"docs/verification/README.md:59-69 (protocol only)","revision":null,"sha256":null,"split":"publication","rights":null,"reference":null,"transform":null},
+    {"id":"held-out","kind":null,"source":null,"revision":null,"sha256":null,"split":"held-out","rights":null,"reference":null,"transform":null}
+  ],
+  "historical_only": ["ascend-320","synthetic-72","translation-30"],
+  "selections": [
+    {"id":"polish","asset":"text-regression","cases":["p01","p02","p03","p04","p05","p06","p07","p08","p09","p10","p11","p12","p13","p14","p15","p16","p17","p18","p19","p20","p21","p22","p23","p24","p25","p26","p27","p28","p29","p30","p31","p32","p33","p34"]},
+    {"id":"respond","asset":"text-regression","cases":["r01","r02","r03","r04","r05","r06","r07","r08","r09","r10","r11","r12","r13","r14","r15","r16","r17","r18","r19","r20","r21","r22","r23","r24"]},
+    {"id":"tools","asset":"text-regression","cases":["t01","t02","t03","t04","t05","t06","t07","t08","t09","t10"]},
+    {"id":"contract","asset":"contract-generated","cases":null},
+    {"id":"vad-positive","asset":"hello","cases":null},
+    {"id":"integrated","asset":"held-out","cases":null}
+  ],
+  "profiles": [
+    {"id":"l1-contract","cell":"contract","selections":["contract"],"lock":null},
+    {"id":"l2-text","cell":"host-text","selections":["polish","respond","tools"],"lock":null},
+    {"id":"l3-polish","cell":"worker-text","selections":["polish"],"lock":null},
+    {"id":"l3-vad","cell":"worker-vad","selections":["vad-positive"],"lock":null},
+    {"id":"l4-exploratory","cell":"package","selections":["integrated"],"lock":null}
+  ],
+  "variants": [
+    {"id":"silero-16k-op15","documented_sha256":"59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b","decision":null},
+    {"id":"qwen3-asr-1.7b-accurate","decision":null},
+    {"id":"qwen3-asr-1.7b-fast-decoder4","decision":null},
+    {"id":"cohere-transcribe2-2b-8bit","decision":null},
+    {"id":"cohere-transcribe2-nano-450m-8bit","decision":null},
+    {"id":"qwen3-4b-instruct-2507-4bit","decision":null},
+    {"id":"hy-mt2-1.8b-4bit","decision":null},
+    {"id":"hy-mt2-7b-4bit","decision":null},
+    {"id":"qwen3-embedding-0.6b","decision":null},
+    {"id":"labs-qwen3-tts-customvoice","decision":null},
+    {"id":"labs-nemotron3-diarization-q8","decision":null}
+  ],
+  "migration_acceptance": null
+}

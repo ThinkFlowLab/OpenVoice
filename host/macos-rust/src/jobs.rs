@@ -240,11 +240,17 @@ impl Store {
     }
 
     /// Done, failed or cancelled. Only a failed job keeps its audio, to retry.
-    fn end(&self, job: &mut Job, status: &str, error: Option<&str>) {
+    /// An error means the disk may still hold the old status or the audio.
+    fn end(&self, job: &mut Job, status: &str, error: Option<&str>) -> io::Result<()> {
         job.status = status.into();
         job.error = error.map(str::to_owned);
-        if self.save(job).is_ok() && status != "failed" {
-            let _ = fs::remove_file(self.dir.join(&job.id).join("audio.pcm"));
+        self.save(job)?;
+        if status == "failed" {
+            return Ok(());
+        }
+        match fs::remove_file(self.dir.join(&job.id).join("audio.pcm")) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         }
     }
 
@@ -385,8 +391,14 @@ impl Jobs {
         let Some(mut job) = inner.store.load(id) else {
             return fail(StatusCode::NOT_FOUND, "not_found", "No job with that id.");
         };
-        if job.active() {
-            inner.store.end(&mut job, "cancelled", None);
+        // Unsaved, the job would resume after a restart: never report that
+        // as cancelled. The client can cancel again.
+        if job.active() && inner.store.end(&mut job, "cancelled", None).is_err() {
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Could not save the job.",
+            );
         }
         Json(job.view()).into_response()
     }
@@ -507,7 +519,7 @@ async fn work(inner: Arc<Inner>, mut queue: mpsc::UnboundedReceiver<String>) {
 }
 
 /// Each piece not done yet, as /v1/dictate would do it, saved after each.
-async fn run(inner: Arc<Inner>, mut job: Job) {
+async fn run(inner: Arc<Inner>, mut job: Job) -> io::Result<()> {
     let store = &inner.store;
     // Check the mode as creation does: a job stored with omitted options
     // (polish) must not resume as plain transcription if polish is gone.
@@ -569,7 +581,7 @@ async fn run(inner: Arc<Inner>, mut job: Job) {
             return store.end(&mut job, "failed", Some("Could not save the job."));
         }
     }
-    store.end(&mut job, "done", None);
+    store.end(&mut job, "done", None)
 }
 
 #[cfg(test)]
@@ -626,7 +638,7 @@ mod tests {
         let mode = |p: PathBuf| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(dir.join(&job.id)), 0o700);
         assert_eq!(mode(dir.join(&job.id).join("job.json")), 0o600);
-        store.end(&mut job, "done", None);
+        store.end(&mut job, "done", None).unwrap();
         assert!(!dir.join(&job.id).join("audio.pcm").exists());
         assert!(store.load("../etc").is_none());
         assert!(store.load(&"A".repeat(32)).is_none());

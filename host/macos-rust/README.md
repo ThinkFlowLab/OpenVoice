@@ -77,10 +77,9 @@ accordingly. Without one, `speed: "fast"` is `unsupported_option`.
 The `dictionary` option is accepted in every mode, with Python's limits (500
 terms, 10 aliases each, 100 characters). Its terms go to the speech model as
 `prompt`, to translation as Hy-MT2's terminology prompt, and to summaries as
-"Spell these as written". One difference: in polish mode Python asks the
-clean-up model to write each alias as its term, while this host does it by
-rule, whole words and case ignored, as Python's literal style does. A listen
-`start` message may be up to 1 MiB, the same room as `/v1/dictate` options.
+"Spell these as written". In polish mode an alias sends the transcript to the
+clean-up model, which writes it as its term, as in Python. A listen `start`
+message may be up to 1 MiB, the same room as `/v1/dictate` options.
 
 `language`, `context` and `history` are accepted in every mode and checked as
 Python checks them. A `language` other than `auto` goes to the speech model
@@ -88,8 +87,8 @@ and stands when the server names none; otherwise, as in Python, the language
 is read from the transcript (English or Chinese), and `language_uncertain` is
 warned when neither shows it. In polish mode `context` picks the style as
 Python's built-in table does (`host/sessions/prompts/apps.json`): terminals,
-code and search fields get the literal style, with no model call. Other
-styles (casual, formal) get this host's one clean-up policy, and the
+code and search fields get the literal style, with no model call; chat apps
+are casual and mail formal, which the clean-up model is told. The
 `OPENVOICE_STYLES` file is not read. `history` is only for respond mode,
 which this host does not offer, so it is checked and ignored.
 
@@ -103,7 +102,7 @@ can enable text stages alongside it.
 
 | Additional flag | Required setting for model-backed sessions | Mode |
 | --- | --- | --- |
-| `--contract-polish` | `OPENVOICE_LLM_URL` | English polish |
+| `--contract-polish` | `OPENVOICE_LLM_URL` | Polish |
 | `--contract-mt` | `OPENVOICE_MT_URL` | English to French translation |
 | `--contract-summarize` | `OPENVOICE_LLM_URL` | Spoken summary |
 
@@ -517,60 +516,41 @@ trimming. This bounds output size. It cannot establish the language,
 accuracy or quality of a translation. A successful final keeps the
 source language and places the trimmed candidate in `text`.
 
-## Bounded polish
+## Polish
 
 With ASR and polish configured, capabilities include `polish`. Use `options: {}`
-or `options: {"mode":"polish"}`. A request ID is optional. Context, style,
-dictionary, instructions, replacements and stutter options are unsupported
-in this mode. The original nonempty transcript is sent before waiting
-for a chat response. Only `final.result.text` can contain the edit.
+or `options: {"mode":"polish"}`. Clean-up follows the Python host
+([`host/sessions/prompts`](../../sessions/prompts/__init__.py)) and is
+checked against its functions: `src/polish.rs` runs the cases in
+`tests/fixtures/polish-parity.json`, which
+`tests/fixtures/polish_parity.py` writes from the Python code. Rerun it after
+any change there.
 
-- Empty recognition skips chat with `polish_skipped_empty`.
-- The clean-up gate handles ASCII text tagged `en` up to 4,096 bytes.
-  It checks English hesitations, correction cues and adjacent repeats
-  of one to three words. Without a cue, raw text is returned with
-  `polish_not_needed` and no chat request.
-- For eligible text with a cue, the only chat destination is
-  `http://127.0.0.1:<llm-port>/v1/chat/completions`. The JSON body contains
-  the fixed stub model name, temperature zero, a fixed system instruction
-  and a user message containing the transcript and empty settings.
-  No audio or client credentials go to chat. The serialized request
-  limit is 8 KiB, response limit 16 KiB and timeout 60 seconds per
-  worker. Disconnect cancels the pending request.
-- The first choice must contain nonempty string message content.
-  A supplied finish reason must be `stop`. The edit must be ASCII and
-  at most 4,096 bytes after trimming. An unchanged result containing
-  a letter or digit passes. An edit may remove one leading hesitation
-  (`um`, `uh`, `ah`, `erm` or `hmm`, case-insensitive, with optional
-  repetitions of the last letter) followed by an optional comma and
-  one ASCII space. Removal requires at least two remaining word tokens
-  and no further recognized hesitation. Here tokens are runs of ASCII
-  letters, digits, apostrophes or underscores. Internal hesitation removal
-  is unsupported.
-- Repetition can trigger a chat request. The guard rejects removal of
-  repeated words or phrases, even apparent stutters such as `I I think so`.
-  It compares the entire retained text without an overlap threshold.
-  For example, `um hi there` can become `Hi there.`, but changing
-  `I am not not going` to `I am not going` returns the original text
-  with `polish_failed`. The Python baseline accepts that deletion.
-- If the retained source consists solely of ASCII letters in words
-  separated by single spaces, the guard allows case changes and addition
-  of one final period. Every word must retain its position and multiplicity.
-- If the remaining source contains punctuation, digits, symbols or other
-  spacing, the only supported change is removal of that leading hesitation,
-  optionally capitalizing the first retained ASCII letter at position zero.
-  At least two word tokens must remain. The rest must match byte for byte,
-  including symbol placement and spacing. For example, `Um, price is $50.`
-  can become `Price is $50.`. Removing or moving the dollar sign fails.
-  This conservative rule also rejects some harmless formatting changes.
-- Out-of-scope input, size limits, worker failures, malformed replies and
-  rejected edits preserve raw text with `polish_failed`. No secondary
-  worker is tried. A failed ASR request still gives an utterance error.
+- Empty recognition skips chat with `polish_skipped_empty`. The literal
+  style (terminals, code, search fields) needs no model.
+- Python's gate decides whether the model is needed: fillers, repeats,
+  Chinese hesitations, self-correction cues and dictionary aliases, in any
+  language. Otherwise the transcript is returned with `polish_not_needed`.
+- The request is Python's: the `cleanup.txt` policy and the transcript's
+  language as the system message; the settings (style, dictionary, context,
+  as the request set them) and the transcript as the user's JSON envelope,
+  written as Python's `json.dumps` writes it. The request may be up to
+  2 MiB; the reply up to 16 KiB, within 60 seconds. Disconnect cancels it.
+- The edit must finish with `stop` and pass Python's guard: a
+  self-correction may only delete words, a question must stay the same
+  question, and any other edit must keep 70% of the words (difflib's
+  ratio). Two checks Python lacks then refuse edits that keep the words
+  but change the meaning: symbols such as `$`, `%`, `<`, `>`, `=` and a
+  minus sign must stay, in order and on the same number (`$50` may not
+  become `50`; after a spoken correction, a dropped symbol must take its
+  number with it), and each `not not` must stay.
+- A failed, refused or malformed edit keeps the transcript, with
+  `polish_failed`. Replacements apply after clean-up, so the model never
+  sees what they write.
 
-This is a narrower approximation of Python's neutral clean-up policy.
-The prompt, tokenization and edit checks differ. The prototype lacks
-multilingual clean-up, general self-correction and the full Python
-similarity and question checks. Stub results do not measure model quality.
+`style`, `instructions` and `stutter` are not accepted yet; the app does not
+send them. Text-level approximations of Python: NFKC normalization covers
+full-width forms only, and non-ASCII digits count as word characters.
 
 ## Transcribe replacements
 

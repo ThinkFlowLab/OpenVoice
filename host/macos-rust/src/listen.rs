@@ -182,6 +182,9 @@ pub(crate) struct Options {
     language: String,
     /// Polish only: where the text goes picks the style.
     style: Style,
+    /// Polish only: the request's style, dictionary and context as Python
+    /// sends them to the clean-up model (`settings` in its JSON envelope).
+    pub(crate) settings: String,
 }
 
 fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
@@ -293,7 +296,9 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
         None => format!("experimental-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
     };
     let entries = value.get("replacements");
-    if entries.is_some() && mode != Mode::Transcribe && !summarizing {
+    // As Python, replacements apply after transcription, clean-up or a
+    // summary; translation does not take them yet.
+    if entries.is_some() && !matches!(mode, Mode::Transcribe | Mode::Polish) && !summarizing {
         return Err(UNSUPPORTED);
     }
     let replacements = Replacements::parse(entries).ok_or(BAD)?;
@@ -320,6 +325,7 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             .ok_or(BAD)?,
     };
     let style = Context::parse(value.get("context")).ok_or(BAD)?.style();
+    let settings = settings(style, value.get("dictionary"), value.get("context"));
     if !context::valid_history(value.get("history")) {
         return Err(BAD);
     }
@@ -331,7 +337,79 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
         dictionary,
         language: language.to_owned(),
         style,
+        settings,
     })
+}
+
+/// Python's `options.model_dump(include={"style", "instructions",
+/// "dictionary", "context"}, exclude_unset=True)` as `json.dumps` writes it:
+/// fields in the model's order, and only those the request set. The style
+/// is there when the context picked casual or formal, as in Python's flow.
+/// The values were checked by `options`, so they are strings and lists.
+fn settings(style: Style, dictionary: Option<&Value>, context: Option<&Value>) -> String {
+    fn value(out: &mut String, v: &Value) {
+        match v {
+            Value::String(s) => polish::py_string(out, s),
+            Value::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    value(out, item);
+                }
+                out.push(']');
+            }
+            Value::Object(fields) => object(out, fields, &["term", "aliases"]),
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    fn object(out: &mut String, fields: &serde_json::Map<String, Value>, order: &[&str]) {
+        out.push('{');
+        let mut first = true;
+        for key in order {
+            if let Some(v) = fields.get(*key) {
+                if !first {
+                    out.push_str(", ");
+                }
+                first = false;
+                polish::py_string(out, key);
+                out.push_str(": ");
+                value(out, v);
+            }
+        }
+        out.push('}');
+    }
+    let mut out = String::from("{");
+    let field = |out: &mut String, key: &str| {
+        if out.len() > 1 {
+            out.push_str(", ");
+        }
+        polish::py_string(out, key);
+        out.push_str(": ");
+    };
+    if let Some(hint) = style.hint() {
+        field(&mut out, "style");
+        polish::py_string(&mut out, hint);
+    }
+    if let Some(d) = dictionary {
+        field(&mut out, "dictionary");
+        value(&mut out, d);
+    }
+    if let Some(Value::Object(c)) = context {
+        field(&mut out, "context");
+        let order = [
+            "app_id",
+            "app_name",
+            "field_kind",
+            "text_before",
+            "selected_text",
+            "url_host",
+        ];
+        object(&mut out, c, &order);
+    }
+    out.push('}');
+    out
 }
 
 async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
@@ -686,28 +764,31 @@ pub(crate) async fn process(
         warnings.push("language_uncertain");
     }
     let mode = if options.mode == Mode::Polish {
-        if options.style == Style::Literal && !raw.is_empty() {
-            // A terminal, code or search field: no model.
+        // Python's flow: the literal style needs no model; otherwise the
+        // gate decides, and a failed or refused edit keeps the transcript.
+        if raw.is_empty() {
+            warnings.push("polish_skipped_empty");
+        } else if options.style == Style::Literal {
             text = polish::literal(raw, &options.dictionary);
+        } else if !polish::needs_polish(raw, &options.dictionary) {
+            warnings.push("polish_not_needed");
         } else {
-            // Python asks the clean-up model to write aliases as their
-            // terms; this host does it by rule, as the literal style does.
-            text = options.dictionary.apply_aliases(raw);
-            let source = text.clone();
-            match polish::action(&source, &language) {
-                polish::Action::Skip(reason) => warnings.push(reason),
-                polish::Action::Clean => {
-                    let started = Instant::now();
-                    models["llm"] = json!(worker.models().llm);
-                    let candidate = waiter.wait(worker.clean(&source)).await?;
-                    timings["polish"] = json!(started.elapsed().as_millis());
-                    match candidate {
-                        Some(edit) => text = edit,
-                        None => warnings.push("polish_failed"),
-                    }
-                }
+            let started = Instant::now();
+            models["llm"] = json!(worker.models().llm);
+            let candidate = waiter
+                .wait(worker.clean(raw, &options.settings, &options.dictionary))
+                .await?;
+            timings["polish"] = json!(started.elapsed().as_millis());
+            match candidate {
+                Some(edit) => text = edit,
+                None => warnings.push("polish_failed"),
             }
         }
+        // After clean-up, so the model never sees the expansion.
+        let Some(expanded) = options.replacements.apply(&text) else {
+            return Ok(Err(Failure::Expansion));
+        };
+        text = expanded;
         "polish"
     } else if let Mode::Translate { clean_up } = options.mode {
         if !raw.is_empty() {

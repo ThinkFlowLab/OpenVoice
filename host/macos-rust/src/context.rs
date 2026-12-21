@@ -11,8 +11,23 @@ pub enum Style {
     /// Terminals, code and search fields: no model, no added capital or
     /// full stop.
     Literal,
-    /// Neutral, casual or formal: this host's clean-up has one policy.
-    Model,
+    Neutral,
+    /// Chat apps.
+    Casual,
+    /// Mail.
+    Formal,
+}
+
+impl Style {
+    /// The style the clean-up model is told (Python's flow sets it only
+    /// when it differs from the default, neutral).
+    pub fn hint(self) -> Option<&'static str> {
+        match self {
+            Self::Casual => Some("casual"),
+            Self::Formal => Some("formal"),
+            Self::Literal | Self::Neutral => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -80,9 +95,12 @@ impl Context {
         } else {
             app_kind(&self.app_id)
         };
+        // Python's KIND_STYLES.
         match kind {
             Some("search" | "code" | "terminal") => Style::Literal,
-            _ => Style::Model,
+            Some("chat") => Style::Casual,
+            Some("email") => Style::Formal,
+            _ => Style::Neutral,
         }
     }
 }
@@ -200,8 +218,16 @@ mod tests {
 
     #[test]
     fn context_is_checked_and_picks_the_style() {
-        assert_eq!(Context::parse(None).unwrap().style(), Style::Model);
-        assert_eq!(style(json!({})), Some(Style::Model));
+        assert_eq!(Context::parse(None).unwrap().style(), Style::Neutral);
+        assert_eq!(style(json!({})), Some(Style::Neutral));
+        assert_eq!(
+            style(json!({"app_id":"com.tinyspeck.slackmacgap"})),
+            Some(Style::Casual)
+        );
+        assert_eq!(
+            style(json!({"app_id":"x","field_kind":"document"})),
+            Some(Style::Neutral)
+        );
         assert_eq!(
             style(json!({"app_id":"com.apple.Terminal"})),
             Some(Style::Literal)
@@ -212,7 +238,7 @@ mod tests {
         );
         assert_eq!(
             style(json!({"app_id":"com.apple.mail"})),
-            Some(Style::Model)
+            Some(Style::Formal)
         );
         assert_eq!(
             style(json!({"app_id":"com.example.x","field_kind":"search"})),
@@ -221,7 +247,7 @@ mod tests {
         // The field kind wins over the app.
         assert_eq!(
             style(json!({"app_id":"com.apple.Terminal","field_kind":"chat"})),
-            Some(Style::Model)
+            Some(Style::Casual)
         );
         for bad in [
             json!(null),

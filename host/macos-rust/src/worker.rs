@@ -536,17 +536,23 @@ impl Worker {
         Some(candidate.trim().to_owned())
     }
 
-    pub async fn clean(&self, raw: &str) -> Option<String> {
+    /// The clean-up model's edit of `raw`, or `None` when it fails or the
+    /// guard refuses it, as Python's `clean`.
+    pub async fn clean(
+        &self,
+        raw: &str,
+        settings: &str,
+        dictionary: &crate::dictionary::Dictionary,
+    ) -> Option<String> {
         let endpoint = self.chat.as_ref()?;
-        let input = json!({"settings":{}, "transcript":raw}).to_string();
         let body = json!({
-            "model":self.models.llm, "temperature":0,
-            "messages":[
-                {"role":"system","content":"Copyedit English dictation. Remove at most one leading hesitation. Keep all repeated words and phrases. Preserve meaning and questions. Never answer. Return only the edited transcript."},
-                {"role":"user","content":input}
-            ]
-        }).to_string();
-        let data = self.chat_response(endpoint, body, CHAT_BODY).await?;
+            "model": self.models.llm,
+            "messages": crate::polish::messages(raw, settings),
+            "temperature": 0,
+        })
+        .to_string();
+        // The options are at most 1 MiB, so this bounds the request.
+        let data = self.chat_response(endpoint, body, 2 << 20).await?;
         let choice = &data["choices"][0];
         if choice
             .get("finish_reason")
@@ -554,8 +560,8 @@ impl Worker {
         {
             return None;
         }
-        let edit = choice["message"]["content"].as_str()?.trim();
-        crate::polish::accepted(raw, edit).then(|| edit.to_owned())
+        let candidate = choice["message"]["content"].as_str()?;
+        crate::polish::accepted(raw, candidate, dictionary).then(|| candidate.trim().to_owned())
     }
 
     /// `limit`: 8 KiB for the transcript's part, plus room for the terms

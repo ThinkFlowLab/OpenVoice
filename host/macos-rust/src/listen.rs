@@ -297,8 +297,14 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     };
     let entries = value.get("replacements");
     // As Python, replacements apply after transcription, clean-up or a
-    // summary; translation does not take them yet.
-    if entries.is_some() && !matches!(mode, Mode::Transcribe | Mode::Polish) && !summarizing {
+    // summary, and before translation.
+    if entries.is_some()
+        && !matches!(
+            mode,
+            Mode::Transcribe | Mode::Polish | Mode::Translate { .. }
+        )
+        && !summarizing
+    {
         return Err(UNSUPPORTED);
     }
     let replacements = Replacements::parse(entries).ok_or(BAD)?;
@@ -794,10 +800,16 @@ pub(crate) async fn process(
         if !raw.is_empty() {
             // Keep the original fallback intact even when the MT prompt omits a filler.
             let translated = if let Some(source) = translate::source(raw, &language, clean_up) {
+                // As Python: the shortcuts first, then what they wrote is
+                // kept as written, like a dictionary term.
+                let Some(source) = options.replacements.apply(source) else {
+                    return Ok(Err(Failure::Expansion));
+                };
+                let kept = options.replacements.kept(&source);
                 let started = Instant::now();
                 models["mt"] = json!(worker.models().mt);
                 let candidate = waiter
-                    .wait(worker.translate(source, &options.dictionary))
+                    .wait(worker.translate(&source, &options.dictionary, &kept))
                     .await?;
                 timings["translate"] = json!(started.elapsed().as_millis());
                 candidate

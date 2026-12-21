@@ -481,6 +481,42 @@ fn app_mode_takes_the_apps_language_context_and_history() {
     );
     assert_eq!(result["warnings"], json!([]));
 
+    // In translate mode too: the shortcut goes in first, and what it wrote
+    // is kept as written, after the dictionary's terms, as in Python.
+    let client = dictate(
+        json!({"mode":"translate","output_language":"fr","language":"auto",
+        "dictionary":[{"term":"OpenVoice"}],
+        "replacements":[{"say":"my email","write":"sam@example.com"},{"say":"unused","write":"never"}]}),
+    );
+    let (stream, _) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+    reply(
+        stream,
+        200,
+        r#"{"text":"Send the file to my email today."}"#,
+    );
+    let (stream, chat) = request(&host.stub, "/v1/chat/completions", 1 << 20);
+    let chat: Value = serde_json::from_slice(&chat).unwrap();
+    assert_eq!(
+        chat["messages"][0]["content"],
+        "Reference the following translations:\nOpenVoice translates to OpenVoice\n\
+         sam@example.com translates to sam@example.com\n\nTranslate the following text into French. \
+         Note that you must ONLY output the translated result without any additional explanation:\
+         \n\nSend the file to sam@example.com today."
+    );
+    reply(
+        stream,
+        200,
+        &completion("Envoie le fichier à sam@example.com aujourd'hui.", "stop"),
+    );
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["raw"], "Send the file to my email today.");
+    assert_eq!(
+        result["text"],
+        "Envoie le fichier à sam@example.com aujourd'hui."
+    );
+    assert_eq!(result["warnings"], json!([]));
+
     for (options, code) in [
         (
             json!({"mode":"transcribe","language":"en_US"}),

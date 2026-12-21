@@ -509,19 +509,27 @@ impl Worker {
         self.mt.is_some()
     }
 
+    /// `kept`: what replacements wrote, kept as written after the
+    /// dictionary's terms, as Python's `[*opts.dictionary, *kept]`.
     pub async fn translate(
         &self,
         source: &str,
         dictionary: &crate::dictionary::Dictionary,
+        kept: &[&str],
     ) -> Option<String> {
         let terms = dictionary
             .terms()
+            .chain(kept.iter().copied())
             .map(|t| format!("{t} translates to {t}"))
             .collect::<Vec<_>>()
             .join("\n");
         let request = crate::translate::request(source, &self.models.mt, &terms);
         let data = self
-            .chat_response(self.mt.as_ref()?, request, CHAT_BODY + 2 * terms.len())
+            .chat_response(
+                self.mt.as_ref()?,
+                request,
+                CHAT_BODY + 2 * (terms.len() + source.len()),
+            )
             .await?;
         let choice = &data["choices"][0];
         if choice["finish_reason"] != "stop" {

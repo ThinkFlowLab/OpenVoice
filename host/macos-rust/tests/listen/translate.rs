@@ -73,7 +73,7 @@ impl Mt {
     }
 
     fn pending(&self, source: &str) -> TcpStream {
-        let (stream, body) = request(&self.mt, "/v1/chat/completions", 8192);
+        let (stream, body) = request(&self.mt, "/v1/chat/completions", 1 << 20);
         let payload: Value = serde_json::from_slice(&body).unwrap();
         let prompt = format!(
             "Translate the following text into French. Note that you should only output the translated result without any additional explanation:\n\n{source}"
@@ -169,7 +169,6 @@ fn rejects_unsupported_targets_and_options_before_upload() {
         json!({"mode":"translate","output_language":"de"}),
         json!({"mode":"translate","output_language":""}),
         json!({"mode":"transcribe","output_language":"fr"}),
-        json!({"mode":"translate","output_language":"fr","replacements":[]}),
         json!({"mode":"translate","output_language":"fr","instructions":"short"}),
     ] {
         let mut value = input();
@@ -212,14 +211,12 @@ fn unsupported_preparation_preserves_raw_without_worker_calls_after_asr() {
     }
     let long = "a".repeat(4097);
     t.finish(t.recognize(&long, "en", input()), &long, "en", None, false);
+    // As Python, a source that escapes to more than 8 KiB of JSON still
+    // goes to the model: replacements may make it up to 32 KiB.
     let escaped = format!("test {}", "\\".repeat(4050));
-    t.finish(
-        t.recognize(&escaped, "en", input()),
-        &escaped,
-        "en",
-        None,
-        true,
-    );
+    let ws = t.recognize(&escaped, "en", input());
+    reply(t.pending(&escaped), 200, &completion("essai", "stop"));
+    t.finish(ws, &escaped, "en", Some("essai"), true);
 }
 
 #[test]

@@ -447,9 +447,11 @@ Use the same VAD-off start as above with these options.
 
 Only the exact target `fr`, an optional `request_id` and an optional boolean
 `clean_up` are supported. Unsupported targets and advanced options fail
-before `ready`. A target on any other mode is rejected. Dictionary terms,
-replacements, context, instructions, language hints and speaker labels are
-unsupported. There is no terminology prompt or replacement expansion.
+before `ready`. A target on any other mode is rejected. Instructions and
+speaker labels are unsupported. As in Python, replacements apply to the
+prepared source before translation, and what they wrote (at most 100
+characters, such as an address) joins the dictionary's terms in Hy-MT2's
+terminology prompt, so the model keeps it as written.
 Partials are plain recognized text, never translated. Only an ended utterance can trigger MT, after its
 nonempty `transcript`. Translation never calls polish.
 
@@ -505,7 +507,8 @@ fixed `experimental-mt-stub` model, temperature zero and a single French
 translation user prompt. The requested token limit is twice the prepared
 source's Unicode scalar count plus 64. No model discovery, context sizing,
 production model selection or quality evaluation runs. The serialized
-request limit is 8 KiB, the response body limit 16 KiB and the worker
+request limit is 8 KiB plus twice the source and terms (replacements may
+make the source up to 32 KiB), the response body limit 16 KiB and the worker
 timeout 60 seconds. Disconnect cancels the pending response.
 
 Require HTTP 200, JSON and a first choice with explicit

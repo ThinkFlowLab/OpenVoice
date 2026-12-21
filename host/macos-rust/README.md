@@ -401,9 +401,10 @@ are unimplemented.
    the five-second WebSocket wait. Only HTTP 200 bodies up to 16 KiB are
    parsed. There is no production model selection or input token budgeting.
 5. POST `/v1/chat/completions` on that same stub with the fixed model ID,
-   temperature zero, the token cap, Python's single-language system prompt
-   for the form and the prepared user text. No dictionary, mixed-language
-   additions, audio, expansions or MT call. Chat has an 8 KiB serialized
+   temperature zero, the token cap, Python's system prompt for the form and
+   the prepared user text. As in Python, Chinese with three or more English
+   words names them to keep as spoken, and the dictionary's terms are to be
+   spelled as written. No audio, expansions or MT call. Chat has an 8 KiB serialized
    request cap, 16 KiB response cap and the 60-second worker timeout. Disconnect
    cancels outstanding work. The first choice must have string content
    and a missing or literal `stop` finish reason. Worker or guard failure

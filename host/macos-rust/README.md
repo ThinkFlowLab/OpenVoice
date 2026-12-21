@@ -44,6 +44,29 @@ the literal `OPENVOICE_HOST=127.0.0.1` is accepted, even with a token.
   Use a trusted disposable stub. The host cannot verify the identity of a
   process listening on a local port.
 
+### The app's model servers (`--app`, #318)
+
+`--app` reads each stage as the Python host does
+([`host/router`](../../host/router/__init__.py)), so the macOS app can start
+this host against the model servers it already runs:
+
+| Stage | URL setting, default | Model setting, default |
+| --- | --- | --- |
+| Speech | `OPENVOICE_ASR_URL`, `http://127.0.0.1:8100` | `OPENVOICE_ASR_MODEL`, `Qwen/Qwen3-ASR-1.7B` |
+| Text (polish, summary) | `OPENVOICE_LLM_URL`, `http://127.0.0.1:8101` | `OPENVOICE_LLM_MODEL`, `mlx-community/Qwen3-4B-Instruct-2507-4bit` |
+| Translation | `OPENVOICE_MT_URL`, the text URL | `OPENVOICE_MT_MODEL`, the text model |
+
+Each request names the configured model. As in Python, a trailing slash on a
+URL is dropped and one server may serve several stages. Unlike Python, only
+`http://127.0.0.1:<port>` is accepted: another address or any
+`OPENVOICE_<STAGE>_KEY` (a cloud stage) stops startup, without echoing the
+value, so the app can fall back to the Python host. `--app` excludes the
+`--contract-*` flags and the experimental ports.
+
+Not yet read: the fast speech model (`OPENVOICE_ASR_FAST_URL`), notes, tools
+and MCP. The app may set them; they are ignored. `GET /v1/health` still
+reports `down`.
+
 ### Opt-in bridge for the shared runner
 
 Use `--contract-asr` to read `OPENVOICE_ASR_URL`. Three independent flags

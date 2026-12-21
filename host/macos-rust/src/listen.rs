@@ -623,7 +623,7 @@ pub(crate) async fn process(
     let mut models = if silence {
         json!({})
     } else {
-        json!({"asr":"experimental-stub"})
+        json!({"asr":worker.models().asr})
     };
     let mut timings = json!({"asr":elapsed});
     let mut warnings = Vec::new();
@@ -632,7 +632,7 @@ pub(crate) async fn process(
             polish::Action::Skip(reason) => warnings.push(reason),
             polish::Action::Clean => {
                 let started = Instant::now();
-                models["llm"] = json!("experimental-polish-stub");
+                models["llm"] = json!(worker.models().llm);
                 let candidate = waiter.wait(worker.clean(raw)).await?;
                 timings["polish"] = json!(started.elapsed().as_millis());
                 match candidate {
@@ -647,7 +647,7 @@ pub(crate) async fn process(
             // Keep the original fallback intact even when the MT prompt omits a filler.
             let translated = if let Some(source) = translate::source(raw, &language, clean_up) {
                 let started = Instant::now();
-                models["mt"] = json!(translate::MODEL);
+                models["mt"] = json!(worker.models().mt);
                 let candidate = waiter.wait(worker.translate(source)).await?;
                 timings["translate"] = json!(started.elapsed().as_millis());
                 candidate
@@ -669,7 +669,7 @@ pub(crate) async fn process(
                 text = prepared.text;
                 if summary::worth_summarizing(&text) {
                     let started = Instant::now();
-                    models["llm"] = json!(summary::MODEL);
+                    models["llm"] = json!(worker.models().summary);
                     let candidate = waiter
                         .wait(worker.summarize(&text, form, &language))
                         .await?;

@@ -344,3 +344,72 @@ fn audio_limit_and_worker_timeout_are_validated() {
         }
     }
 }
+
+// --app (#318): read as the Python host reads its stages, on this Mac only.
+fn app_command() -> Command {
+    let mut cmd = command();
+    cmd.arg("--app");
+    cmd
+}
+
+fn rejected_with(cmd: &mut Command, expected: &str) {
+    let output = cmd.output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains(expected), "{message}");
+    assert!(!message.contains("fixture") && !message.contains("listening"));
+}
+
+#[test]
+fn app_mode_takes_the_local_defaults_and_overrides() {
+    accepted(&mut app_command());
+    accepted(
+        app_command()
+            .env("OPENVOICE_ASR_URL", "http://127.0.0.1:9100/")
+            .env("OPENVOICE_ASR_MODEL", "fixture/asr")
+            .env("OPENVOICE_MT_URL", "http://127.0.0.1:9102")
+            // Settings the app sends that this host doesn't use yet.
+            .env("OPENVOICE_ASR_FAST_URL", "none")
+            .env("OPENVOICE_APP_VERSION", "0.1.0"),
+    );
+}
+
+#[test]
+fn app_mode_refuses_cloud_stages_without_echoing_them() {
+    rejected_with(
+        app_command().env("OPENVOICE_LLM_KEY", "fixture"),
+        "OPENVOICE_LLM_KEY: cloud stages are not supported yet",
+    );
+    for url in [
+        "https://fixture.example/v1",
+        "http://localhost:8100",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:8100/v1",
+    ] {
+        rejected_with(
+            app_command().env("OPENVOICE_ASR_URL", url),
+            "OPENVOICE_ASR_URL: only http://127.0.0.1:<port> is supported yet",
+        );
+    }
+    rejected_with(
+        app_command().env("OPENVOICE_LLM_MODEL", " "),
+        "Invalid OPENVOICE_LLM_MODEL",
+    );
+}
+
+#[test]
+fn app_mode_excludes_the_contract_settings() {
+    rejected_with(
+        app_command().arg("--contract-asr"),
+        "--app excludes the --contract-* flags",
+    );
+    rejected_with(
+        app_command().env("OPENVOICE_EXPERIMENTAL_ASR_PORT", "9100"),
+        "--app takes OPENVOICE_<STAGE>_URL, not experimental ports",
+    );
+    rejected_with(
+        app_command().arg("--app"),
+        "Unexpected or repeated argument",
+    );
+}

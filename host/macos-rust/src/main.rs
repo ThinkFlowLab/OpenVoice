@@ -53,12 +53,14 @@ async fn main() -> io::Result<()> {
     if !token.bytes().all(|b| b.is_ascii_graphic() && b != b',') {
         return Err(io::Error::other("Invalid OPENVOICE_TOKEN"));
     }
+    let mut app_mode = false;
     let mut bridge = false;
     let mut polish = false;
     let mut mt = false;
     let mut summarize = false;
     for arg in env::args_os().skip(1) {
         match arg.to_str() {
+            Some("--app") if !app_mode => app_mode = true,
             Some("--contract-asr") if !bridge => bridge = true,
             Some("--contract-polish") if !polish => polish = true,
             Some("--contract-mt") if !mt => mt = true,
@@ -80,7 +82,16 @@ async fn main() -> io::Result<()> {
         .filter(|n| (1..=60_000).contains(n))
         .map(std::time::Duration::from_millis)
         .ok_or_else(|| io::Error::other("Invalid OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS"))?;
-    let worker = worker::Worker::configured(bridge, polish, mt, summarize, seconds, timeout)?;
+    // --app: the model servers the macOS app starts (#318). The contract
+    // flags configure the runner's stubs instead; the two never mix.
+    let worker = if app_mode {
+        if bridge || polish || mt || summarize {
+            return Err(io::Error::other("--app excludes the --contract-* flags"));
+        }
+        Some(worker::Worker::app(seconds, timeout)?)
+    } else {
+        worker::Worker::configured(bridge, polish, mt, summarize, seconds, timeout)?
+    };
     listen::silero::load();
     let jobs = jobs(worker.as_ref())?;
     let listener = TcpListener::bind(addr).await?;

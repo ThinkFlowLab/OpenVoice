@@ -1,13 +1,14 @@
 // A single target keeps the accepted language, prompt and capabilities aligned.
 pub const TARGET: &str = "fr";
+/// The model name sent to the contract runner's stubs; `--app` sends the configured one.
 pub const MODEL: &str = "experimental-mt-stub";
 
-pub fn request(source: &str) -> String {
+pub fn request(source: &str, model: &str) -> String {
     let prompt = format!(
         "Translate the following text into French. Note that you should only output the translated result without any additional explanation:\n\n{source}"
     );
     serde_json::json!({
-        "model": MODEL, "temperature": 0,
+        "model": model, "temperature": 0,
         "max_tokens": 2 * source.chars().count() + 64,
         "messages": [{"role":"user","content":prompt}]
     })

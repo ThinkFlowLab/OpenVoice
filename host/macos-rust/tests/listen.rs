@@ -1169,6 +1169,9 @@ mod dictate;
 #[path = "listen/jobs.rs"]
 mod jobs;
 
+#[path = "listen/health.rs"]
+mod health;
+
 // The app sends the whole dictionary in `start`: far over the 4 KiB other
 // controls may use.
 #[test]

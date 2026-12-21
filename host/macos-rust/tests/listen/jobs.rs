@@ -373,7 +373,8 @@ fn a_resumed_job_fails_when_its_mode_is_no_longer_available() {
 }
 
 // The host has one runtime thread. Parsing a large job upload must not
-// stall it: /v1/health keeps answering while a 64 MB upload is handled.
+// stall it: /v1/capabilities keeps answering while a 64 MB upload is
+// handled. (/v1/health asks the model servers, so it is no probe here.)
 #[test]
 fn a_large_upload_does_not_stall_other_requests() {
     let data = Data::new();
@@ -401,13 +402,13 @@ fn a_large_upload_does_not_stall_other_requests() {
     let mut probes = 0;
     while !reply.is_finished() {
         let began = Instant::now();
-        assert_eq!(http(&host, "GET", "/v1/health", "", b"").0, 200);
+        assert_eq!(http(&host, "GET", "/v1/capabilities", "", b"").0, 200);
         slowest = slowest.max(began.elapsed());
         probes += 1;
         sleep(Duration::from_millis(5));
     }
     let response = reply.join().unwrap();
     assert!(response.starts_with("HTTP/1.1 202"), "{}", &response[..80]);
-    eprintln!("health probes {probes}, slowest {slowest:?}");
+    eprintln!("probes {probes}, slowest {slowest:?}");
     assert!(slowest < Duration::from_millis(250), "slowest {slowest:?}");
 }

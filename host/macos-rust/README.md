@@ -33,8 +33,14 @@ the literal `OPENVOICE_HOST=127.0.0.1` is accepted, even with a token.
 
 ## Discovery and worker configuration
 
-- `GET /v1/health` always reports `down`, the crate version and an empty
-  backend map. No live models are probed or declared healthy.
+- `GET /v1/health` is Python's. Each configured stage (`asr`, `llm`,
+  `asr_fast`, and `mt` when it is another model than the text one) is up
+  when its model is in its server's `GET /v1/models` list, asked
+  concurrently with a 3-second timeout. A failed, non-2xx or malformed list
+  names no model. Each backend reports `ok`, `model`, `local` (always true
+  here) and `host`. The host is `down` without speech, `degraded` without
+  the text model and `ok` otherwise; without model servers it is `down`
+  with no backends. `version` is `OPENVOICE_APP_VERSION`, else the crate's.
 - `GET /v1/capabilities` uses the [0.9 schema](../../docs/openapi.yaml).
   By default it reports no modes, listening unavailable and zero audio
   seconds. Access checks and an empty WebSocket lifecycle still work.
@@ -87,8 +93,8 @@ styles (casual, formal) get this host's one clean-up policy, and the
 `OPENVOICE_STYLES` file is not read. `history` is only for respond mode,
 which this host does not offer, so it is checked and ignored.
 
-Not yet read: notes, tools and MCP. The app may set them; they are ignored.
-`GET /v1/health` still reports `down`.
+Not yet read: notes, tools and MCP. The app may set them; they are ignored,
+so `/v1/health` reports no `embed` or `tts` stage.
 
 ### Opt-in bridge for the shared runner
 

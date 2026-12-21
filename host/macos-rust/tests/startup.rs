@@ -375,35 +375,74 @@ fn app_mode_takes_the_local_defaults_and_overrides() {
     );
 }
 
+// As Python: a stage may use any server, its own or a cloud model; its
+// key goes only over https, or to a server on this Mac.
 #[test]
-fn app_mode_refuses_cloud_stages_without_echoing_them() {
-    rejected_with(
-        app_command().env("OPENVOICE_LLM_KEY", "fixture"),
-        "OPENVOICE_LLM_KEY: cloud stages are not supported yet",
+fn app_mode_takes_cloud_stages_as_python_does() {
+    accepted(
+        app_command()
+            .env("OPENVOICE_LLM_URL", "https://fixture.example/api/")
+            .env("OPENVOICE_LLM_KEY", "fixture-key")
+            .env("OPENVOICE_ASR_URL", "http://localhost:8100")
+            .env("OPENVOICE_ASR_KEY", "fixture-key")
+            .env("OPENVOICE_ASR_FAST_URL", "http://[::1]:8103")
+            .env("OPENVOICE_ASR_FAST_KEY", "fixture-key")
+            // The user's own server, without a key, as Python allows.
+            .env("OPENVOICE_MT_URL", "http://192.168.0.9:8000"),
     );
+    accepted(app_command().env("OPENVOICE_LLM_KEY", ""));
+}
+
+#[test]
+fn app_mode_refuses_keys_in_the_clear_without_echoing_them() {
+    for (url, key) in [
+        ("OPENVOICE_LLM_URL", "OPENVOICE_LLM_KEY"),
+        ("OPENVOICE_ASR_URL", "OPENVOICE_ASR_KEY"),
+        ("OPENVOICE_ASR_FAST_URL", "OPENVOICE_ASR_FAST_KEY"),
+        ("OPENVOICE_MT_URL", "OPENVOICE_MT_KEY"),
+    ] {
+        rejected_with(
+            app_command()
+                .env(url, "http://fixture.example:8000")
+                .env(key, "fixture-key"),
+            &format!("{url} must use https to send its API key off this device."),
+        );
+    }
+    // Translation on the text model's server takes its key, so it must
+    // be https too.
+    rejected_with(
+        app_command()
+            .env("OPENVOICE_LLM_URL", "http://fixture.example:8000")
+            .env("OPENVOICE_LLM_KEY", "fixture-key")
+            .env("OPENVOICE_MT_MODEL", "fixture/mt"),
+        "OPENVOICE_LLM_URL must use https",
+    );
+    rejected_with(
+        app_command().env("OPENVOICE_LLM_KEY", "fixture key"),
+        "Invalid OPENVOICE_LLM_KEY",
+    );
+}
+
+#[test]
+fn app_mode_refuses_urls_that_are_no_base_url() {
     for url in [
-        "https://fixture.example/v1",
-        "http://localhost:8100",
-        "http://127.0.0.1:0",
-        "http://127.0.0.1:8100/v1",
+        "fixture",
+        "ftp://fixture.example",
+        "http://",
+        "https://fixture:secret@fixture.example",
+        "https://fixture.example/api?fixture",
+        "https://fixture.example/api#fixture",
+        "https://fixture.example/a pi",
+        "https://fixture.example/api\n",
     ] {
         rejected_with(
             app_command().env("OPENVOICE_ASR_URL", url),
-            "OPENVOICE_ASR_URL: only http://127.0.0.1:<port> is supported yet",
+            "Invalid OPENVOICE_ASR_URL",
         );
     }
     rejected_with(
         app_command().env("OPENVOICE_LLM_MODEL", " "),
         "Invalid OPENVOICE_LLM_MODEL",
-    );
-    // The fast speech model too, unless turned off with "none".
-    rejected_with(
-        app_command().env("OPENVOICE_ASR_FAST_URL", "https://fixture.example/v1"),
-        "OPENVOICE_ASR_FAST_URL: only http://127.0.0.1:<port> is supported yet",
-    );
-    rejected_with(
-        app_command().env("OPENVOICE_ASR_FAST_KEY", "fixture"),
-        "OPENVOICE_ASR_FAST_KEY: cloud stages are not supported yet",
     );
 }
 

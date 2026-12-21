@@ -37,8 +37,9 @@ the literal `OPENVOICE_HOST=127.0.0.1` is accepted, even with a token.
   `asr_fast`, and `mt` when it is another model than the text one) is up
   when its model is in its server's `GET /v1/models` list, asked
   concurrently with a 3-second timeout. A failed, non-2xx or malformed list
-  names no model. Each backend reports `ok`, `model`, `local` (always true
-  here) and `host`. The host is `down` without speech, `degraded` without
+  names no model; a speech stage off this Mac is also looked up in
+  `/v1/audio/transcriptions/models`, where OpenRouter lists them. Each
+  backend reports `ok`, `model`, `local` and `host` (never a path or key). The host is `down` without speech, `degraded` without
   the text model and `ok` otherwise; without model servers it is `down`
   with no backends. `version` is `OPENVOICE_APP_VERSION`, else the crate's.
 - `GET /v1/capabilities` uses the [0.9 schema](../../docs/openapi.yaml).
@@ -63,12 +64,18 @@ this host against the model servers it already runs:
 | Text (polish, summary) | `OPENVOICE_LLM_URL`, `http://127.0.0.1:8101` | `OPENVOICE_LLM_MODEL`, `mlx-community/Qwen3-4B-Instruct-2507-4bit` |
 | Translation | `OPENVOICE_MT_URL`, the text URL | `OPENVOICE_MT_MODEL`, the text model |
 
-Each request names the configured model. As in Python, a trailing slash on a
-URL is dropped and one server may serve several stages. Unlike Python, only
-`http://127.0.0.1:<port>` is accepted: another address or any
-`OPENVOICE_<STAGE>_KEY` (a cloud stage) stops startup, without echoing the
-value, so the app can fall back to the Python host. `--app` excludes the
-`--contract-*` flags and the experimental ports.
+Each request names the configured model. As in Python
+([cloud-provider](../../docs/subsystems/cloud-provider.md)), a stage may use
+any OpenAI-compatible server, on this Mac or off it: the URL is its base,
+without `/v1` and with any trailing slash dropped, and one server may serve
+several stages. `OPENVOICE_<STAGE>_KEY` goes as a bearer token to that stage's
+server and no other (the longest matching base wins; translation on the text
+model's server takes its key), never over plain http off this Mac: that stops
+startup. Unlike Python, a URL with credentials, a query or a fragment, and a
+key with spaces, are refused. Errors never echo a setting's value. Requests
+use TLS (rustls, with the system's certificate trust), no proxy and no
+redirects. `--app` excludes the `--contract-*` flags and the experimental
+ports.
 
 As in Python, the models are warmed: at start-up each stage gets one tiny
 real request (a second of quiet audio, or a one-token chat), tried every 5

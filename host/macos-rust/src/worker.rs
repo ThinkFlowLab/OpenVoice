@@ -31,6 +31,10 @@ pub struct Worker {
     /// `--app` only, unless OPENVOICE_WARM_UP=0: when each stage was last
     /// warmed.
     warmed: Option<Arc<Mutex<HashMap<&'static str, Instant>>>>,
+    /// Each stage's API key and its server's base URL with a final slash,
+    /// longest first, as Python's `Keys`: a request gets the key of the
+    /// first base it starts with, and only that one.
+    keys: Arc<Vec<(String, String)>>,
 }
 
 // Python's warm-up: a model warmed this recently is not warmed again when a
@@ -74,38 +78,73 @@ const ASR_FAST_URL: &str = "http://127.0.0.1:8103";
 const ASR_FAST_MODEL: &str = "Qwen3-ASR-1.7B-4bit";
 /// A chat request's size limit before the dictionary's terms are added.
 const CHAT_BODY: usize = 8192;
-/// A model list's size limit (`/v1/health`).
-const MODEL_LIST: usize = 1 << 20;
+/// A model list's size limit (`/v1/health`). Cloud lists are large:
+/// OpenRouter's was 977 KB in December 2026.
+const MODEL_LIST: usize = 16 << 20;
 
-/// One stage as the Python host reads it: OPENVOICE_<STAGE>_URL and _MODEL,
-/// with defaults. Only a server on this Mac: a cloud stage (another address,
-/// or an API key) stops startup, so the app can fall back to Python.
-fn app_route(stage: &str, url: &str, model: &str) -> io::Result<(NonZeroU16, String)> {
+/// One stage as the Python host reads it (host/router): its server's base
+/// URL (without `/v1`), model and API key.
+struct Route {
+    base: String,
+    model: String,
+    key: Option<String>,
+}
+
+/// OPENVOICE_<STAGE>_URL, _MODEL and _KEY, with defaults, as Python reads
+/// them: the server the user chose, on this Mac or off it. A key goes only
+/// over https, or to a server on this Mac; otherwise startup stops. Errors
+/// never echo a setting's value.
+fn app_route(stage: &str, url: &str, model: &str, key: Option<&str>) -> io::Result<Route> {
     let var = |suffix: &str| env::var_os(format!("OPENVOICE_{stage}_{suffix}"));
-    if var("KEY").is_some_and(|key| !key.is_empty()) {
+    let text = |suffix: &str| -> io::Result<Option<String>> {
+        var(suffix)
+            .map(|v| {
+                v.into_string()
+                    .map_err(|_| io::Error::other(format!("Invalid OPENVOICE_{stage}_{suffix}")))
+            })
+            .transpose()
+    };
+    // As Python, a trailing slash is dropped.
+    let base = text("URL")?
+        .unwrap_or_else(|| url.into())
+        .trim_end_matches('/')
+        .to_owned();
+    let invalid = || io::Error::other(format!("Invalid OPENVOICE_{stage}_URL"));
+    let parsed = reqwest::Url::parse(&base).map_err(|_| invalid())?;
+    // A base URL only: no credentials, query or fragment, which a request
+    // URL built on it would carry somewhere unintended.
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || base.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(invalid());
+    }
+    let model = match text("MODEL")? {
+        None => model.to_owned(),
+        Some(name) if !name.trim().is_empty() => name,
+        Some(_) => return Err(io::Error::other(format!("Invalid OPENVOICE_{stage}_MODEL"))),
+    };
+    let key = match text("KEY")? {
+        None => key.map(str::to_owned),
+        Some(key) => Some(key),
+    }
+    .filter(|k| !k.is_empty());
+    if key
+        .as_deref()
+        .is_some_and(|k| k.chars().any(|c| c.is_control() || c.is_whitespace()))
+    {
+        return Err(io::Error::other(format!("Invalid OPENVOICE_{stage}_KEY")));
+    }
+    if key.is_some() && !local(&base) && parsed.scheme() != "https" {
         return Err(io::Error::other(format!(
-            "OPENVOICE_{stage}_KEY: cloud stages are not supported yet"
+            "OPENVOICE_{stage}_URL must use https to send its API key off this device."
         )));
     }
-    let given = var("URL").unwrap_or_else(|| url.into());
-    // As Python, a trailing slash is dropped.
-    let trimmed = given.to_str().map(|s| s.trim_end_matches('/'));
-    let port = trimmed
-        .and_then(|s| port(std::ffi::OsStr::new(s), true).ok())
-        .ok_or_else(|| {
-            io::Error::other(format!(
-                "OPENVOICE_{stage}_URL: only http://127.0.0.1:<port> is supported yet"
-            ))
-        })?;
-    let model = match var("MODEL") {
-        None => model.to_owned(),
-        Some(name) => name
-            .into_string()
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| io::Error::other(format!("Invalid OPENVOICE_{stage}_MODEL")))?,
-    };
-    Ok((port, model))
+    Ok(Route { base, model, key })
 }
 
 const UNAVAILABLE: &str = "backend_unavailable";
@@ -159,38 +198,73 @@ impl Worker {
                 "--app takes OPENVOICE_<STAGE>_URL, not experimental ports",
             ));
         }
-        let (asr, asr_model) = app_route("ASR", ASR_URL, ASR_MODEL)?;
-        let (llm, llm_model) = app_route("LLM", LLM_URL, LLM_MODEL)?;
-        let (mt, mt_model) = app_route("MT", &format!("http://127.0.0.1:{llm}"), &llm_model)?;
+        let asr = app_route("ASR", ASR_URL, ASR_MODEL, None)?;
+        let llm = app_route("LLM", LLM_URL, LLM_MODEL, None)?;
+        // Translation defaults to the text model, with its key when it uses
+        // the text model's server.
+        let same =
+            env::var("OPENVOICE_MT_URL").map_or(true, |url| url.trim_end_matches('/') == llm.base);
+        let mt = app_route(
+            "MT",
+            &llm.base,
+            &llm.model,
+            llm.key.as_deref().filter(|_| same),
+        )?;
         // As Python: on by default at 8103; "none" turns it off.
         let fast = if env::var_os("OPENVOICE_ASR_FAST_URL").is_some_and(|v| v == "none") {
             None
         } else {
-            Some(app_route("ASR_FAST", ASR_FAST_URL, ASR_FAST_MODEL)?)
+            Some(app_route("ASR_FAST", ASR_FAST_URL, ASR_FAST_MODEL, None)?)
         };
-        let transcriptions =
-            |port: NonZeroU16| format!("http://127.0.0.1:{port}/v1/audio/transcriptions");
-        let chat = |port: NonZeroU16| format!("http://127.0.0.1:{port}/v1/chat/completions");
+        let mut keys: Vec<(String, String)> = [Some(&asr), Some(&llm), Some(&mt), fast.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|r| Some((format!("{}/", r.base), r.key.clone()?)))
+            .collect();
+        keys.sort_by_key(|(base, _)| std::cmp::Reverse(base.len()));
+        let transcriptions = |r: &Route| format!("{}/v1/audio/transcriptions", r.base);
+        let chat = |r: &Route| format!("{}/v1/chat/completions", r.base);
         Ok(Self {
             client: client(timeout)?,
-            endpoint: transcriptions(asr),
-            fast: fast.as_ref().map(|(port, _)| transcriptions(*port)),
-            chat: Some(chat(llm)),
+            endpoint: transcriptions(&asr),
+            fast: fast.as_ref().map(transcriptions),
+            chat: Some(chat(&llm)),
             summary_limit: Arc::default(),
             mt_context: Arc::default(),
             polish: true,
             summarize: true,
-            mt: Some(chat(mt)),
+            mt: Some(chat(&mt)),
             seconds,
             warmed: (env::var_os("OPENVOICE_WARM_UP").is_none_or(|v| v != "0")).then(Arc::default),
+            keys: Arc::new(keys),
             models: Arc::new(Models {
-                asr: asr_model,
-                fast: fast.map(|(_, model)| model).unwrap_or_default(),
-                summary: llm_model.clone(),
-                llm: llm_model,
-                mt: mt_model,
+                asr: asr.model,
+                fast: fast.map(|r| r.model).unwrap_or_default(),
+                summary: llm.model.clone(),
+                llm: llm.model,
+                mt: mt.model,
             }),
         })
+    }
+
+    /// A request to one of the stages' servers, with that server's key.
+    fn post(&self, url: &str) -> reqwest::RequestBuilder {
+        self.authorized(self.client.post(url), url)
+    }
+
+    fn get(&self, url: &str) -> reqwest::RequestBuilder {
+        self.authorized(self.client.get(url), url)
+    }
+
+    fn authorized(&self, request: reqwest::RequestBuilder, url: &str) -> reqwest::RequestBuilder {
+        match self
+            .keys
+            .iter()
+            .find(|(base, _)| url.starts_with(base.as_str()))
+        {
+            Some((_, key)) => request.bearer_auth(key),
+            None => request,
+        }
     }
 
     pub fn models(&self) -> &Models {
@@ -268,6 +342,7 @@ impl Worker {
             mt,
             seconds,
             warmed: None,
+            keys: Arc::default(),
             models: Arc::new(Models::stubs()),
         }))
     }
@@ -277,9 +352,15 @@ impl Worker {
     /// Speech is what the host cannot do without, so the host is `down`
     /// without it; without the text model only the modes that need it
     /// suffer (`degraded`). Translation is listed only when it is another
-    /// model than the text one, and every stage is on this Mac.
+    /// model than the text one.
     pub async fn health(&self) -> Value {
-        let base = |endpoint: &str| endpoint.split("/v1/").next().unwrap_or_default().to_owned();
+        let base = |endpoint: &str| {
+            endpoint
+                .strip_suffix("/v1/audio/transcriptions")
+                .or_else(|| endpoint.strip_suffix("/v1/chat/completions"))
+                .unwrap_or(endpoint)
+                .to_owned()
+        };
         // Without polish, the text endpoint serves only summaries.
         let text = if self.polish {
             &self.models.llm
@@ -301,20 +382,36 @@ impl Worker {
         let probe = |i: usize| {
             let stage = stages.get(i);
             async move {
-                match stage {
-                    Some((_, url, model)) => self.listed(url).await.iter().any(|m| m == model),
-                    None => false,
+                let Some((name, url, model)) = stage else {
+                    return false;
+                };
+                let model = model.to_string();
+                if self
+                    .listed(&format!("{url}/v1/models"))
+                    .await
+                    .contains(&model)
+                {
+                    return true;
                 }
+                // Some cloud servers (OpenRouter) keep speech models in a
+                // list of their own; a server on this Mac lists them all.
+                name.starts_with("asr")
+                    && !local(url)
+                    && self
+                        .listed(&format!("{url}/v1/audio/transcriptions/models"))
+                        .await
+                        .contains(&model)
             }
         };
         // Concurrently, as Python's gather: one slow server costs 3 s at most.
         let (a, b, c, d) = tokio::join!(probe(0), probe(1), probe(2), probe(3));
         let found = [a, b, c, d];
         let mut backends = serde_json::Map::new();
-        for ((name, _, model), ok) in stages.iter().zip(&found) {
+        // Where each runs: its server's host name, never its path or key.
+        for ((name, url, model), ok) in stages.iter().zip(&found) {
             backends.insert(
                 (*name).into(),
-                json!({"ok":ok,"model":model,"local":true,"host":"127.0.0.1"}),
+                json!({"ok":ok,"model":model,"local":local(url),"host":host(url)}),
             );
         }
         let up = |name: &str| backends.get(name).is_none_or(|b| b["ok"] == true);
@@ -331,11 +428,8 @@ impl Worker {
     /// The model names a server lists, as Python's `listed`: none when it
     /// fails, answers other than 2xx, or sends anything but `data` rows
     /// with an `id`.
-    async fn listed(&self, base: &str) -> Vec<String> {
-        let request = self
-            .client
-            .get(format!("{base}/v1/models"))
-            .timeout(Duration::from_secs(3));
+    async fn listed(&self, url: &str) -> Vec<String> {
+        let request = self.get(url).timeout(Duration::from_secs(3));
         let Ok(mut response) = request.send().await else {
             return Vec::new();
         };
@@ -445,15 +539,14 @@ impl Worker {
                 else {
                     return;
                 };
-                self.client.post(endpoint).multipart(
+                self.post(endpoint).multipart(
                     Form::new()
                         .text("model", model.to_owned())
                         .part("file", file),
                 )
             } else {
                 let body = json!({"model":model,"messages":[{"role":"user","content":"Hi"}],"max_tokens":1});
-                self.client
-                    .post(endpoint)
+                self.post(endpoint)
                     .header("Content-Type", "application/json")
                     .body(body.to_string())
             };
@@ -509,12 +602,7 @@ impl Worker {
             Some(endpoint) if fast => endpoint,
             _ => &self.endpoint,
         };
-        let data = response_json(
-            self.client
-                .post(endpoint)
-                .multipart(form.part("file", file)),
-        )
-        .await?;
+        let data = response_json(self.post(endpoint).multipart(form.part("file", file))).await?;
         let mut text = data["text"].as_str().ok_or(FAILED)?;
         // As Python: real servers (llama-server, vLLM) send no `language`.
         // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
@@ -561,8 +649,7 @@ impl Worker {
         }
         let base = endpoint.strip_suffix("/chat/completions")?;
         let Ok(data) = response_json(
-            self.client
-                .get(format!("{base}/models"))
+            self.get(&format!("{base}/models"))
                 .timeout(Duration::from_secs(1)),
         )
         .await
@@ -646,8 +733,7 @@ impl Worker {
             return wanted;
         };
         let request = self
-            .client
-            .get(format!("{base}/models"))
+            .get(&format!("{base}/models"))
             .timeout(Duration::from_secs(3));
         let Ok(data) = response_json(request).await else {
             return wanted;
@@ -748,7 +834,6 @@ impl Worker {
             return None;
         }
         let request = self
-            .client
             .post(endpoint)
             .header("Content-Type", "application/json")
             .body(body);
@@ -793,10 +878,16 @@ fn wav(pcm: &[u8]) -> Vec<u8> {
     data
 }
 
+/// A server's host name, as Python's `Route.host`: lowercase, IPv6
+/// without brackets.
+fn host(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_owned()))
+        .unwrap_or_default()
+}
+
 /// On this Mac, as Python's `Route.local`.
-fn local(endpoint: &str) -> bool {
-    let host = endpoint.split_once("://").map_or("", |(_, rest)| {
-        rest.split(['/', ':']).next().unwrap_or_default()
-    });
-    matches!(host, "127.0.0.1" | "localhost")
+fn local(url: &str) -> bool {
+    matches!(host(url).as_str(), "127.0.0.1" | "localhost" | "::1")
 }

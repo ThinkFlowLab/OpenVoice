@@ -292,7 +292,23 @@ fn invalid_start_and_unsupported_features() {
         ("/options/mode", json!("polish"), "unsupported_option"),
         (
             "/options",
-            json!({"mode":"transcribe","dictionary":[]}),
+            json!({"mode":"transcribe","dictionary":null}),
+            "bad_request",
+        ),
+        (
+            "/options",
+            json!({"mode":"transcribe","dictionary":[{"term":"a","weight":1}]}),
+            "bad_request",
+        ),
+        (
+            "/options",
+            json!({"mode":"transcribe","speed":"slow"}),
+            "bad_request",
+        ),
+        // No fast speech model in contract mode.
+        (
+            "/options",
+            json!({"mode":"transcribe","speed":"fast"}),
             "unsupported_option",
         ),
         (
@@ -632,7 +648,8 @@ fn configured_discovery_advertises_silero_level_and_off() {
     assert_eq!(
         capabilities(&host),
         json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["pcm_s16le"],
-        "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},"max_audio_seconds":3,"jobs":{"enabled":false}})
+        "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},"max_audio_seconds":3,"jobs":{"enabled":false},
+        "speeds":["accurate"],"max_dictionary_terms":500})
     );
 }
 

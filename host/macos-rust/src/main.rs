@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 mod dictate;
+mod dictionary;
 mod jobs;
 mod listen;
 mod polish;
@@ -200,7 +201,9 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
         let mut response = json!({
             "contract": "0.9", "modes": modes, "audio_formats":["pcm_s16le"],
             "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},
-            "max_audio_seconds": worker.seconds(), "jobs": jobs.capabilities()
+            "max_audio_seconds": worker.seconds(), "jobs": jobs.capabilities(),
+            "speeds": if worker.has_fast() { json!(["accurate","fast"]) } else { json!(["accurate"]) },
+            "max_dictionary_terms": 500
         });
         if mt {
             response["output_languages"] = json!([translate::TARGET]);

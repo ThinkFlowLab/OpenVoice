@@ -396,6 +396,15 @@ fn app_mode_refuses_cloud_stages_without_echoing_them() {
         app_command().env("OPENVOICE_LLM_MODEL", " "),
         "Invalid OPENVOICE_LLM_MODEL",
     );
+    // The fast speech model too, unless turned off with "none".
+    rejected_with(
+        app_command().env("OPENVOICE_ASR_FAST_URL", "https://fixture.example/v1"),
+        "OPENVOICE_ASR_FAST_URL: only http://127.0.0.1:<port> is supported yet",
+    );
+    rejected_with(
+        app_command().env("OPENVOICE_ASR_FAST_KEY", "fixture"),
+        "OPENVOICE_ASR_FAST_KEY: cloud stages are not supported yet",
+    );
 }
 
 #[test]

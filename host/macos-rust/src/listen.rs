@@ -1,6 +1,8 @@
 mod segment;
 pub(crate) mod silero;
-use crate::{polish, replacements::Replacements, summary, translate, worker::Worker};
+use crate::{
+    dictionary::Dictionary, polish, replacements::Replacements, summary, translate, worker::Worker,
+};
 use axum::{
     extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     response::Response,
@@ -27,6 +29,10 @@ const MAX_PENDING: usize = 8;
 // cap. The wall clock allows 60 s more, for the last recognition.
 const MIN_SESSION_SECONDS: usize = 60;
 const MAX_FRAME: usize = 64000;
+// The start message carries the options, a dictionary of up to 500 terms
+// included: up to 1 MiB, as /v1/dictate's options. Other controls stay small.
+const MAX_START: usize = 1 << 20;
+const MAX_CONTROL: usize = 4096;
 // About 0.6 s of new utterance audio between live partials, as in Python.
 const PARTIAL_BYTES: usize = 19200;
 const BAD: &str = "bad_request";
@@ -49,8 +55,8 @@ impl Sessions {
     }
 
     pub fn upgrade(self, ws: WebSocketUpgrade, denied: Option<&'static str>) -> Response {
-        ws.max_frame_size(MAX_FRAME)
-            .max_message_size(MAX_FRAME)
+        ws.max_frame_size(MAX_START)
+            .max_message_size(MAX_START)
             .on_upgrade(move |mut socket| async move {
                 if let Some(code) = denied {
                     finish(&mut socket, Err(code)).await;
@@ -132,10 +138,14 @@ fn frame(received: Option<std::result::Result<Message, axum::Error>>) -> Result<
 }
 
 fn control(frame: Message) -> Result<Value> {
+    control_within(frame, MAX_CONTROL)
+}
+
+fn control_within(frame: Message, limit: usize) -> Result<Value> {
     let Message::Text(data) = frame else {
         return Err(BAD);
     };
-    if data.len() > 4096 {
+    if data.len() > limit {
         return Err(BAD);
     }
     serde_json::from_str(&data).map_err(|_| BAD)
@@ -160,6 +170,9 @@ pub(crate) struct Options {
     pub(crate) id: String,
     pub(crate) mode: Mode,
     replacements: Replacements,
+    /// `speed: "fast"`: the fast speech model, which this host must have.
+    fast: bool,
+    dictionary: Dictionary,
 }
 
 fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
@@ -227,7 +240,7 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     let translating = value["mode"] == "translate";
     if options.is_some_and(|opts| {
         opts.keys().any(|k| match k.as_str() {
-            "mode" | "request_id" | "replacements" => false,
+            "mode" | "request_id" | "replacements" | "speed" | "dictionary" => false,
             "form" => !summarizing,
             "output_language" | "clean_up" => !translating,
             _ => true,
@@ -277,10 +290,24 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     if summarizing && !replacements.supported_for_summary() {
         return Err(UNSUPPORTED);
     }
+    let dictionary = Dictionary::parse(value.get("dictionary")).ok_or(BAD)?;
+    // As Python: a value outside the two is invalid; "fast" without a fast
+    // model is a supported option this host lacks.
+    let fast = match value.get("speed") {
+        None => false,
+        Some(v) if v == "accurate" => false,
+        Some(v) if v == "fast" => true,
+        _ => return Err(BAD),
+    };
+    if fast && !worker.is_some_and(Worker::has_fast) {
+        return Err(UNSUPPORTED);
+    }
     Ok(Options {
         id,
         mode,
         replacements,
+        fast,
+        dictionary,
     })
 }
 
@@ -288,7 +315,10 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
     let seconds = worker.map_or(0, Worker::seconds);
     let session_seconds = seconds.max(MIN_SESSION_SECONDS);
     let deadline = Instant::now() + Duration::from_secs(session_seconds as u64 + 60);
-    let config = start(control(receive(ws, deadline).await?)?, worker)?;
+    let config = start(
+        control_within(receive(ws, deadline).await?, MAX_START)?,
+        worker,
+    )?;
     if config.options.mode == Mode::Transcribe && worker.is_none() {
         return Err(UNSUPPORTED);
     }
@@ -379,9 +409,18 @@ impl<'a> Session<'a> {
         let pcm = audio.iter().any(|&b| b != 0).then(|| audio.to_vec());
         self.partial_from = heard;
         if let Some(pcm) = pcm {
+            // As Python, partials use the fast model whenever there is one,
+            // with the dictionary's terms.
+            let prompt = config.options.dictionary.prompt();
             self.partial = Some(Partial {
                 n,
-                request: Box::pin(async move { worker.recognize(&pcm).await.ok().map(|r| r.0) }),
+                request: Box::pin(async move {
+                    worker
+                        .recognize(&pcm, worker.has_fast(), prompt.as_deref())
+                        .await
+                        .ok()
+                        .map(|r| r.0)
+                }),
             });
         }
     }
@@ -598,7 +637,9 @@ pub(crate) async fn process(
     let (raw, language) = if silence {
         (String::new(), String::from("auto"))
     } else {
-        match waiter.wait(worker.recognize(pcm)).await? {
+        let prompt = options.dictionary.prompt();
+        let recognition = worker.recognize(pcm, options.fast, prompt.as_deref());
+        match waiter.wait(recognition).await? {
             Ok(pair) => pair,
             Err(code) => return Ok(Err(Failure::Recognition(code))),
         }
@@ -623,17 +664,21 @@ pub(crate) async fn process(
     let mut models = if silence {
         json!({})
     } else {
-        json!({"asr":worker.models().asr})
+        json!({"asr":worker.asr_model(options.fast)})
     };
     let mut timings = json!({"asr":elapsed});
     let mut warnings = Vec::new();
     let mode = if options.mode == Mode::Polish {
-        match polish::action(raw, &language) {
+        // Python asks the clean-up model to write aliases as their terms;
+        // this host does it by rule, as Python's literal style does.
+        text = options.dictionary.apply_aliases(raw);
+        let source = text.clone();
+        match polish::action(&source, &language) {
             polish::Action::Skip(reason) => warnings.push(reason),
             polish::Action::Clean => {
                 let started = Instant::now();
                 models["llm"] = json!(worker.models().llm);
-                let candidate = waiter.wait(worker.clean(raw)).await?;
+                let candidate = waiter.wait(worker.clean(&source)).await?;
                 timings["polish"] = json!(started.elapsed().as_millis());
                 match candidate {
                     Some(edit) => text = edit,
@@ -648,7 +693,9 @@ pub(crate) async fn process(
             let translated = if let Some(source) = translate::source(raw, &language, clean_up) {
                 let started = Instant::now();
                 models["mt"] = json!(worker.models().mt);
-                let candidate = waiter.wait(worker.translate(source)).await?;
+                let candidate = waiter
+                    .wait(worker.translate(source, &options.dictionary))
+                    .await?;
                 timings["translate"] = json!(started.elapsed().as_millis());
                 candidate
             } else {
@@ -671,7 +718,7 @@ pub(crate) async fn process(
                     let started = Instant::now();
                     models["llm"] = json!(worker.models().summary);
                     let candidate = waiter
-                        .wait(worker.summarize(&text, form, &language))
+                        .wait(worker.summarize(&text, form, &language, &options.dictionary))
                         .await?;
                     timings["summarize"] = json!(started.elapsed().as_millis());
                     match candidate {

@@ -151,7 +151,6 @@ fn opt_in_forms_and_options_are_checked_before_capture() {
         json!({"mode":"polish"}),
         json!({"mode":"transcribe","form":"bullets"}),
         json!({"mode":"summarize","output_language":"fr"}),
-        json!({"mode":"summarize","dictionary":[]}),
         json!({"mode":"summarize","instructions":"brief"}),
         json!({"mode":"summarize","context":{}}),
         json!({"mode":"summarize","replacements":[{"say":"a-b","write":"alpha"}]}),

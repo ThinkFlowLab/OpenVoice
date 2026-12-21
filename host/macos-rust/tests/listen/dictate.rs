@@ -298,3 +298,92 @@ fn app_mode_sends_the_configured_model_names() {
         json!({"asr":"fixture/asr","llm":"fixture/llm"})
     );
 }
+
+#[test]
+fn app_mode_routes_fast_speech_and_sends_dictionary_terms() {
+    let fast = TcpListener::bind("127.0.0.1:0").unwrap();
+    fast.set_nonblocking(true).unwrap();
+    let fast_url = format!("http://127.0.0.1:{}", fast.local_addr().unwrap().port());
+    let host = Host::configured(move |command, addr| {
+        let url = format!("http://127.0.0.1:{}", addr.port());
+        command
+            .arg("--app")
+            .env("OPENVOICE_ASR_URL", &url)
+            .env("OPENVOICE_ASR_MODEL", "fixture/asr")
+            .env("OPENVOICE_ASR_FAST_URL", &fast_url)
+            .env("OPENVOICE_ASR_FAST_MODEL", "fixture/fast")
+            .env("OPENVOICE_LLM_URL", &url)
+            .env("OPENVOICE_LLM_MODEL", "fixture/llm");
+    });
+    assert_eq!(capabilities(&host)["speeds"], json!(["accurate", "fast"]));
+    let field =
+        |name: &str, value: &str| format!("name=\"{name}\"\r\n\r\n{value}\r\n").into_bytes();
+    let has = |body: &[u8], part: &[u8]| body.windows(part.len()).any(|w| w == part);
+    let dictionary = r#"[{"term":"Qwen3","aliases":["qwen 3"]},{"term":"vLLM"}]"#;
+
+    // Fast speech, with the terms as the recognizer's prompt. In polish
+    // mode an alias is written as its term, by rule: no clean-up call.
+    let addr = host.addr;
+    let options = format!(r#"{{"mode":"polish","speed":"fast","dictionary":{dictionary}}}"#);
+    let body = form(Some(&wav(&speech(1000), 1)), Some(&options));
+    let client = std::thread::spawn(move || post(addr, &body));
+    let (stream, upload) = request(&fast, "/v1/audio/transcriptions", 99_999);
+    assert!(has(&upload, &field("model", "fixture/fast")));
+    assert!(has(&upload, &field("prompt", "Qwen3, vLLM")));
+    reply(
+        stream,
+        200,
+        r#"{"text":"we run qwen 3 on vllm","language":"en"}"#,
+    );
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["raw"], "we run qwen 3 on vllm");
+    assert_eq!(result["text"], "we run Qwen3 on vllm");
+    assert_eq!(result["models"], json!({"asr":"fixture/fast"}));
+
+    // Accurate speech, and Hy-MT2's terminology prompt for translation.
+    let options =
+        format!(r#"{{"mode":"translate","output_language":"fr","dictionary":{dictionary}}}"#);
+    let body = form(Some(&wav(&speech(1000), 1)), Some(&options));
+    let client = std::thread::spawn(move || post(addr, &body));
+    let (stream, upload) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+    assert!(has(&upload, &field("model", "fixture/asr")));
+    reply(stream, 200, r#"{"text":"Qwen3 runs well","language":"en"}"#);
+    let (stream, chat) = request(&host.stub, "/v1/chat/completions", 8192);
+    let chat: Value = serde_json::from_slice(&chat).unwrap();
+    let prompt = chat["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        prompt.starts_with(
+            "Reference the following translations:\nQwen3 translates to Qwen3\nvLLM translates to vLLM\n\n"
+        ),
+        "{prompt}"
+    );
+    reply(stream, 200, &completion("Qwen3 fonctionne bien", "stop"));
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["text"], "Qwen3 fonctionne bien");
+    assert_eq!(
+        fast.accept().unwrap_err().kind(),
+        ErrorKind::WouldBlock,
+        "accurate speech must not reach the fast model"
+    );
+}
+
+#[test]
+fn app_mode_without_a_fast_model_refuses_fast_speech() {
+    let host = Host::configured(|command, addr| {
+        command
+            .arg("--app")
+            .env(
+                "OPENVOICE_ASR_URL",
+                format!("http://127.0.0.1:{}", addr.port()),
+            )
+            .env("OPENVOICE_ASR_FAST_URL", "none");
+    });
+    assert_eq!(capabilities(&host)["speeds"], json!(["accurate"]));
+    let body = form(
+        Some(&wav(&speech(1000), 1)),
+        Some(r#"{"mode":"transcribe","speed":"fast"}"#),
+    );
+    failed(post(host.addr, &body), 400, "unsupported_option");
+}

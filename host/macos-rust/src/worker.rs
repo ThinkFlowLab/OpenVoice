@@ -15,6 +15,8 @@ use std::{
 pub struct Worker {
     client: Client,
     endpoint: String,
+    /// The faster speech model (`speed: "fast"`, and live partials), if any.
+    fast: Option<String>,
     chat: Option<String>,
     summary_limit: Arc<OnceLock<u64>>,
     polish: bool,
@@ -28,6 +30,8 @@ pub struct Worker {
 /// runner's stub names otherwise.
 pub struct Models {
     pub asr: String,
+    /// The fast speech model, named only when there is a fast endpoint.
+    pub fast: String,
     /// Clean-up.
     pub llm: String,
     /// Summaries: the text model with `--app`, its own stub name otherwise.
@@ -39,6 +43,7 @@ impl Models {
     fn stubs() -> Self {
         Self {
             asr: "experimental-stub".into(),
+            fast: String::new(),
             llm: "experimental-polish-stub".into(),
             summary: crate::summary::MODEL.into(),
             mt: crate::translate::MODEL.into(),
@@ -51,6 +56,10 @@ const ASR_URL: &str = "http://127.0.0.1:8100";
 const ASR_MODEL: &str = "Qwen/Qwen3-ASR-1.7B";
 const LLM_URL: &str = "http://127.0.0.1:8101";
 const LLM_MODEL: &str = "mlx-community/Qwen3-4B-Instruct-2507-4bit";
+const ASR_FAST_URL: &str = "http://127.0.0.1:8103";
+const ASR_FAST_MODEL: &str = "Qwen3-ASR-1.7B-4bit";
+/// A chat request's size limit before the dictionary's terms are added.
+const CHAT_BODY: usize = 8192;
 
 /// One stage as the Python host reads it: OPENVOICE_<STAGE>_URL and _MODEL,
 /// with defaults. Only a server on this Mac: a cloud stage (another address,
@@ -137,10 +146,19 @@ impl Worker {
         let (asr, asr_model) = app_route("ASR", ASR_URL, ASR_MODEL)?;
         let (llm, llm_model) = app_route("LLM", LLM_URL, LLM_MODEL)?;
         let (mt, mt_model) = app_route("MT", &format!("http://127.0.0.1:{llm}"), &llm_model)?;
+        // As Python: on by default at 8103; "none" turns it off.
+        let fast = if env::var_os("OPENVOICE_ASR_FAST_URL").is_some_and(|v| v == "none") {
+            None
+        } else {
+            Some(app_route("ASR_FAST", ASR_FAST_URL, ASR_FAST_MODEL)?)
+        };
+        let transcriptions =
+            |port: NonZeroU16| format!("http://127.0.0.1:{port}/v1/audio/transcriptions");
         let chat = |port: NonZeroU16| format!("http://127.0.0.1:{port}/v1/chat/completions");
         Ok(Self {
             client: client(timeout)?,
-            endpoint: format!("http://127.0.0.1:{asr}/v1/audio/transcriptions"),
+            endpoint: transcriptions(asr),
+            fast: fast.as_ref().map(|(port, _)| transcriptions(*port)),
             chat: Some(chat(llm)),
             summary_limit: Arc::default(),
             polish: true,
@@ -149,6 +167,7 @@ impl Worker {
             seconds,
             models: Arc::new(Models {
                 asr: asr_model,
+                fast: fast.map(|(_, model)| model).unwrap_or_default(),
                 summary: llm_model.clone(),
                 llm: llm_model,
                 mt: mt_model,
@@ -222,6 +241,7 @@ impl Worker {
         Ok(Some(Self {
             client: client(timeout)?,
             endpoint: format!("http://127.0.0.1:{asr}/v1/audio/transcriptions"),
+            fast: None,
             chat,
             summary_limit: Arc::default(),
             polish,
@@ -232,15 +252,46 @@ impl Worker {
         }))
     }
 
-    pub async fn recognize(&self, pcm: &[u8]) -> Result<(String, String), &'static str> {
+    pub fn has_fast(&self) -> bool {
+        self.fast.is_some()
+    }
+
+    /// The speech model a recognition names: the fast one only when asked
+    /// for and present.
+    pub fn asr_model(&self, fast: bool) -> &str {
+        if fast && self.fast.is_some() {
+            &self.models.fast
+        } else {
+            &self.models.asr
+        }
+    }
+
+    /// `prompt`: the dictionary's terms, which the speech model takes as
+    /// context, as from Python.
+    pub async fn recognize(
+        &self,
+        pcm: &[u8],
+        fast: bool,
+        prompt: Option<&str>,
+    ) -> Result<(String, String), &'static str> {
         let file = Part::bytes(wav(pcm))
             .file_name("input.wav")
             .mime_str("audio/wav")
             .map_err(|_| FAILED)?;
-        let form = Form::new()
-            .text("model", self.models.asr.clone())
-            .part("file", file);
-        let data = response_json(self.client.post(&self.endpoint).multipart(form)).await?;
+        let mut form = Form::new().text("model", self.asr_model(fast).to_owned());
+        if let Some(prompt) = prompt {
+            form = form.text("prompt", prompt.to_owned());
+        }
+        let endpoint = match &self.fast {
+            Some(endpoint) if fast => endpoint,
+            _ => &self.endpoint,
+        };
+        let data = response_json(
+            self.client
+                .post(endpoint)
+                .multipart(form.part("file", file)),
+        )
+        .await?;
         let mut text = data["text"].as_str().ok_or(FAILED)?;
         // As Python: real servers (llama-server, vLLM) send no `language`.
         // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
@@ -320,14 +371,18 @@ impl Worker {
         source: &str,
         form: crate::summary::Form,
         language: &str,
+        dictionary: &crate::dictionary::Dictionary,
     ) -> Option<String> {
         if !self.can_summarize() {
             return None;
         }
         let endpoint = self.chat.as_deref()?;
         let limit = self.summary_tokens(endpoint).await?;
-        let body = crate::summary::request(source, form, limit, &self.models.summary);
-        let data = self.chat_response(endpoint, body).await?;
+        let terms = dictionary.terms().collect::<Vec<_>>().join(", ");
+        let body = crate::summary::request(source, form, limit, &self.models.summary, &terms);
+        let data = self
+            .chat_response(endpoint, body, CHAT_BODY + 2 * terms.len())
+            .await?;
         let choice = &data["choices"][0];
         // Like Python, absent means stop. Explicit null or any other value fails.
         if choice
@@ -348,9 +403,20 @@ impl Worker {
         self.mt.is_some()
     }
 
-    pub async fn translate(&self, source: &str) -> Option<String> {
-        let request = crate::translate::request(source, &self.models.mt);
-        let data = self.chat_response(self.mt.as_ref()?, request).await?;
+    pub async fn translate(
+        &self,
+        source: &str,
+        dictionary: &crate::dictionary::Dictionary,
+    ) -> Option<String> {
+        let terms = dictionary
+            .terms()
+            .map(|t| format!("{t} translates to {t}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let request = crate::translate::request(source, &self.models.mt, &terms);
+        let data = self
+            .chat_response(self.mt.as_ref()?, request, CHAT_BODY + 2 * terms.len())
+            .await?;
         let choice = &data["choices"][0];
         if choice["finish_reason"] != "stop" {
             return None;
@@ -374,7 +440,7 @@ impl Worker {
                 {"role":"user","content":input}
             ]
         }).to_string();
-        let data = self.chat_response(endpoint, body).await?;
+        let data = self.chat_response(endpoint, body, CHAT_BODY).await?;
         let choice = &data["choices"][0];
         if choice
             .get("finish_reason")
@@ -386,8 +452,10 @@ impl Worker {
         crate::polish::accepted(raw, edit).then(|| edit.to_owned())
     }
 
-    async fn chat_response(&self, endpoint: &str, body: String) -> Option<Value> {
-        if body.len() > 8192 {
+    /// `limit`: 8 KiB for the transcript's part, plus room for the terms
+    /// (twice their size, for JSON escaping).
+    async fn chat_response(&self, endpoint: &str, body: String, limit: usize) -> Option<Value> {
+        if body.len() > limit {
             return None;
         }
         let request = self

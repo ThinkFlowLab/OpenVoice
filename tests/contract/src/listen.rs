@@ -141,6 +141,10 @@ const CLEAN: &str = "See you at three.";
 const FILLER: &str = "um hi there";
 const LONG:&str="Um, the plan for next week is to move the delivery to Friday because the supplier needs more time to prepare the order. Sam will call the client on Monday and after that we will meet again on Wednesday to check that everything is ready.";
 const SUMMARY: &str = "Delivery moves to Friday. Sam will call the client on Monday.";
+// Chinese with English words and an accent: as Python, any text is summarized.
+const MIXED: &str = "我们下周用 Qwen3 喝 café，然后把交付推迟到周五，因为供应商需要更多时间准备订单。周一小明会给客户打电话，之后我们周三再开会确认一切都准备好了，再决定要不要提前安排物流和仓库，并通知所有同事。";
+const MIXED_SUMMARY: &str = "交付推迟到周五，周一给客户打电话。";
+const BULLETS: &str = "- Delivery moves to Friday.\n- Sam calls the client on Monday.";
 
 fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
     use Reply::*;
@@ -216,6 +220,23 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             Some(Fail),
             &LONG[4..],
             &["summarize_failed"],
+        ),
+        (
+            "summary of mixed text",
+            json!({"mode":"summarize"}),
+            MIXED,
+            Some(Text(MIXED_SUMMARY)),
+            MIXED_SUMMARY,
+            &[],
+        ),
+        // As Python, the guard does not check the form.
+        (
+            "summary in another form",
+            json!({"mode":"summarize"}),
+            LONG,
+            Some(Text(BULLETS)),
+            BULLETS,
+            &[],
         ),
         // As Python: a cough or a sound written as words goes before any
         // mode; the transcript and `raw` keep what was heard.

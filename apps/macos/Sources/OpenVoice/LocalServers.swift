@@ -30,10 +30,6 @@ enum LocalServers {
 
     /// The model ids in an OpenAI-style `/v1/models` answer.
     static func ids(_ data: Data) -> [String] {
-        struct List: Decodable {
-            struct Entry: Decodable { let id: String }
-            let data: [Entry]
-        }
-        return (try? JSONDecoder().decode(List.self, from: data))?.data.map(\.id) ?? []
+        (try? CloudModels.decodeIDs(data)) ?? []
     }
 }

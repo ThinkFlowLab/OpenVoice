@@ -92,7 +92,7 @@ struct CloudEndpointEditor: View {
         .onChange(of: draft.consent) { saveError = nil }
         .task(id: request) {
             guard let request, request == discovery.id, focus == nil, !Task.isCancelled else { return }
-            do {
+            do throws(CloudModels.Failure) {
                 let ids = try await CloudModels.discover(url: url, key: key)
                 discovery.finish(.success(ids), for: request)
             } catch {

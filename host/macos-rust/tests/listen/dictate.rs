@@ -273,7 +273,7 @@ fn app_mode_sends_the_configured_model_names() {
     });
     assert_eq!(
         capabilities(&host)["modes"],
-        json!(["transcribe", "polish", "translate", "summarize"])
+        json!(["transcribe", "polish", "translate", "respond", "summarize"])
     );
     let pcm = speech(1000);
     let addr = host.addr;

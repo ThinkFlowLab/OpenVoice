@@ -198,6 +198,17 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Which host the app runs (Settings, #318); changing it restarts the
+    /// host once no session is running.
+    @Published var hostImplementation: HostImplementation {
+        didSet {
+            guard HostSupervisor.appliesChoice(hostImplementation, was: oldValue,
+                                               fellBack: HostSupervisor.shared.rustHostFellBack) else { return }
+            UserDefaults.standard.set(hostImplementation.rawValue, forKey: HostImplementation.defaultsKey)
+            HostSupervisor.shared.applyHostImplementation()
+        }
+    }
+
     /// The host's accepted range and default for `vad.end_silence_ms`.
     static let endSilenceRange = 200...2000
     static let defaultEndSilenceMs = 512
@@ -254,6 +265,7 @@ final class AppSettings: ObservableObject {
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
         speechModel = SpeechModel.chosen
         speechRuntime = SpeechRuntime.chosen
+        hostImplementation = HostImplementation.chosen
     }
 
     /// `wanted`, unless another hotkey has it: then the first key no other

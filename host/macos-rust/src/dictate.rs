@@ -24,11 +24,10 @@ pub struct Dictate {
 }
 
 impl Dictate {
-    pub fn new(worker: Option<Worker>) -> Self {
-        Self {
-            worker,
-            slots: Arc::new(Semaphore::new(4)),
-        }
+    /// `slots`: shared with the other HTTP requests that run a model, as
+    /// Python's one `slot()` for all of them.
+    pub fn new(worker: Option<Worker>, slots: Arc<Semaphore>) -> Self {
+        Self { worker, slots }
     }
 
     pub async fn handle(self, req: Request) -> Response {

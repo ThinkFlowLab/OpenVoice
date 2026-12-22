@@ -576,6 +576,25 @@ The matcher uses per-character Unicode lowercase comparisons. It does
 not implement Python's complete case folding and regular expression
 behavior. Use spaces in spoken keys to match hyphenated phrases.
 
+## POST /v1/translate and POST /v1/summarize
+
+Typed text in, as the Python host's endpoints of the same name: the same
+model, prompt and checks as translate and summarize modes, without audio.
+The body is JSON with Python's strict fields: `text` (1 to 8,000
+characters), optional `request_id` (at most 64) and `dictionary`, plus
+`output_language` for translate or `form` (`paragraph` or `bullets`) for
+summarize. Any other key, type or length is `400 bad_request`.
+
+- Translate: a target outside the 35 languages, or a host without a
+  translation model, is `400 unsupported_option`. A model failure, a cut-off
+  answer or a runaway is `502 mt_failed`, never a partial translation.
+- Summarize: short text is returned as it is with `summary_not_needed`, and
+  a failed summary returns the text with `summarize_failed`, as in Python.
+  The checks are per language, as in summarize mode; the language is read
+  from the text.
+- Both share the dictate endpoint's four slots: a fifth request at once is
+  `429 rate_limited` with `Retry-After: 1`.
+
 ## POST /v1/dictate
 
 Send `multipart/form-data` with an `audio` file part and an optional
@@ -649,13 +668,45 @@ and `host/jobs/__init__.py`, with the same routes, statuses and errors
   gets `500 internal`, as in Python, and can be repeated: the job would
   otherwise resume after a restart.
 
+## Respond mode, tools and confirmations (#318)
+
+`mode: "respond"` on `/v1/listen` and `/v1/dictate`, `POST /v1/respond`
+(JSON, or server-sent events with `?stream=1`) and `POST /v1/confirm` follow
+the Python host's `respond`, `ask` and `resolve`: the same prompt (date only
+when the request is about time or tools may act, the answer's language,
+the selection), the streamed tool loop with at most two tool rounds, a tool
+call the model writes as text, and `tidy` on the answer. A cut-off answer
+(`finish_reason: "length"`) is never returned; the result then carries
+`respond_failed`, with `tool_calls` either way.
+
+- `OPENVOICE_TOOLS=1` offers `get_weather` (wttr.in) and `web_search`
+  (Wikipedia), never with selected text. `OPENVOICE_CONTACT` goes in the
+  User-Agent.
+- `OPENVOICE_MCP` names an `mcpServers` file: stdio servers
+  (newline-delimited JSON-RPC) and streamable HTTP servers. Names are
+  cleaned and kept apart as in Python. A tool without `readOnlyHint`, or any
+  tool of a server with `"confirm": "always"`, sends a `confirm` event and
+  waits up to 60 s for `POST /v1/confirm`, a listen session's
+  `{"type":"confirm"}` message or a spoken yes or no. A request that cannot
+  ask (`/v1/dictate`, `/v1/respond` without `?stream=1`) declines it.
+- A listen session keeps the conversation (the last 20 turns), sends
+  `delta`, `tool` and `confirm` events with the utterance's number, and
+  answers `{"type":"reset"}` with `{"type":"reset"}` after the utterances
+  queued before it.
+
+Unlike Python: no notes, so no passages and no `notes` flag in effect; a
+`"python"` command is run as written (the app writes an absolute path);
+the answer's `max_tokens` is not capped at the model's context; and a busy
+host refuses `?stream=1` with 429 before the stream starts.
+
 ## Remaining gaps
 
-No fast speech model for partials, lossless splitting of continuous speech under VAD,
-speaker labels, language inference, other processing options
-or modes. No dictate streaming (`?stream=1`), result caching by `request_id`,
-compressed audio, HTTP translation, tools, notes, speech output or
-browser CORS support. Jobs persist only their own folder. Unsupported
-requests have no success stubs. Passing these focused checks and the
-[shared black-box suite](../../tests/contract/README.md) establishes neither
-parity nor architecture acceptance.
+Notes (`OPENVOICE_NOTES`, `/v1/notes/*`, learned terms), speaker labels,
+speech output (`/v1/speak`), noise removal before modes other than
+summarize, utterance backpressure (Python pauses reading at four queued
+utterances; this host refuses the ninth), the `instructions` and `stutter`
+options, dictate streaming (`?stream=1`), result caching by `request_id`,
+compressed audio and browser CORS support. Jobs persist only their own
+folder. Unsupported requests have no success stubs. Passing these focused
+checks and the [shared black-box suite](../../tests/contract/README.md)
+establishes neither parity nor architecture acceptance.

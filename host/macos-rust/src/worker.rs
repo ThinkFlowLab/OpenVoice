@@ -827,6 +827,20 @@ impl Worker {
         crate::polish::accepted(raw, candidate, dictionary).then(|| candidate.trim().to_owned())
     }
 
+    /// A streamed chat completion on the text model (respond mode): the
+    /// response, once the server accepted the request.
+    pub async fn chat_stream(&self, body: String) -> Option<reqwest::Response> {
+        let endpoint = self.chat.as_ref()?;
+        let response = self
+            .post(endpoint)
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .ok()?;
+        response.status().is_success().then_some(response)
+    }
+
     /// `limit`: 8 KiB for the transcript's part, plus room for the terms
     /// (twice their size, for JSON escaping).
     async fn chat_response(&self, endpoint: &str, body: String, limit: usize) -> Option<Value> {

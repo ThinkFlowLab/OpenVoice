@@ -139,7 +139,7 @@ fn opt_in_forms_and_options_are_checked_before_capture() {
     let s = Summary::launch();
     assert_eq!(
         capabilities(&s.host)["modes"],
-        json!(["transcribe", "translate", "summarize"])
+        json!(["transcribe", "translate", "respond", "summarize"])
     );
     let reject = |host: &Host, opts: Value, code: &str| {
         let mut value = input();
@@ -160,7 +160,8 @@ fn opt_in_forms_and_options_are_checked_before_capture() {
         json!({"mode":"summarize","replacements":[{"say":"a-b","write":"alpha"}]}),
         json!({"mode":"summarize","clean_up":false}),
         json!({"mode":"summarize","style":"formal"}),
-        json!({"mode":"respond"}),
+        // Respond mode exists now (#318), but takes no summary form.
+        json!({"mode":"respond","form":"bullets"}),
     ] {
         reject(&s.host, options, "unsupported_option");
     }

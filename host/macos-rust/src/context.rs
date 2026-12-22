@@ -34,6 +34,8 @@ impl Style {
 pub struct Context {
     app_id: String,
     field_kind: String,
+    /// Respond mode: the text the request is about.
+    pub selected_text: String,
 }
 
 fn text(fields: &Map<String, Value>, key: &str, max: usize) -> Option<String> {
@@ -64,7 +66,7 @@ impl Context {
         let app_id = text(fields, "app_id", usize::MAX)?;
         text(fields, "app_name", usize::MAX)?;
         text(fields, "text_before", 2000)?;
-        text(fields, "selected_text", 8000)?;
+        let selected_text = text(fields, "selected_text", 8000)?;
         let host = text(fields, "url_host", usize::MAX)?;
         if host
             .chars()
@@ -84,7 +86,11 @@ impl Context {
                 })?
                 .to_owned(),
         };
-        Some(Self { app_id, field_kind })
+        Some(Self {
+            app_id,
+            field_kind,
+            selected_text,
+        })
     }
 
     /// The field kind, else the app's kind in Python's apps.json, else
@@ -162,6 +168,21 @@ pub fn valid_history(given: Option<&Value>) -> bool {
                 })
             })
     })
+}
+
+/// The turns of a history `valid_history` accepted.
+pub fn history(given: Option<&Value>) -> Vec<crate::respond::Turn> {
+    given
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|turn| {
+            Some(crate::respond::Turn {
+                user: turn["role"] == "user",
+                content: turn["content"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// Python's language pattern: `^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*$`.

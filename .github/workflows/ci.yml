@@ -213,8 +213,8 @@ jobs:
             echo "factory=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The app's sources, tests and package, and this workflow; not its README.
-          changed="$(git diff --name-only "$base" HEAD -- apps/macos .github/workflows/ci.yml ':(exclude,glob)apps/macos/**/*.md')"
+          # The app's sources, tests and package, the Rust host it bundles (#318), and this workflow; not their READMEs.
+          changed="$(git diff --name-only "$base" HEAD -- apps/macos host/macos-rust .github/workflows/ci.yml ':(exclude,glob)apps/macos/**/*.md' ':(exclude,glob)host/macos-rust/**/*.md')"
           if [[ -n "$changed" ]]; then
             echo "$changed"
             echo "app=true" >> "$GITHUB_OUTPUT"
@@ -275,3 +275,17 @@ jobs:
         run: swift build
       - name: Test
         run: swift test
+      - name: Set up stable Rust
+        run: |
+          # The runner image has rustup on PATH, outside ~/.cargo/bin; install it only where it is missing.
+          rustup=$(command -v rustup || true)
+          if [ -z "$rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            rustup="$HOME/.cargo/bin/rustup"
+          fi
+          "$rustup" toolchain install stable --profile minimal --no-self-update
+      - name: Bundle the Rust host as the release build does (#318)
+        run: |
+          mkdir -p "$RUNNER_TEMP/OpenVoice.app/Contents/Resources"
+          ./scripts/bundle-rust-host.sh "$RUNNER_TEMP/OpenVoice.app"

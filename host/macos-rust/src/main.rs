@@ -16,9 +16,13 @@ mod dictate;
 mod dictionary;
 mod jobs;
 mod listen;
+mod mcp;
 mod polish;
 mod replacements;
+mod respond;
 mod summary;
+mod text;
+mod tools;
 mod translate;
 mod worker;
 
@@ -97,12 +101,30 @@ async fn main() -> io::Result<()> {
     if let Some(worker) = &worker {
         worker.warm_all();
     }
+    respond::install(respond_tools().await?);
     listen::silero::load();
     let jobs = jobs(worker.as_ref())?;
     let listener = TcpListener::bind(addr).await?;
     let local = listener.local_addr()?;
     eprintln!("Experimental OpenVoice host listening on {local}");
     axum::serve(listener, app(local.port(), token, worker, jobs)).await
+}
+
+// As Python: OPENVOICE_TOOLS=1 turns the web lookups on, and OPENVOICE_MCP
+// names the MCP servers' file.
+async fn respond_tools() -> io::Result<respond::Tools> {
+    let web = if setting("OPENVOICE_TOOLS", "")? == "1" {
+        Some(tools::client()?)
+    } else {
+        None
+    };
+    let path = setting("OPENVOICE_MCP", "")?;
+    let mcp = if path.is_empty() {
+        mcp::Mcp::default()
+    } else {
+        mcp::Mcp::start(std::path::Path::new(&path)).await
+    };
+    Ok(respond::Tools { web, mcp })
 }
 
 // Only `OPENVOICE_JOBS=1` turns jobs on, as in Python. Unlike Python, the
@@ -138,7 +160,14 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
         jobs.clone(),
         jobs,
     );
-    let dictate = dictate::Dictate::new(worker.clone());
+    // As Python's `slot()`: at most four HTTP requests run a model at once.
+    let slots = Arc::new(tokio::sync::Semaphore::new(4));
+    let dictate = dictate::Dictate::new(worker.clone(), slots.clone());
+    let (translate_text, summarize_text, respond_text) = (
+        text::Text::new(worker.clone(), slots.clone()),
+        text::Text::new(worker.clone(), slots.clone()),
+        text::Text::new(worker.clone(), slots),
+    );
     let health_worker = worker.clone();
     Router::new()
         .route(
@@ -151,6 +180,19 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
                 )
             }),
         )
+        .route(
+            "/v1/translate",
+            post(move |req: Request| translate_text.clone().translate(req)),
+        )
+        .route(
+            "/v1/summarize",
+            post(move |req: Request| summarize_text.clone().summarize(req)),
+        )
+        .route(
+            "/v1/respond",
+            post(move |req: Request| respond_text.clone().respond(req)),
+        )
+        .route("/v1/confirm", post(text::confirm))
         .route(
             "/v1/jobs",
             get(move || async move { list.list() })
@@ -215,6 +257,9 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
         if mt {
             modes.push("translate");
         }
+        if worker.has_chat() {
+            modes.push("respond");
+        }
         if worker.can_summarize() {
             modes.push("summarize");
         }
@@ -223,7 +268,8 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
             "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},
             "max_audio_seconds": worker.seconds(), "jobs": jobs.capabilities(),
             "speeds": if worker.has_fast() { json!(["accurate","fast"]) } else { json!(["accurate"]) },
-            "max_dictionary_terms": 500, "languages": ["auto", "en", "zh"]
+            "max_dictionary_terms": 500, "languages": ["auto", "en", "zh"],
+            "tools": respond::capabilities()
         });
         if mt {
             let codes: Vec<&str> = translate::LANGUAGES.iter().map(|(code, _)| *code).collect();

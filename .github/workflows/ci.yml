@@ -49,10 +49,11 @@ jobs:
         if: hashFiles('host/requirements.txt') != ''
         run: python -m pytest -q host .github/release/test_gate.py
 
+  # The Python host against the shared contract runner. Like the Rust host's job below, a failure fails the
+  # workflow (#318): both hosts must pass the same checks.
   experimental-python-contract:
     name: Experimental Python host contract (partial)
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 20
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -79,14 +80,10 @@ jobs:
         run: |
           echo "::notice::Skipping positive Silero speech only. The optional recording is outside the repository."
           cargo run --locked --manifest-path tests/contract/Cargo.toml -- --host-cmd 'python -m host.sessions'
-      - name: Report experimental contract failure
-        if: failure()
-        run: |
-          echo "::warning::Experimental Python host contract setup or checks failed. The workflow may still pass."
-          echo "**Experimental Python host contract (partial) failed.** See the failed step in this job. The workflow may still pass." >> "$GITHUB_STEP_SUMMARY"
 
-  # The experimental Rust macOS host (#265) against the same contract runner. Unlike the Python job above, a
-  # failure here fails the workflow. The host is portable Rust, so Ubuntu runs it; macOS minutes cost more.
+  # The experimental Rust macOS host (#265) against the same contract runner; a failure fails the workflow. The
+  # host is portable Rust, so Ubuntu runs it; macOS minutes cost more. The app job below runs the release build
+  # on macOS with real speech.
   rust-host-contract:
     name: Experimental Rust host contract (partial)
     runs-on: ubuntu-latest
@@ -289,3 +286,36 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/OpenVoice.app/Contents/Resources"
           ./scripts/bundle-rust-host.sh "$RUNNER_TEMP/OpenVoice.app"
+      # Real speech through Silero on this Mac (#318): the public-domain "hello" in tests/contract/README.md. No
+      # recording may be committed, so it is fetched from Wikimedia Commons, kept in the cache, and checked
+      # against its documented SHA-256; the runner checks the converted PCM's length and SHA-1.
+      - name: Restore the speech fixture
+        id: fixture
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/openvoice-contract/hello.ogg
+          key: contract-hello-ogg-ade8485f1cfd454e27ec1bb93cc0234d3187b2507230f72e96f46ac686e82972
+      - name: Fetch the speech fixture
+        if: steps.fixture.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/openvoice-contract
+          # Wikimedia's robot policy asks for a User-Agent naming the project.
+          curl --proto '=https' --tlsv1.2 -sSfL --retry 3 \
+            -A 'OpenVoice-CI/1.0 (https://github.com/ThinkFlowLab/OpenVoice)' \
+            -o ~/.cache/openvoice-contract/hello.ogg \
+            https://upload.wikimedia.org/wikipedia/commons/5/52/En-us-hello.ogg
+      - name: Convert the speech fixture to PCM
+        run: |
+          echo "ade8485f1cfd454e27ec1bb93cc0234d3187b2507230f72e96f46ac686e82972  $HOME/.cache/openvoice-contract/hello.ogg" | shasum -a 256 -c -
+          if ! command -v ffmpeg >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ffmpeg
+          fi
+          ffmpeg -nostdin -v error -i ~/.cache/openvoice-contract/hello.ogg -ac 1 -ar 16000 -f s16le "$RUNNER_TEMP/hello.pcm"
+      - name: Release Rust host contract with real speech (#318)
+        timeout-minutes: 10
+        working-directory: .
+        run: |
+          cargo build --locked --manifest-path tests/contract/Cargo.toml
+          tests/contract/target/debug/contract --host-cmd \
+            "'$RUNNER_TEMP/OpenVoice.app/Contents/Resources/rust-host/openvoice-host' --contract-asr --contract-polish --contract-mt --contract-summarize" \
+            --silero-pcm "$RUNNER_TEMP/hello.pcm"

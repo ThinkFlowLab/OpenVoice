@@ -68,3 +68,12 @@ The configuration window queries microphone access on foreground entry and offer
 a manual request through the public AbilityKit permission API. Granting access
 only updates permission state; it does not start audio or a Host session.
 See the [permission module and local checks](../../apps/harmonyos/README.md#microphone-permission).
+
+## HarmonyOS foreground audio
+
+The [capture module](../../apps/harmonyos/entry/src/main/ets/AudioCapture.ets)
+provides native 16 kHz mono PCM16 LE callbacks, serializes start/stop and releases
+resources on interruption, failure and shutdown. Its owner supplies permission,
+UI state and the eventual session consumer; no audio leaves the process here.
+See the [lifecycle contract and local checks](../../apps/harmonyos/README.md#foreground-pcm-capture).
+Background recording is separate from this foreground resource lifecycle.

@@ -122,10 +122,6 @@ final class StageEndpoints: ObservableObject {
         return parts.url
     }
 
-    nonisolated static func displayAddress(_ url: String) -> String? {
-        baseURL(url)?.absoluteString ?? check(url: url, hasKey: false)?.host
-    }
-
     nonisolated static func modelForSave(_ model: String, exactID: Data?) -> String {
         let trimmed = model.trimmingCharacters(in: .whitespaces)
         return !trimmed.isEmpty && exactID == Data(model.utf8) ? model : trimmed

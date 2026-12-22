@@ -3,16 +3,15 @@ import Testing
 @testable import OpenVoice
 
 struct ModelDiscoveryStateTests {
-    @Test func listsAutomaticallyWhenTheConnectionIsReadyAndReusesTheResult() {
+    @Test func aNewListNeedsARequestAndACompletedListDoesNot() {
         var discovery = ModelDiscoveryState()
-        #expect(discovery.request(connectionReady: false) == nil)
-        #expect(discovery.request(connectionReady: true) == discovery.id)
+        #expect(discovery.pendingRequest == discovery.id)
         discovery.finish(.success(["first"]), for: discovery.id)
-        #expect(discovery.request(connectionReady: true) == nil)
+        #expect(discovery.pendingRequest == nil)
         #expect(discovery.result == .success(["first"]))
 
         discovery = ModelDiscoveryState()
-        #expect(discovery.request(connectionReady: true) == discovery.id)
+        #expect(discovery.pendingRequest == discovery.id)
     }
 
     @Test func aConnectionEditOrRefreshRejectsEarlierResults() {
@@ -52,7 +51,7 @@ struct ModelDiscoveryStateTests {
         var discovery = ModelDiscoveryState()
         discovery.finish(.failure(failure), for: discovery.id)
         #expect(discovery.result == .failure(failure))
-        #expect(discovery.request(connectionReady: true) == nil)
+        #expect(discovery.pendingRequest == nil)
         #expect(StageEndpoints.modelForSave(draft.model, exactID: nil) == "known/model")
     }
 

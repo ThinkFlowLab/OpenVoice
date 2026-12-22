@@ -3,11 +3,12 @@ import Testing
 @testable import OpenVoice
 
 struct StageEndpointsTests {
-    @Test func displayAddressOmitsCredentialsFromLegacyURLs() {
+    @Test @MainActor func serverSummaryOmitsCredentialsFromLegacyURLs() {
         let legacy = "https://fixture:fixture-only@api.example.com/api?token=fixture-only#draft"
-        #expect(StageEndpoints.displayAddress(legacy) == "api.example.com")
-        #expect(StageEndpoints.displayAddress("broken fixture-only") == nil)
-        #expect(StageEndpoints.displayAddress("https://api.example.com/api/v1/") == "https://api.example.com/api")
+        let models = ModelsView()
+        #expect(models.serverLabel(legacy, "model") == "api.example.com · model")
+        #expect(!models.serverLabel("broken fixture-only", "model").contains("fixture-only"))
+        #expect(models.serverLabel("https://api.example.com/api/v1/", "model") == "https://api.example.com/api · model")
     }
 
     @Test(arguments: [

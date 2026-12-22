@@ -114,14 +114,7 @@ fn span(ws: &mut Socket, n: u64, from: u64, to: u64) -> Check {
     Ok(())
 }
 
-fn result(
-    ws: &mut Socket,
-    n: u64,
-    mode: &str,
-    raw: &str,
-    text: &str,
-    warning: Option<&str>,
-) -> Check {
+fn result(ws: &mut Socket, n: u64, mode: &str, raw: &str, text: &str, warnings: &[&str]) -> Check {
     if !raw.is_empty() {
         let transcript = event(ws, "transcript", n)?;
         if transcript["raw"] != raw || transcript["language"] != "en" {
@@ -133,7 +126,7 @@ fn result(
     if r["mode"] != mode
         || r["raw"] != raw
         || r["text"] != text
-        || r["warnings"] != json!(warning.as_slice())
+        || r["warnings"] != json!(warnings)
         || (!raw.is_empty() && r["language"] != "en")
         || !nonempty(&r["request_id"])
         || !r["models"].is_object()
@@ -151,14 +144,14 @@ const SUMMARY: &str = "Delivery moves to Friday. Sam will call the client on Mon
 
 fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
     use Reply::*;
-    for (label, opts, raw, reply, text, warning) in [
+    for (label, opts, raw, reply, text, warnings) in [
         (
             "replacement",
             json!({"mode":"transcribe","replacements":[{"say":"BTW","write":"by the way"}]}),
             "say btw btwx",
             None,
             "say by the way btwx",
-            None,
+            &[] as &[&str],
         ),
         (
             "default polish",
@@ -166,7 +159,7 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             FILLER,
             Some(Text("Hi there.")),
             "Hi there.",
-            None,
+            &[],
         ),
         (
             "clean",
@@ -174,7 +167,7 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             CLEAN,
             None,
             CLEAN,
-            Some("polish_not_needed"),
+            &["polish_not_needed"],
         ),
         (
             "polish fallback",
@@ -182,7 +175,7 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             FILLER,
             Some(Fail),
             FILLER,
-            Some("polish_failed"),
+            &["polish_failed"],
         ),
         (
             "translation",
@@ -190,7 +183,7 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             CLEAN,
             Some(Text("À trois heures.")),
             "À trois heures.",
-            None,
+            &[],
         ),
         (
             "translation fallback",
@@ -198,7 +191,7 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             CLEAN,
             Some(Fail),
             CLEAN,
-            Some("translate_failed"),
+            &["translate_failed"],
         ),
         (
             "summary",
@@ -206,7 +199,7 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             LONG,
             Some(Text(SUMMARY)),
             SUMMARY,
-            None,
+            &[],
         ),
         (
             "short summary",
@@ -214,7 +207,7 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             CLEAN,
             None,
             CLEAN,
-            Some("summary_not_needed"),
+            &["summary_not_needed"],
         ),
         (
             "summary fallback",
@@ -222,7 +215,49 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             LONG,
             Some(Fail),
             &LONG[4..],
-            Some("summarize_failed"),
+            &["summarize_failed"],
+        ),
+        // As Python: a cough or a sound written as words goes before any
+        // mode; the transcript and `raw` keep what was heard.
+        (
+            "cough in a transcript",
+            json!({"mode":"transcribe"}),
+            "Cough. Book a room.",
+            None,
+            "Book a room.",
+            &["noise_removed"],
+        ),
+        (
+            "cough before polish",
+            json!({}),
+            "Cough. um hi there",
+            Some(Text("Hi there.")),
+            "Hi there.",
+            &["noise_removed"],
+        ),
+        (
+            "only a cough",
+            json!({"mode":"polish"}),
+            "Cough.",
+            None,
+            "",
+            &["noise_removed", "polish_skipped_empty"],
+        ),
+        (
+            "sound tag before translation",
+            json!({"mode":"translate","output_language":"fr"}),
+            "(coughs) See you at three.",
+            Some(Text("À trois heures.")),
+            "À trois heures.",
+            &["noise_removed"],
+        ),
+        (
+            "only hesitation",
+            json!({"mode":"summarize"}),
+            "Um, uh.",
+            None,
+            "",
+            &["noise_removed"],
         ),
     ] {
         asr.set(Speech(raw));
@@ -234,7 +269,7 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
         send(&mut ws, Message::binary(pcm(100)))?;
         stop(&mut ws)?;
         span(&mut ws, 1, 0, 2600)?;
-        result(&mut ws, 1, mode, raw, text, warning).map_err(|e| format!("{label}: {e}"))?;
+        result(&mut ws, 1, mode, raw, text, warnings).map_err(|e| format!("{label}: {e}"))?;
         done(&mut ws)?;
         if asr.calls() == 0 || (chat.calls() > 0) != reply.is_some() {
             return Err(format!(
@@ -342,7 +377,7 @@ pub fn model_exit(command: &str) -> Check {
     let restored = Stub::bind(ASR, port)?;
     restored.set(Reply::Speech(CLEAN));
     level_utterance(&mut ws, 2)?;
-    result(&mut ws, 2, "transcribe", CLEAN, CLEAN, None)?;
+    result(&mut ws, 2, "transcribe", CLEAN, CLEAN, &[])?;
     stop(&mut ws)?;
     done(&mut ws)?;
     if restored.calls() == 0 {
@@ -383,7 +418,7 @@ fn level(host: &Host, asr: &Stub) -> Check {
         if let Some(code) = error {
             check_error(&event(&mut ws, "error", n)?, code, Some(n))?;
         } else {
-            result(&mut ws, n, "transcribe", CLEAN, CLEAN, None)?;
+            result(&mut ws, n, "transcribe", CLEAN, CLEAN, &[])?;
         }
         if asr.calls() == 0 {
             return Err(format!("no ASR call for utterance {n}"));
@@ -408,7 +443,7 @@ fn audio(host: &Host, asr: &Stub) -> Check {
     send(&mut ws, Message::binary(vec![0; 3200]))?;
     stop(&mut ws)?;
     span(&mut ws, 1, 0, 100)?;
-    result(&mut ws, 1, "transcribe", "", "", None)?;
+    result(&mut ws, 1, "transcribe", "", "", &[])?;
     done(&mut ws)?;
     if asr.calls() != 0 {
         return Err("silence reached ASR".into());
@@ -420,7 +455,7 @@ fn audio(host: &Host, asr: &Stub) -> Check {
     stop(&mut ws)?;
     span(&mut ws, 1, 0, 20)?;
     let live = crate::privacy::LIVE;
-    result(&mut ws, 1, "transcribe", live, live, None)?;
+    result(&mut ws, 1, "transcribe", live, live, &[])?;
     done(&mut ws)?;
     if asr.calls() != 1 {
         return Err("missing short press recognition".into());
@@ -440,7 +475,7 @@ fn audio(host: &Host, asr: &Stub) -> Check {
     if b["start_ms"] != 0 || b["end_ms"] != 960 {
         return Err(format!("bad span: {b}"));
     }
-    result(&mut ws, 1, "transcribe", CLEAN, CLEAN, None)?;
+    result(&mut ws, 1, "transcribe", CLEAN, CLEAN, &[])?;
     done(&mut ws)?;
     println!("PASS Silero silence, push-to-talk silence, short press and live partial");
     Ok(())

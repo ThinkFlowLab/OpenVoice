@@ -618,7 +618,20 @@ final class HostSupervisor: ObservableObject {
     /// for Notes & tools, once no session is running.
     func applyHostImplementation() {
         rustHostFellBack = false
+        // A host that failed to start, or kept stopping, has no process to
+        // replace: the picked one starts now (#337 review).
+        if Self.startsPickedHost(state: states[.host], running: processes[.host] != nil || adopted[.host] != nil) {
+            exits[.host] = []
+            Task { await start(.host) }
+        }
         applyNotesAndTools()
+    }
+
+    /// Whether picking a host starts it at once: none of ours runs and the
+    /// last one failed. One starting, running elsewhere or off is left alone.
+    nonisolated static func startsPickedHost(state: State?, running: Bool) -> Bool {
+        guard !running, case .failed = state else { return false }
+        return true
     }
 
     private func applyNotesModel() {

@@ -60,6 +60,17 @@ struct HostSupervisorTests {
 
     /// Picking Rust again after the fallback retries it; picking the same
     /// host otherwise changes nothing (#327).
+    @Test func pickingAHostAfterOneFailedToStartStartsIt() {
+        // The Rust host could not be launched: no process, so picking Python
+        // must start it rather than wait for one to replace.
+        #expect(HostSupervisor.startsPickedHost(state: .failed("not executable"), running: false))
+        #expect(!HostSupervisor.startsPickedHost(state: .failed("not executable"), running: true))
+        #expect(!HostSupervisor.startsPickedHost(state: .starting, running: false))
+        #expect(!HostSupervisor.startsPickedHost(state: .external, running: false))
+        #expect(!HostSupervisor.startsPickedHost(state: .running, running: true))
+        #expect(!HostSupervisor.startsPickedHost(state: nil, running: false))
+    }
+
     @Test func pickingRustAgainAfterTheFallbackRetriesIt() {
         #expect(HostSupervisor.appliesChoice(.rust, was: .rust, fellBack: true))
         #expect(!HostSupervisor.appliesChoice(.rust, was: .rust, fellBack: false))

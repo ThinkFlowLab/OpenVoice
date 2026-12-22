@@ -152,7 +152,7 @@ pub async fn respond(worker: &Worker, request: &Ask, events: Option<&Events>) ->
         })
         .collect();
     let offered: HashSet<&String> = schemas.keys().collect();
-    let mut messages = messages(request, !actions.is_empty());
+    let mut messages = messages(request, !actions.is_empty()).await;
     let mut calls = Vec::new();
     let failed = |calls| Answer { text: None, calls };
     for turn in 0..TURNS {
@@ -374,19 +374,23 @@ pub fn tidy(answer: &str) -> String {
     }
 }
 
-/// Today's date as Python's `%A %d %B %Y`, in this Mac's time zone.
-fn today() -> Option<String> {
-    let out = std::process::Command::new("/bin/date")
+/// Today's date as Python's `%A %d %B %Y`, in this Mac's time zone. Not
+/// waited for on the runtime thread: the host has only that one, and every
+/// session would stop while `date` runs.
+async fn today() -> Option<String> {
+    let out = tokio::process::Command::new("/bin/date")
         .arg("+%A %d %B %Y")
         .env("LC_ALL", "C")
+        .kill_on_drop(true)
         .output()
+        .await
         .ok()?;
     let date = String::from_utf8(out.stdout).ok()?.trim().to_owned();
     (out.status.success() && !date.is_empty()).then_some(date)
 }
 
 /// Python's `prompts.respond`, without notes or speaker labels.
-pub fn messages(request: &Ask, actions: bool) -> Vec<Value> {
+pub async fn messages(request: &Ask, actions: bool) -> Vec<Value> {
     let mut system = RESPOND.to_owned();
     // The model has no clock, but a date in the prompt also broke its
     // arithmetic, so it is given only when the request or the conversation
@@ -395,7 +399,7 @@ pub fn messages(request: &Ask, actions: bool) -> Vec<Value> {
         || std::iter::once(request.raw.as_str())
             .chain(request.history.iter().map(|t| t.content.as_str()))
             .any(|t| DATED.is_match(t)))
-        && let Some(date) = today()
+        && let Some(date) = today().await
     {
         system += &format!(" Today is {date}.");
     }
@@ -590,8 +594,8 @@ mod tests {
         assert_eq!(text_call(r#"web_search("x")"#, &tools), None);
     }
 
-    #[test]
-    fn prompts_name_the_language_and_selection() {
+    #[tokio::test]
+    async fn prompts_name_the_language_and_selection() {
         let ask = Ask {
             raw: "shorten this".into(),
             history: vec![Turn {
@@ -601,7 +605,7 @@ mod tests {
             selected_text: "A long paragraph.".into(),
             output_language: Some("fr"),
         };
-        let m = messages(&ask, false);
+        let m = messages(&ask, false).await;
         assert_eq!(m.len(), 3);
         let system = m[0]["content"].as_str().unwrap();
         assert!(system.contains("Write the answer in French."));
@@ -618,7 +622,7 @@ mod tests {
             output_language: None,
         };
         assert!(
-            messages(&dated, false)[0]["content"]
+            messages(&dated, false).await[0]["content"]
                 .as_str()
                 .unwrap()
                 .contains("Today is")

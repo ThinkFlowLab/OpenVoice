@@ -612,7 +612,8 @@ fn worker_errors_are_retryable_and_scoped_to_utterance() {
             Oversized => reply(
                 stream,
                 200,
-                &json!({"text":"x".repeat(16385),"language":"en"}).to_string(),
+                // Over the worker's 4 MiB reply limit.
+                &json!({"text":"x".repeat(4 << 20),"language":"en"}).to_string(),
             ),
             Stall => (), // Keep the connection open past the worker deadline.
             Redirect => write!(
@@ -1011,6 +1012,12 @@ fn default_and_explicit_polish_keep_raw_and_skip_clean_text() {
     reply(p.pending(raw), 200, &completion("明天见。", "stop"));
     polished(ws, raw, "明天见。", None, true);
     p.no_extra_calls();
+    // A reply over the old 16 KiB limit is read: Python reads any size.
+    let ws = p.session(raw, true);
+    let padded = format!("{}{}", " ".repeat(20_000), completion("明天见。", "stop"));
+    reply(p.pending(raw), 200, &padded);
+    polished(ws, raw, "明天见。", None, true);
+    p.no_extra_calls();
     for (raw, warning) in [
         ("See you at three.", "polish_not_needed"),
         ("The umbrella is here.", "polish_not_needed"),
@@ -1038,7 +1045,7 @@ fn polish_rejects_incomplete_or_unsafe_edits() {
         ("um hi there", r#"{"choices":[]}"#.into()),
         (
             "um hi there",
-            format!("{}{}", " ".repeat(16384), completion("Hi there.", "stop")),
+            format!("{}{}", " ".repeat(4 << 20), completion("Hi there.", "stop")),
         ),
     ] {
         let ws = p.session(raw, true);

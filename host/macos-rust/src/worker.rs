@@ -78,9 +78,13 @@ const ASR_FAST_URL: &str = "http://127.0.0.1:8103";
 const ASR_FAST_MODEL: &str = "Qwen3-ASR-1.7B-4bit";
 /// A chat request's size limit before the dictionary's terms are added.
 const CHAT_BODY: usize = 8192;
-/// A model list's size limit (`/v1/health`). Cloud lists are large:
-/// OpenRouter's was 977 KB in December 2026.
+/// A model list's size limit (`/v1/health`, and the context lookups).
+/// Cloud lists are large: OpenRouter's was 977 KB in December 2026.
 const MODEL_LIST: usize = 16 << 20;
+/// A recognition's or completion's size limit. Python reads any size. Four
+/// hours of Chinese is about 430 KB even with every character escaped as
+/// `\uXXXX`, and a cloud reasoning model adds its reasoning to the reply.
+const REPLY: usize = 4 << 20;
 
 /// One stage as the Python host reads it (host/router): its server's base
 /// URL (without `/v1`), model and API key.
@@ -602,7 +606,11 @@ impl Worker {
             Some(endpoint) if fast => endpoint,
             _ => &self.endpoint,
         };
-        let data = response_json(self.post(endpoint).multipart(form.part("file", file))).await?;
+        let data = response_json(
+            self.post(endpoint).multipart(form.part("file", file)),
+            REPLY,
+        )
+        .await?;
         let mut text = data["text"].as_str().ok_or(FAILED)?;
         // As Python: real servers (llama-server, vLLM) send no `language`.
         // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
@@ -651,6 +659,7 @@ impl Worker {
         let Ok(data) = response_json(
             self.get(&format!("{base}/models"))
                 .timeout(Duration::from_secs(1)),
+            MODEL_LIST,
         )
         .await
         else {
@@ -735,7 +744,7 @@ impl Worker {
         let request = self
             .get(&format!("{base}/models"))
             .timeout(Duration::from_secs(3));
-        let Ok(data) = response_json(request).await else {
+        let Ok(data) = response_json(request, MODEL_LIST).await else {
             return wanted;
         };
         let Some(rows) = data["data"].as_array() else {
@@ -851,11 +860,14 @@ impl Worker {
             .post(endpoint)
             .header("Content-Type", "application/json")
             .body(body);
-        response_json(request).await.ok()
+        response_json(request, REPLY).await.ok()
     }
 }
 
-async fn response_json(request: reqwest::RequestBuilder) -> Result<Value, &'static str> {
+async fn response_json(
+    request: reqwest::RequestBuilder,
+    limit: usize,
+) -> Result<Value, &'static str> {
     let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
     match response.status().as_u16() {
         200 => (),
@@ -864,7 +876,7 @@ async fn response_json(request: reqwest::RequestBuilder) -> Result<Value, &'stat
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
-        if body.len() + chunk.len() > 16384 {
+        if body.len() + chunk.len() > limit {
             return Err(FAILED);
         }
         body.extend_from_slice(&chunk);

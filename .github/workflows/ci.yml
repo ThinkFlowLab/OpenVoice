@@ -210,8 +210,9 @@ jobs:
             echo "factory=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The app's sources, tests and package, the Rust host it bundles (#318), and this workflow; not their READMEs.
-          changed="$(git diff --name-only "$base" HEAD -- apps/macos host/macos-rust .github/workflows/ci.yml ':(exclude,glob)apps/macos/**/*.md' ':(exclude,glob)host/macos-rust/**/*.md')"
+          # The app's sources, tests and package, the Rust host it bundles (#318), the contract runner the app job
+          # runs against that host with real speech, and this workflow; not their READMEs.
+          changed="$(git diff --name-only "$base" HEAD -- apps/macos host/macos-rust tests/contract .github/workflows/ci.yml ':(exclude,glob)apps/macos/**/*.md' ':(exclude,glob)host/macos-rust/**/*.md' ':(exclude,glob)tests/contract/**/*.md')"
           if [[ -n "$changed" ]]; then
             echo "$changed"
             echo "app=true" >> "$GITHUB_OUTPUT"

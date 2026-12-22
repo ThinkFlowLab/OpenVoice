@@ -405,11 +405,14 @@ fn max_tokens_is_capped_at_the_models_context() {
     let raw = "See you at three.";
     let ws = t.recognize(raw, "en", input());
     let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
-    reply(
-        stream,
-        200,
-        r#"{"data":[{"id":"other","max_model_len":8},{"id":"experimental-mt-stub","max_model_len":40}]}"#,
-    );
+    // A cloud-sized list, over the old 16 KiB limit, the model last.
+    let mut rows: Vec<Value> = (0..400)
+        .map(|i| json!({"id": format!("cloud/other-model-{i:04}"), "max_model_len": 8}))
+        .collect();
+    rows.push(json!({"id": "experimental-mt-stub", "max_model_len": 40}));
+    let list = json!({ "data": rows }).to_string();
+    assert!(list.len() > 16 << 10);
+    reply(stream, 200, &list);
     let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["max_tokens"], 40);

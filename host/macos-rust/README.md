@@ -183,7 +183,7 @@ llama-server send none. When present and not null it must be a string of
 1–32 bytes; anything else gives `asr_failed`. Without it, a Qwen3-ASR prefix
 `language English<asr_text>` or `language Chinese<asr_text>` gives `en` or
 `zh` and is removed, and otherwise the language is `auto`. The response
-body limit is 16 KiB. Model requests time out after 60 seconds, as in
+body limit is 4 MiB. Model requests time out after 60 seconds, as in
 Python (`OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS`, 1–60,000, shortens it
 for tests). HTTP 503, disconnects,
 incomplete bodies and timeouts give `backend_unavailable`. Other non-200
@@ -414,14 +414,14 @@ are unimplemented.
    uses 600 and retries on the next eligible utterance. An invalid matching
    length outside unsigned integer values declines chat. Discovery has a
    one-second timeout (Python uses three), leaving time for chat within
-   the five-second WebSocket wait. Only HTTP 200 bodies up to 16 KiB are
-   parsed. There is no production model selection or input token budgeting.
+   the five-second WebSocket wait. Only HTTP 200 bodies up to 16 MiB are
+   parsed, as cloud model lists are large. There is no production model selection or input token budgeting.
 5. POST `/v1/chat/completions` on that same stub with the fixed model ID,
    temperature zero, the token cap, Python's system prompt for the form and
    the prepared user text. As in Python, Chinese with three or more English
    words names them to keep as spoken, and the dictionary's terms are to be
    spelled as written. No audio, expansions or MT call. Chat has an 8 KiB serialized
-   request cap, 16 KiB response cap and the 60-second worker timeout. Disconnect
+   request cap, 4 MiB response cap and the 60-second worker timeout. Disconnect
    cancels outstanding work. The first choice must have string content
    and a missing or literal `stop` finish reason. Worker or guard failure
    returns prepared text with `summarize_failed`.
@@ -492,10 +492,11 @@ heard. `result.raw` keeps the transcript either way.
 One POST to `/v1/chat/completions` with the MT model, temperature zero and
 Hy-MT2's single user prompt. `max_tokens` is twice the source's Unicode
 scalar count plus 64, capped at the model's `max_model_len`. As Python's
-`room`, the host reads that once from `GET /v1/models` (3 s timeout); a
+`room`, the host reads that once from `GET /v1/models` (3 s timeout, up
+to 16 MiB); a
 model missing from the list, or a failed lookup, leaves the limit uncapped,
 and only a successful lookup is remembered. The serialized request limit is
-8 KiB plus twice the source and terms, the response body limit 16 KiB and the
+8 KiB plus twice the source and terms, the response body limit 4 MiB and the
 worker timeout 60 seconds. Disconnect cancels the pending response.
 
 As in Python, the reply must be HTTP 200 JSON whose first choice finished
@@ -524,7 +525,7 @@ any change there.
   language as the system message; the settings (style, dictionary, context,
   as the request set them) and the transcript as the user's JSON envelope,
   written as Python's `json.dumps` writes it. The request may be up to
-  2 MiB; the reply up to 16 KiB, within 60 seconds. Disconnect cancels it.
+  2 MiB; the reply up to 4 MiB, within 60 seconds. Disconnect cancels it.
 - The edit must finish with `stop` and pass Python's guard: a
   self-correction may only delete words, a question must stay the same
   question, and any other edit must keep 70% of the words (difflib's

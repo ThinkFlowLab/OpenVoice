@@ -145,6 +145,8 @@ pub(crate) async fn read_form(
 
 /// The `audio` part and the parsed `options` of a multipart body.
 fn split_form(body: &Bytes, boundary: &str) -> Result<(Option<Bytes>, Option<Value>), Response> {
+    #[cfg(test)]
+    tests::parse_gate(boundary);
     let parts = parts(body, boundary).ok_or_else(|| bad("Malformed multipart body."))?;
     let mut audio = None;
     let mut given = None;
@@ -295,6 +297,56 @@ fn pcm(wav: &[u8]) -> Option<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, mpsc};
+
+    // A parse with this boundary waits until the test releases it (#316).
+    static GATE: Mutex<Option<(&str, mpsc::Receiver<()>)>> = Mutex::new(None);
+
+    pub(super) fn parse_gate(boundary: &str) {
+        let mut gate = GATE.lock().unwrap();
+        if gate.as_ref().is_some_and(|(b, _)| *b == boundary) {
+            let (_, release) = gate.take().unwrap();
+            drop(gate);
+            release
+                .recv_timeout(Duration::from_secs(5))
+                .expect("nothing else ran on the runtime thread while the form was parsed");
+        }
+    }
+
+    // #316, deterministically: the form is split off the runtime thread.
+    // The split waits for a task that only the runtime thread can run; split
+    // on that thread, it would wait in vain and the test would fail after
+    // 5 s, however fast the machine.
+    #[test]
+    fn a_form_is_parsed_off_the_runtime_thread() {
+        const BOUNDARY: &str = "gate-316";
+        let (release, gate) = mpsc::channel();
+        *GATE.lock().unwrap() = Some((BOUNDARY, gate));
+        let body = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"options\"\r\n\r\n{{}}\r\n--{BOUNDARY}--\r\n"
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (audio, given) = runtime
+            .block_on(async move {
+                let req = Request::builder()
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={BOUNDARY}"),
+                    )
+                    .body(axum::body::Body::from(body))
+                    .unwrap();
+                let parse = tokio::spawn(read_form(req, 0, Duration::from_secs(5)));
+                // Runs only while the runtime thread is free.
+                tokio::spawn(async move { release.send(()).unwrap() });
+                parse.await.unwrap()
+            })
+            .unwrap_or_else(|_| panic!("the form was refused"));
+        assert!(audio.is_none());
+        assert_eq!(given, Some(serde_json::json!({})));
+    }
 
     fn wav(pcm: &[u8], format: [u8; 16]) -> Vec<u8> {
         let mut out = b"RIFF\0\0\0\0WAVE".to_vec();

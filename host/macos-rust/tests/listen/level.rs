@@ -313,7 +313,7 @@ fn saturated_stop_disconnect_and_invalid_input_release_session() {
 }
 
 #[test]
-fn expansion_overflow_during_saturated_stop() {
+fn long_expansion_during_saturated_stop() {
     let host = Host::launch(false, true);
     let _held: Vec<_> = (0..3).map(|_| host.ready()).collect();
     let mut msg = start();
@@ -331,7 +331,9 @@ fn expansion_overflow_during_saturated_stop() {
         utterance(&mut ws, "transcript", 2),
         json!({"type":"transcript","utterance":2,"raw":raw.trim(),"language":"en"})
     );
-    expansion_error(&mut ws, 2);
+    // As Python: the whole expansion, about 34 KiB.
+    let text = &utterance(&mut ws, "final", 2)["result"]["text"];
+    assert_eq!(text, &json!(vec!["by the way".repeat(200); 17].join(" ")));
     for n in 3..=10 {
         let raw = n.to_string();
         reply(

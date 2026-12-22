@@ -659,7 +659,7 @@ impl<'a> Session<'a> {
         // with the shortcuts; a cough alone sends nothing.
         let Some(text) = text
             .map(|raw| noise::without_noise(&raw))
-            .and_then(|raw| config.options.replacements.apply(&raw))
+            .map(|raw| config.options.replacements.apply(&raw))
         else {
             return Ok(());
         };
@@ -688,12 +688,9 @@ impl<'a> Session<'a> {
             return Ok(());
         };
         // As Python, which reads the answer as a transcription: without
-        // coughs, then with the shortcuts. Past the expansion limit, which
-        // only this host has, the action keeps waiting.
+        // coughs, then with the shortcuts.
         let heard = noise::without_noise(&heard.unwrap_or_default());
-        let Some(heard) = config.options.replacements.apply(&heard) else {
-            return Ok(());
-        };
+        let heard = config.options.replacements.apply(&heard);
         let heard = heard.as_str();
         if heard.is_empty() {
             return Ok(());
@@ -894,16 +891,6 @@ impl<'a> Session<'a> {
 
 // A valid rule can exceed this host's limit for just one utterance.
 // Only a failed send should interrupt the queue drain.
-async fn expansion_error(ws: &mut WebSocket, n: usize) -> Result<()> {
-    event(
-        ws,
-        json!({"type":"error","utterance":n,"error":{
-            "code":UNSUPPORTED,"message":"Replacement output exceeds 32 KiB.","retryable":false
-        }}),
-    )
-    .await
-}
-
 /// Where a session's recognition is waited for and its transcript sent.
 pub(crate) enum Waiter<'s, 'a> {
     /// A /v1/listen session keeps capturing while requests run.
@@ -967,7 +954,6 @@ impl Waiter<'_, '_> {
 /// One utterance's failure, which never ends a session.
 pub(crate) enum Failure {
     Recognition(&'static str),
-    Expansion,
 }
 
 async fn recognize(
@@ -1009,7 +995,6 @@ async fn recognize(
         Ok(result) => json!({"type":"final","utterance":n,"result":result}),
         Err(Failure::Recognition(code)) => json!({"type":"error","utterance":n,
             "error":{"code":code,"message":"Recognition failed.","retryable":true}}),
-        Err(Failure::Expansion) => return expansion_error(session.ws, n).await,
     };
     event(session.ws, value).await
 }
@@ -1056,10 +1041,7 @@ pub(crate) async fn process(
         waiter.transcript(n, &heard, &language).await?;
     }
     let mut text = if options.mode == Mode::Transcribe {
-        let Some(expanded) = options.replacements.apply(raw) else {
-            return Ok(Err(Failure::Expansion));
-        };
-        expanded
+        options.replacements.apply(raw)
     } else {
         raw.to_owned()
     };
@@ -1095,10 +1077,7 @@ pub(crate) async fn process(
             }
         }
         // After clean-up, so the model never sees the expansion.
-        let Some(expanded) = options.replacements.apply(&text) else {
-            return Ok(Err(Failure::Expansion));
-        };
-        text = expanded;
+        text = options.replacements.apply(&text);
         "polish"
     } else if let Mode::Translate { clean_up, target } = options.mode {
         if !raw.is_empty() {
@@ -1125,9 +1104,7 @@ pub(crate) async fn process(
             }
             // The shortcuts next; what they wrote is kept as written, like a
             // dictionary term (an address must not be translated).
-            let Some(source) = options.replacements.apply(&source) else {
-                return Ok(Err(Failure::Expansion));
-            };
+            let source = options.replacements.apply(&source);
             let kept = options.replacements.kept(&source);
             let candidate = waiter
                 .wait(worker.translate(&source, target, &options.dictionary, &kept))
@@ -1158,10 +1135,7 @@ pub(crate) async fn process(
             } else {
                 warnings.push("summary_not_needed");
             }
-            let Some(expanded) = options.replacements.apply(&text) else {
-                return Ok(Err(Failure::Expansion));
-            };
-            text = expanded;
+            text = options.replacements.apply(&text);
         }
         "summarize"
     } else if options.mode == Mode::Respond {

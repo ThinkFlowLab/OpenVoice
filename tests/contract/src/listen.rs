@@ -158,6 +158,19 @@ fn modes(host: &Host, asr: &Stub, chat: &Stub) -> Check {
             &[] as &[&str],
         ),
         (
+            // As Python matches: a say of only spaces replaces nothing, and
+            // a hyphenated say or one with "ß" never finds its own text.
+            "replacement as Python matches it",
+            json!({"mode":"transcribe","replacements":[
+                {"say":"  ","write":"x"},{"say":"e-mail","write":"email"},
+                {"say":"Straße","write":"Main Street"},{"say":"my email","write":"sam@example.com"},
+                {"say":"open voice","write":"OpenVoice"}]}),
+            "My-email, e-mail and Straße. Open voice",
+            None,
+            "sam@example.com, e-mail and Straße. OpenVoice",
+            &[],
+        ),
+        (
             "default polish",
             json!({}),
             FILLER,

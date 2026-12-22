@@ -427,9 +427,7 @@ below are checked against the Python functions themselves
    and Chinese numerals (`一千五`). The form is not checked. Like Python's,
    this guard knows only its own scales: "3 trillion" for "three" passes.
    Otherwise the text is returned with `summarize_failed`.
-7. Apply replacements once after short, successful or failed summaries,
-   using the transcribe limits below. Excess expansion fails after
-   transcript and before final.
+7. Apply replacements once after short, successful or failed summaries.
 
 ## Translation
 
@@ -554,30 +552,35 @@ Add `replacements` to the explicit transcribe options, for example
 
 For `say btw btwx`, the transcript and final raw value stay unchanged.
 Only final text becomes `say by the way btwx`. Matching runs once on the
-recognition result after [noise removal](#noise-removal). Longer normalized keys take precedence at
-the same position, with the first declaration winning ties. Whitespace
-in a key matches runs of whitespace or ASCII hyphens. Other characters
-are literal. Letters, digits and underscores prevent partial word matches.
-Keys containing kana, Han or Hangul in the Python baseline's CJK ranges
-can match inside text. An uppercase initial capitalizes the first letter
-of a lowercase expansion containing a space. Single tokens retain their
-specified spelling.
+recognition result after [noise removal](#noise-removal), as Python's
+`prompts.replaced`:
+
+- Each `say`, its spaces joined and casefolded (`str.casefold`), is a
+  key. The first entry for a key wins; a `say` of only spaces is valid and
+  replaces nothing.
+- Keys are tried longest first, each at every position in turn. Spaces in
+  a key match runs of spaces or hyphens (`[\s-]+`).
+- Letters match in any case as Python's `re.I` does, from Python 3.12's
+  own tables (`src/sre_case.rs`, generated): "ı" and "İ" match "i", "ſ"
+  matches "s".
+- A key matches only whole words, where a letter, digit or underscore
+  ends a word, unless it has kana, Han or Hangul.
+- What a match writes is looked up again by the matched text, its spaces
+  and hyphens made one space and casefolded. Where that finds no key, the
+  text stays as heard, as in Python: a `say` with a hyphen ("e-mail") or a
+  "ß" ("Straße", casefolded to "strasse") never replaces its own text.
+- At a capital, a lowercase write with a space starts with a capital
+  ("Btw" -> "By the way"); a single token never does.
+- What replacements write has no size limit, as in Python.
+
+`tests/fixtures/replacement_parity.py` writes these tables and over 4,000
+cases from Python's function, which the unit tests check.
 
 The list accepts up to 500 entries within the existing **4 KiB start
 message limit**, so many tables will reach the byte limit first. Each
-entry must contain exactly two strings, a nonblank `say` of 1–100 Unicode
+entry must contain exactly two strings, a `say` of 1–100 Unicode
 characters and a `write` of 1–2000. Invalid entries reject the whole start
-with `bad_request`. Transcribe and summarize allow up to 32 KiB of expanded
-UTF-8 text. Above that limit the host sends the raw `transcript` followed
-by a nonretryable `unsupported_option` error for that utterance, with no
-`final`. Other queued utterances continue in order. After stop the host
-drains the queue, sends `done` and closes with 1000. The limit and error
-mapping are prototype choices. The shared reference specifies neither
-a replacement output cap nor a code for overflow.
-
-The matcher uses per-character Unicode lowercase comparisons. It does
-not implement Python's complete case folding and regular expression
-behavior. Use spaces in spoken keys to match hyphenated phrases.
+with `bad_request`.
 
 ## POST /v1/translate and POST /v1/summarize
 
@@ -622,7 +625,7 @@ mode (polish) fails with `400 unsupported_option`.
   is read, so clients can read them.
 - ASR HTTP 503, disconnects, incomplete bodies and timeouts give `503
   backend_unavailable`. Other ASR failures give `502 asr_failed`. Both are
-  retryable. Replacement output over 32 KiB gives `400 unsupported_option`.
+  retryable.
 - Four requests can run at once, separately from listening sessions. A
   fifth gets `429 rate_limited` with `Retry-After: 1`. Other methods get
   `405`. Access checks are the same as for every route.
@@ -708,8 +711,7 @@ Notes (`OPENVOICE_NOTES`, `/v1/notes/*`, learned terms), speaker labels,
 speech output (`/v1/speak`), utterance backpressure (Python pauses reading
 at four queued utterances; this host refuses the ninth), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,
-`clean_up`), replacement matching as Python's (case folding, hyphenated
-keys) without this host's 32 KiB expansion limit, respond's prompt capped
+`clean_up`), respond's prompt capped
 at the model's context, dictate streaming (`?stream=1`), result caching by
 `request_id`, compressed audio and browser CORS support. Jobs persist only
 their own folder. Unsupported requests have no success stubs. Passing these

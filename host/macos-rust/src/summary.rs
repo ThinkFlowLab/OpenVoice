@@ -2,7 +2,7 @@
 // without hesitations, the request, the tidied answer and the guard that
 // keeps it. Checked against the Python functions themselves
 // (tests/fixtures/summary-parity.json).
-mod numbers;
+pub(crate) mod numbers;
 mod preprocess;
 pub use preprocess::prepare;
 pub(crate) use preprocess::unfill;

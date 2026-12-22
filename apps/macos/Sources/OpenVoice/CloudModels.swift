@@ -7,6 +7,8 @@ enum CloudModels {
         case invalidResponse, emptyList, redirected, server(Int), cancelled
     }
 
+    private static let maximumResponseBytes = 4 * 1024 * 1024
+
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -23,10 +25,31 @@ enum CloudModels {
         var request = URLRequest(url: base.appending(path: "v1/models"), timeoutInterval: 8)
         if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
 
-        let data: Data
-        let response: URLResponse
+        var data = Data()
         do {
-            (data, response) = try await session.data(for: request, delegate: RejectRedirects())
+            let (bytes, response) = try await session.bytes(for: request, delegate: RejectRedirects())
+            let task = bytes.task
+            defer { task.cancel() }
+            guard !Task.isCancelled else { throw Failure.cancelled }
+            guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
+            switch http.statusCode {
+            case 200...299: break
+            case 300...399: throw Failure.redirected
+            case 401, 403: throw Failure.authentication
+            case 404, 405, 501: throw Failure.unsupported
+            case 429: throw Failure.rateLimited
+            default: throw Failure.server(http.statusCode)
+            }
+            try await withTaskCancellationHandler {
+                for try await byte in bytes {
+                    guard data.count < maximumResponseBytes else { throw Failure.invalidResponse }
+                    data.append(byte)
+                }
+            } onCancel: {
+                task.cancel()
+            }
+        } catch let failure as Failure {
+            throw failure
         } catch {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 throw .cancelled
@@ -34,15 +57,6 @@ enum CloudModels {
             throw .network
         }
         guard !Task.isCancelled else { throw .cancelled }
-        guard let http = response as? HTTPURLResponse else { throw .invalidResponse }
-        switch http.statusCode {
-        case 200...299: break
-        case 300...399: throw .redirected
-        case 401, 403: throw .authentication
-        case 404, 405, 501: throw .unsupported
-        case 429: throw .rateLimited
-        default: throw .server(http.statusCode)
-        }
         guard let ids = try? decodeIDs(data) else { throw .invalidResponse }
         // Model IDs are opaque; Swift String equality folds canonically equivalent spellings.
         var seen: Set<Data> = []

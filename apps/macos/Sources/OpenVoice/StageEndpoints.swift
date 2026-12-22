@@ -111,7 +111,8 @@ final class StageEndpoints: ObservableObject {
               !path.lowercased().contains("%2f"),
               !decoded.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
               !["/chat/completions", "/audio/transcriptions", "/audio/translations", "/audio/speech",
-                "/images/generations", "/v1/completions", "/v1/responses", "/v1/embeddings", "/v1/models"]
+                "/images/generations", "/v1/completions", "/v1/responses", "/v1/embeddings", "/v1/models",
+                "/v1/audio/transcriptions/models", "/v1/embeddings/models", "/v1/audio/speech/models"]
                 .contains(where: { decoded.lowercased().hasSuffix($0) }) else { return nil }
 
         parts.scheme = scheme

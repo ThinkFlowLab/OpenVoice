@@ -23,6 +23,8 @@ struct StageEndpointsTests {
         "https://user:pass@api.example.com", "https://%FF@api.example.com",
         "https://api.example.com?", "https://api.example.com/?%FF", "https://api.example.com/#",
         "https://api.example.com/api/v1/chat/completions/", "https://api.example.com/v1/audio/transcriptions",
+        "https://openrouter.ai/api/v1/audio/transcriptions/models",
+        "https://api.example.com/v1/embeddings/models", "https://api.example.com/v1/audio/speech/models/",
         "https://api.example.com/v1/models", "https://api.example.com/v1/v1", "https://api.example.com/a b",
         "https://api.example.com/path/%2e%2e/v1", "https://api.example.com/path%2fother/v1",
     ])

@@ -183,11 +183,49 @@ struct SettingsView: View {
         }
     }
 
+    /// What the Rust host doesn't do yet: with Notes on, that changes the
+    /// answers, so it is said in orange. `canSwitch`: the Python host is
+    /// bundled too.
+    private func rustHostCaption(canSwitch: Bool) -> some View {
+        let notes = NotesAndTools.shared.notesActive
+        let missing = notes
+            ? tr("The Rust host has no Notes yet: answers won't use your notes.",
+                 "Rust host 暂不支持笔记：回答不会用到你的笔记。")
+            : tr("In this app the Rust host works the same, with the same models, except Notes.",
+                 "在这个 app 里，Rust host 用起来一样，模型也相同，只是暂不支持笔记。")
+        let advice = canSwitch
+            ? tr(" It is new: if something doesn't work, switch back to Python.", "它还是新的：如有问题，请切回 Python。")
+            : tr(" This build has only the Rust host.", "这个构建只有 Rust host。")
+        return Text(missing + advice)
+            .font(.caption)
+            .foregroundStyle(notes ? .orange : .secondary)
+    }
+
     @ViewBuilder private var host: some View {
-        if HostSupervisor.bundledHost == nil && supervisor.state == .off {
+        if !HostSupervisor.hasBundledHost && supervisor.state == .off {
             Text(tr("This build has no host inside: start one at \(AppSettings.hostURL.absoluteString)",
                     "这个构建没有内置 host：请在 \(AppSettings.hostURL.absoluteString) 启动一个"))
                 .foregroundStyle(.orange)
+        }
+        if HostSupervisor.canChooseHost {
+            Picker(tr("Run the host with", "Host 运行方式"), selection: $settings.hostImplementation) {
+                Text("Python").tag(HostImplementation.python)
+                Text(tr("Rust (experimental)", "Rust（实验性）")).tag(HostImplementation.rust)
+            }
+            if supervisor.rustHostFellBack {
+                HStack {
+                    Text(tr("The Rust host kept stopping, so the Python host runs instead.",
+                            "Rust host 反复退出，已改用 Python host。"))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Button(tr("Try Rust again", "再试 Rust")) { supervisor.applyHostImplementation() }
+                        .controlSize(.small)
+                }
+            } else if settings.hostImplementation == .rust {
+                rustHostCaption(canSwitch: true)
+            }
+        } else if HostSupervisor.bundledRustHost != nil {
+            rustHostCaption(canSwitch: false)
         }
         ForEach(HostSupervisor.Service.allCases) { service in
             if let (text, color) = describe(service, supervisor.states[service] ?? .off) {

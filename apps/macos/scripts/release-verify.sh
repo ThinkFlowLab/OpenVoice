@@ -42,6 +42,24 @@ PYTHONPATH="$APP/Contents/Resources/runtime/site-packages" "$HOST/python/bin/pyt
 from transformers.models import auto, qwen2, qwen3, qwen3_asr, whisper; import mlx_vlm, mlx_lm.models.qwen3" 2>/dev/null \
     || fail "the bundled runtime is missing a model's code"
 
+# The Rust host (#318), beside the Python one: built for Apple silicon, and it
+# starts. With no model servers configured it serves only discovery.
+RUST_HOST="$APP/Contents/Resources/rust-host/openvoice-host"
+[ -x "$RUST_HOST" ] || fail "no Rust host in the app"
+lipo -archs "$RUST_HOST" | grep -qw arm64 || fail "the Rust host is not built for arm64"
+RUST_LOG="$(mktemp)"
+env -i OPENVOICE_PORT=0 "$RUST_HOST" 2>"$RUST_LOG" >/dev/null &
+RUST_PID=$!
+for _ in $(seq 50); do
+    grep -q "listening on 127.0.0.1:" "$RUST_LOG" && break
+    sleep 0.1
+done
+STARTED="$(grep -c "listening on 127.0.0.1:" "$RUST_LOG" || true)"
+kill "$RUST_PID" 2>/dev/null || true
+wait "$RUST_PID" 2>/dev/null || true
+rm -f "$RUST_LOG"
+[ "$STARTED" = 1 ] || fail "the bundled Rust host doesn't start"
+
 codesign --verify --deep --strict "$APP" || fail "the signature is not valid"
 INFO="$(codesign -dvv "$APP" 2>&1)"
 grep -q "^Identifier=dev.openvoice.app$" <<<"$INFO" || fail "the signature's identifier is not dev.openvoice.app"

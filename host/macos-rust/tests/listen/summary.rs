@@ -432,6 +432,18 @@ fn redirect_timeout_and_disconnect_never_route_to_mt() {
     s.finish(ws, &heard, "en", &source, FAILED, true);
 }
 
+/// A `/v1/models` body of about 24 KiB, as a cloud server lists many
+/// models: 400 others with a small context, then `id` with `context`.
+fn model_list(id: &str, context: u64) -> String {
+    let mut rows: Vec<Value> = (0..400)
+        .map(|i| json!({"id": format!("cloud/other-model-{i:04}"), "max_model_len": 8}))
+        .collect();
+    rows.push(json!({"id": id, "max_model_len": context}));
+    let body = json!({ "data": rows }).to_string();
+    assert!(body.len() > 16 << 10);
+    body
+}
+
 #[test]
 fn context_lookup_retries_failure_and_caches_only_the_matching_model() {
     let s = Summary::launch();
@@ -439,9 +451,10 @@ fn context_lookup_retries_failure_and_caches_only_the_matching_model() {
     for (index, limit) in [600, 96, 96].into_iter().enumerate() {
         let ws = s.session(&source, "en", input());
         match index {
-            0 => s.models(503,"{}"),
-            1 => s.models(200,r#"{"data":[{"id":"other","max_model_len":8},{"id":"experimental-summary-stub","max_model_len":96}]}"#),
-            _=>()
+            0 => s.models(503, "{}"),
+            // A cloud-sized list, over the old 16 KiB limit, the model last.
+            1 => s.models(200, &model_list("experimental-summary-stub", 96)),
+            _ => (),
         }
         reply(
             s.chat(&source, false, limit),

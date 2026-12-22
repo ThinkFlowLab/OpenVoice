@@ -37,16 +37,40 @@ function harness() {
       return resource;
     }
   };
+  const context = { abilityInfo: { bundleName: 'dev.openvoice.pc' } }, taskEvents = [], callbacks = new Map();
+  const background = {
+    on(type, fn) { assert.equal(type, 'continuousTaskCancel'); callbacks.set(type, fn); },
+    off(type, fn) { assert.equal(callbacks.get(type), fn); callbacks.delete(type); },
+    async startBackgroundRunning(owner, modes, want) {
+      assert.equal(owner, context); assert.deepEqual(Array.from(modes), ['audioRecording']);
+      assert.equal(want, 'recording want');
+      assert.equal(resources.at(-1).state, state.running);
+      taskEvents.push('start'); return { continuousTaskId: 101 };
+    },
+    async stopBackgroundRunning(owner, taskId) { assert.equal(owner, context); assert.equal(taskId, 101); taskEvents.push('stop'); }
+  };
+  const wantAgent = {
+    OperationType: { START_ABILITY: 0 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 },
+    async getWantAgent(options) {
+      assert.deepEqual(JSON.parse(JSON.stringify(options)), {
+        wants: [{ bundleName: 'dev.openvoice.pc', abilityName: 'BootstrapAbility' }],
+        actionType: 0, requestCode: 1, actionFlags: [1]
+      });
+      return 'recording want';
+    }
+  };
   const module = { exports: {} };
   vm.runInNewContext(`(function(require, module, exports) { ${js}\n})`, { Error })(name => {
+    if (name === '@kit.AbilityKit') return { wantAgent };
+    if (name === '@kit.BackgroundTasksKit') return { backgroundTaskManager: background };
     assert.equal(name, '@kit.AudioKit'); return { audio: api };
   }, module, module.exports);
-  return { capture: module.exports.audioCapture, api, resources, state };
+  return { capture: module.exports.audioCapture, api, resources, state, context, background, callbacks, taskEvents };
 }
 
 test('coalesced starts own one capturer; PCM delivery, duplicate stop and repeated capture preserve ownership', async () => {
   const h = harness(), buffers = [];
-  await Promise.all([h.capture.start(buffer => buffers.push(buffer)), h.capture.start(() => assert.fail('duplicate callback'))]);
+  await Promise.all([h.capture.start(h.context, buffer => buffers.push(buffer)), h.capture.start(h.context, () => assert.fail('duplicate callback'))]);
   assert.equal(h.resources.length, 1);
   const first = h.resources[0], buffer = new ArrayBuffer(32);
   first.listeners.get('readData')(buffer);
@@ -54,7 +78,7 @@ test('coalesced starts own one capturer; PCM delivery, duplicate stop and repeat
   assert.equal(h.capture.isRecording, true);
   await Promise.all([h.capture.stop(), h.capture.stop()]);
   assert.equal(first.stops, 1); assert.equal(first.releases, 1); assert.equal(first.listeners.size, 0);
-  await h.capture.start(() => {});
+  await h.capture.start(h.context, () => {});
   await h.capture.stop();
   assert.equal(h.resources.length, 2); assert.equal(h.resources[1].releases, 1);
 });
@@ -66,10 +90,10 @@ test('start failure releases the created resource and permits a new capture', as
     resource.start = async () => { throw new Error('microphone unavailable'); };
     return resource;
   };
-  await assert.rejects(h.capture.start(() => {}), /microphone unavailable/);
+  await assert.rejects(h.capture.start(h.context, () => {}), /microphone unavailable/);
   assert.equal(h.resources[0].releases, 1);
   h.api.createAudioCapturer = create;
-  await h.capture.start(() => {}); await h.capture.stop();
+  await h.capture.start(h.context, () => {}); await h.capture.stop();
   assert.equal(h.resources[1].releases, 1);
 });
 
@@ -84,22 +108,22 @@ test('shutdown during creation retains ownership even if initial cleanup fails, 
     };
     await gate.promise; return resource;
   };
-  const starting = h.capture.start(() => {}), closing = h.capture.shutdown();
+  const starting = h.capture.start(h.context, () => {}), closing = h.capture.shutdown();
   const rejected = assert.rejects(starting, /Application is exiting.*cleanup failed/);
   gate.resolve(); await rejected; await closing;
   assert.equal(h.resources[0].starts, 0); assert.equal(h.resources[0].releases, 1);
-  await assert.rejects(h.capture.start(() => {}), /Application is exiting/);
+  await assert.rejects(h.capture.start(h.context, () => {}), /Application is exiting/);
 });
 
 test('stop during creation releases without starting and permits a later capture', async () => {
   const h = harness(), create = h.api.createAudioCapturer, gate = deferred();
   h.api.createAudioCapturer = async options => { await gate.promise; return create(options); };
-  const starting = h.capture.start(() => {}), stopping = h.capture.stop();
+  const starting = h.capture.start(h.context, () => {}), stopping = h.capture.stop();
   gate.resolve();
   await Promise.all([starting, stopping]);
   assert.equal(h.resources[0].starts, 0);
   assert.equal(h.resources[0].releases, 1);
-  await h.capture.start(() => {});
+  await h.capture.start(h.context, () => {});
   assert.equal(h.resources[1].starts, 1);
   await h.capture.stop();
 });
@@ -112,12 +136,12 @@ test('stop waits for pending start; start is rejected while resource release is 
     resource.release = async function() { await releaseGate.promise; return release.call(this); };
     return resource;
   };
-  const starting = h.capture.start(() => {});
+  const starting = h.capture.start(h.context, () => {});
   await flush(); // Native start is already pending.
   const stopping = h.capture.stop();
   assert.equal(h.resources[0].releases, 0);
   startGate.resolve(); await starting; await flush();
-  await assert.rejects(h.capture.start(() => {}), /changing state/);
+  await assert.rejects(h.capture.start(h.context, () => {}), /changing state/);
   releaseGate.resolve(); await stopping;
   assert.equal(h.resources[0].releases, 1);
 });
@@ -125,7 +149,7 @@ test('stop waits for pending start; start is rejected while resource release is 
 for (const type of ['stateChange', 'audioInterrupt']) {
   test(`${type} interruption reports failure and releases capture`, async () => {
     const h = harness(), errors = [];
-    await h.capture.start(() => {}, message => errors.push(message));
+    await h.capture.start(h.context, () => {}, message => errors.push(message));
     const resource = h.resources[0];
     resource.listeners.get(type)(type === 'stateChange' ? h.state.paused : { eventType: 1, hintType: 2 });
     await flush();
@@ -136,14 +160,14 @@ for (const type of ['stateChange', 'audioInterrupt']) {
 
 test('a stop error does not skip release and a failed release remains owned for retry', async () => {
   const h = harness();
-  await h.capture.start(() => {});
+  await h.capture.start(h.context, () => {});
   const resource = h.resources[0], release = resource.release;
   resource.stop = async () => { throw new Error('stop failed'); };
   let failedReleaseAttempts = 0;
   resource.release = async () => { failedReleaseAttempts++; throw new Error('release failed'); };
   await assert.rejects(h.capture.stop(), /stop failed/);
   assert.equal(failedReleaseAttempts, 1);
-  await assert.rejects(h.capture.start(() => {}), /released before starting|changing state/);
+  await assert.rejects(h.capture.start(h.context, () => {}), /released before starting|changing state/);
   resource.stop = async () => { resource.state = h.state.stopped; };
   resource.release = release;
   await h.capture.stop();
@@ -152,7 +176,7 @@ test('a stop error does not skip release and a failed release remains owned for 
 
 test('stop gates PCM before cleanup, retains failed resources for retry, and gates a pending start', async () => {
   const h = harness(), delivered = [];
-  await h.capture.start(buffer => delivered.push(buffer));
+  await h.capture.start(h.context, buffer => delivered.push(buffer));
   const resource = h.resources[0], readData = resource.listeners.get('readData');
   const originalOff = resource.off, originalStop = resource.stop, originalRelease = resource.release;
   const offCalls = [];
@@ -183,7 +207,7 @@ test('stop gates PCM before cleanup, retains failed resources for retry, and gat
 
   const idle = harness();
   await Promise.all([idle.capture.stop(), idle.capture.stop()]);
-  await idle.capture.start(() => {});
+  await idle.capture.start(idle.context, () => {});
   assert.equal(idle.capture.isRecording, true);
   await idle.capture.stop();
 
@@ -197,7 +221,7 @@ test('stop gates PCM before cleanup, retains failed resources for retry, and gat
     return pendingResource;
   };
   const pendingDelivered = [];
-  const starting = pending.capture.start(buffer => pendingDelivered.push(buffer));
+  const starting = pending.capture.start(pending.context, buffer => pendingDelivered.push(buffer));
   await flush();
   assert.ok(pendingResource);
   const pendingRead = pendingResource.listeners.get('readData');
@@ -214,14 +238,14 @@ test('stop gates PCM before cleanup, retains failed resources for retry, and gat
 
 test('callbacks retained from an old capture cannot deliver PCM or interrupt the next capture', async () => {
   const h = harness(), nextBuffers = [];
-  await h.capture.start(() => {});
+  await h.capture.start(h.context, () => {});
   const first = h.resources[0];
   const oldRead = first.listeners.get('readData');
   const oldState = first.listeners.get('stateChange');
   const oldInterrupt = first.listeners.get('audioInterrupt');
   await h.capture.stop();
 
-  await h.capture.start(buffer => nextBuffers.push(buffer));
+  await h.capture.start(h.context, buffer => nextBuffers.push(buffer));
   const second = h.resources[1];
   oldRead(new ArrayBuffer(64));
   oldState(h.state.paused);
@@ -240,10 +264,10 @@ test('callbacks retained from an old capture cannot deliver PCM or interrupt the
 test('running interruption marks capture stopped before notifying and rejects reentrant start once', async () => {
   const h = harness(), failures = [];
   let retry;
-  await h.capture.start(() => {}, message => {
+  await h.capture.start(h.context, () => {}, message => {
     failures.push(message);
     assert.equal(h.capture.isRecording, false);
-    retry = h.capture.start(() => {});
+    retry = h.capture.start(h.context, () => {});
   });
   const resource = h.resources[0];
   const interrupt = resource.listeners.get('audioInterrupt');
@@ -264,7 +288,7 @@ test('late interruption cleanup failure cannot stop the next capture', async () 
   const h = harness(), messages = [], retried = deferred();
   const stop = h.capture.stop.bind(h.capture);
   let staleStop;
-  await h.capture.start(() => {}, message => {
+  await h.capture.start(h.context, () => {}, message => {
     messages.push(message);
     if (message.includes('cleanup failed')) staleStop = stop();
   });
@@ -277,7 +301,7 @@ test('late interruption cleanup failure cannot stop the next capture', async () 
     h.capture.stop = stop;
     const cleanup = stop();
     // Queue a retry at the cleanup boundary before the interruption's error handler.
-    void cleanup.catch(() => { retried.resolve(h.capture.start(() => {})); });
+    void cleanup.catch(() => { retried.resolve(h.capture.start(h.context, () => {})); });
     return cleanup;
   };
 
@@ -293,7 +317,7 @@ test('late interruption cleanup failure cannot stop the next capture', async () 
 
 test('shutdown receives the pending interruption cleanup error without notifying the owner again', async () => {
   const h = harness(), messages = [];
-  await h.capture.start(() => {}, message => messages.push(message));
+  await h.capture.start(h.context, () => {}, message => messages.push(message));
   const resource = h.resources[0], release = resource.release;
   resource.release = async () => { throw new Error('release failed'); };
 
@@ -326,10 +350,66 @@ test('startup PAUSED and MUTE interruptions reject start without calling onFailu
       return resource;
     };
 
-    await assert.rejects(h.capture.start(() => {}, message => failures.push(message)),
+    await assert.rejects(h.capture.start(h.context, () => {}, message => failures.push(message)),
       /Audio capture was interrupted during startup/);
     assert.equal(failures.length, 0);
     assert.equal(h.capture.isRecording, false);
     assert.equal(resource.releases, 1);
   }
+});
+
+test('background task startup failure releases audio/listener and permits retry', async () => {
+  const h = harness(), start = h.background.startBackgroundRunning;
+  h.background.startBackgroundRunning = async () => { throw new Error('task startup failed'); };
+  await assert.rejects(h.capture.start(h.context, () => {}), /task startup failed/);
+  assert.equal(h.resources[0].releases, 1); assert.equal(h.callbacks.size, 0);
+  h.background.startBackgroundRunning = start;
+  await h.capture.start(h.context, () => {}); await h.capture.stop();
+  assert.deepEqual(h.taskEvents, ['start', 'stop']); assert.equal(h.callbacks.size, 0);
+});
+
+test('only cancellation of the owned task stops capture; cancelled task is not stopped twice', async () => {
+  const h = harness(), errors = [];
+  await h.capture.start(h.context, () => {}, message => errors.push(message));
+  const cancel = h.callbacks.get('continuousTaskCancel');
+  cancel({ id: 999, reason: 3 }); await flush();
+  assert.equal(h.capture.isRecording, true); assert.equal(errors.length, 0);
+  cancel({ id: 101, reason: 3 }); await flush();
+  assert.equal(h.capture.isRecording, false); assert.equal(h.resources[0].releases, 1);
+  assert.match(errors[0], /Background recording cancelled/);
+  assert.deepEqual(h.taskEvents, ['start']); assert.equal(h.callbacks.size, 0);
+});
+
+test('shutdown during background startup reaps both audio and the task when startup returns', async () => {
+  const h = harness(), gate = deferred(), start = h.background.startBackgroundRunning;
+  h.background.startBackgroundRunning = async (...args) => { await gate.promise; return start(...args); };
+  const opening = h.capture.start(h.context, () => {});
+  await flush();
+  const closing = h.capture.shutdown(), rejected = assert.rejects(opening, /Application is exiting/);
+  gate.resolve(); await rejected; await closing;
+  assert.deepEqual(h.taskEvents, ['start', 'stop']); assert.equal(h.resources[0].releases, 1);
+  assert.equal(h.callbacks.size, 0);
+});
+
+for (const operation of ['off', 'stopBackgroundRunning']) {
+  test(`failed ${operation} still releases audio and retains only cleanup requiring retry`, async () => {
+    const h = harness();
+    await h.capture.start(h.context, () => {});
+    const original = h.background[operation];
+    h.background[operation] = () => { throw new Error(operation + ' failed'); };
+    await assert.rejects(h.capture.stop(), new RegExp(operation + ' failed'));
+    assert.equal(h.resources[0].releases, 1);
+    await assert.rejects(h.capture.start(h.context, () => {}), /changing state/);
+    h.background[operation] = original;
+    await h.capture.stop();
+    assert.equal(h.resources[0].releases, 1); assert.equal(h.callbacks.size, 0);
+    assert.deepEqual(h.taskEvents, ['start', 'stop']);
+  });
+}
+
+
+test('EntryAbility declares audioRecording and the normal background-running permission', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../entry/src/main/module.json5'), 'utf8')).module;
+  assert.ok(config.requestPermissions.some(item => item.name === 'ohos.permission.KEEP_BACKGROUND_RUNNING'));
+  assert.ok(config.abilities.find(item => item.name === 'EntryAbility').backgroundModes.includes('audioRecording'));
 });

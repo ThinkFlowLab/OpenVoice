@@ -205,12 +205,11 @@ Settings > Permissions shows current microphone access and an Enable microphone
 button. Existing grants skip the system prompt. Permission is checked again when
 the window returns to the foreground, including after changes in system Settings.
 Denial, query failure and request failure are shown separately. A grant does not
-start recording; audio capture and background recording are separate changes.
+start recording.
 
 [MicrophonePermission](entry/src/main/ets/MicrophonePermission.ets) reuses the
-validated access-token check and user-request API. The manifest declares only
-MICROPHONE for EntryAbility with an in-use rationale. There is no automatic prompt
-at launch, background-task permission, input-injection request or session action.
+validated access-token check and user-request API. The manifest declares MICROPHONE for EntryAbility with an in-use rationale.
+Starting capture also requires the background-running permission described below.
 
 Run local simulated-platform checks from this directory:
 
@@ -224,7 +223,7 @@ Actual system prompt/retry behavior must be checked on the target PC.
 
 ## Foreground PCM capture
 
-[AudioCapture](entry/src/main/ets/AudioCapture.ets) exposes `audioCapture.start(onPCM,
+[AudioCapture](entry/src/main/ets/AudioCapture.ets) exposes `audioCapture.start(context, onPCM,
 onFailure)`, `stop()`, `shutdown()` and `isRecording`. It uses AudioKit to capture
 16 kHz mono raw PCM16 little-endian samples. Concurrent starts share the pending
 start and keep its original callbacks; concurrent stops share cleanup. Shutdown
@@ -241,8 +240,8 @@ exit. PCM callbacks run directly from readData: consume the buffer synchronously
 or copy it before asynchronous use. Do not log audio or throw from callbacks.
 
 EntryAbility already declares MICROPHONE, and Settings can request the user grant.
-The owner checks that grant before starting capture. This module does not add
-recording controls or background tasks.
+The owner checks that grant before starting capture. An audioRecording continuous
+task follows the owned capturer and ends when capture stops or the app exits.
 
 Run simulated AudioKit lifecycle checks from this directory:
 

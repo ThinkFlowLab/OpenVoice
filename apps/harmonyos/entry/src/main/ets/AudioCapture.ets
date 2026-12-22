@@ -1,3 +1,5 @@
+import { common, wantAgent } from '@kit.AbilityKit';
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 
@@ -16,6 +18,9 @@ class AudioCapture {
   private interruption: string | undefined;
   private stopping: boolean = false;
   private closing: boolean = false;
+  private backgroundOwner: common.UIAbilityContext | undefined;
+  private backgroundTaskId: number | undefined;
+  private onTaskCancelled: ((info: backgroundTaskManager.ContinuousTaskCancelInfo) => void) | undefined;
   private startOperation: Promise<void> | undefined;
   private stopOperation: Promise<void> | undefined;
 
@@ -23,7 +28,7 @@ class AudioCapture {
     return this.recording && this.capturer?.state === audio.AudioState.STATE_RUNNING && !this.stopping;
   }
 
-  async start(onPCM: (buffer: ArrayBuffer) => void,
+  async start(context: common.UIAbilityContext, onPCM: (buffer: ArrayBuffer) => void,
     onFailure?: (message: string) => void): Promise<void> {
     if (this.closing) throw new Error('Application is exiting');
     if (this.stopping || this.stopOperation) throw new Error('Audio capture is already changing state');
@@ -34,7 +39,7 @@ class AudioCapture {
     const generation = ++this.generation;
     this.interruption = undefined;
     this.recording = false;
-    this.startOperation = this.startInternal(generation, onPCM, onFailure);
+    this.startOperation = this.startInternal(context, generation, onPCM, onFailure);
     try {
       await this.startOperation;
     } finally {
@@ -61,7 +66,7 @@ class AudioCapture {
     await this.stop();
   }
 
-  private async startInternal(generation: number, onPCM: (buffer: ArrayBuffer) => void,
+  private async startInternal(context: common.UIAbilityContext, generation: number, onPCM: (buffer: ArrayBuffer) => void,
     onFailure?: (message: string) => void): Promise<void> {
     let capturer: audio.AudioCapturer | undefined;
     try {
@@ -125,9 +130,30 @@ class AudioCapture {
       if (capturer.state !== audio.AudioState.STATE_RUNNING) {
         throw new Error('Audio capture was interrupted during startup');
       }
-      if (this.isCurrent(capturer, generation) && !this.stopping) {
-        this.recording = true;
-      }
+      if (this.stopping) return;
+      const recordingWant = await wantAgent.getWantAgent({
+        wants: [{ bundleName: context.abilityInfo.bundleName, abilityName: 'BootstrapAbility' }],
+        actionType: wantAgent.OperationType.START_ABILITY,
+        requestCode: 1,
+        actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+      });
+      this.ensureNotClosing();
+      if (this.interruption) throw new Error(this.interruption);
+      if (this.stopping) return;
+      const onTaskCancelled = (info: backgroundTaskManager.ContinuousTaskCancelInfo): void => {
+        if (!this.isCurrent(currentCapturer, generation) || info.id !== this.backgroundTaskId) return;
+        this.backgroundTaskId = undefined;
+        this.handleInterruption(currentCapturer, generation,
+          'Background recording cancelled (reason ' + info.reason + ').', onFailure);
+      };
+      backgroundTaskManager.on('continuousTaskCancel', onTaskCancelled);
+      this.onTaskCancelled = onTaskCancelled;
+      this.backgroundOwner = context;
+      const task = await backgroundTaskManager.startBackgroundRunning(context, ['audioRecording'], recordingWant);
+      this.backgroundTaskId = task.continuousTaskId;
+      this.ensureNotClosing();
+      if (this.interruption) throw new Error(this.interruption);
+      if (!this.stopping) this.recording = true;
     } catch (error) {
       this.recording = false;
       this.stopping = true;
@@ -137,7 +163,8 @@ class AudioCapture {
       } catch (cleanupError) {
         cleanupMessage = '; cleanup failed: ' + String(cleanupError);
       } finally {
-        this.stopping = this.capturer !== undefined;
+        this.stopping = this.capturer !== undefined || this.onTaskCancelled !== undefined ||
+          this.backgroundTaskId !== undefined;
       }
       const details = error as BusinessError;
       const message = 'Audio capture start failed (' + (details.code ?? -1) + '): ' +
@@ -148,14 +175,18 @@ class AudioCapture {
 
   private async stopInternal(): Promise<void> {
     const capturer = this.capturer;
-    if (!capturer) { this.stopping = false; return; }
+    if (!capturer && this.backgroundTaskId === undefined && !this.onTaskCancelled) {
+      this.stopping = false;
+      return;
+    }
 
     this.recording = false;
     this.stopping = true;
     try {
       await this.release(capturer);
     } finally {
-      this.stopping = this.capturer !== undefined;
+      this.stopping = this.capturer !== undefined || this.onTaskCancelled !== undefined ||
+          this.backgroundTaskId !== undefined;
     }
   }
 
@@ -190,13 +221,21 @@ class AudioCapture {
 
   private async release(capturer: audio.AudioCapturer | undefined): Promise<void> {
     let failure: Error | undefined;
+    if (this.onTaskCancelled) {
+      try {
+        backgroundTaskManager.off('continuousTaskCancel', this.onTaskCancelled);
+        this.onTaskCancelled = undefined;
+      } catch (error) {
+        failure = error as Error;
+      }
+    }
     if (capturer) {
       const listeners = this.listeners?.capturer === capturer ? this.listeners : undefined;
       if (listeners) {
         try {
           capturer.off('readData', listeners.readData);
         } catch (error) {
-          failure = error as Error;
+          if (!failure) failure = error as Error;
         }
         try {
           capturer.off('stateChange', listeners.stateChange);
@@ -238,6 +277,15 @@ class AudioCapture {
         }
       }
     }
+    if (this.backgroundTaskId !== undefined && this.backgroundOwner) {
+      try {
+        await backgroundTaskManager.stopBackgroundRunning(this.backgroundOwner, this.backgroundTaskId);
+        this.backgroundTaskId = undefined;
+      } catch (error) {
+        if (!failure) failure = error as Error;
+      }
+    }
+    if (this.backgroundTaskId === undefined && !this.onTaskCancelled) this.backgroundOwner = undefined;
     if (failure) {
       throw failure;
     }

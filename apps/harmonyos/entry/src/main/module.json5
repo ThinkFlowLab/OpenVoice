@@ -12,7 +12,7 @@
       "name": "ohos.permission.MICROPHONE",
       "reason": "$string:microphone_permission_reason",
       "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
-    }],
+    }, { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" }],
     "abilities": [
       {
         "name": "BootstrapAbility",
@@ -37,7 +37,8 @@
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:start_window_background",
         "exported": false,
-        "launchType": "singleton"
+        "launchType": "singleton",
+        "backgroundModes": ["audioRecording"]
       }
     ]
   }

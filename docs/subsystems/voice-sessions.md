@@ -76,4 +76,5 @@ provides native 16 kHz mono PCM16 LE callbacks, serializes start/stop and releas
 resources on interruption, failure and shutdown. Its owner supplies permission,
 UI state and the eventual session consumer; no audio leaves the process here.
 See the [lifecycle contract and local checks](../../apps/harmonyos/README.md#foreground-pcm-capture).
-Background recording is separate from this foreground resource lifecycle.
+EntryAbility owns an audioRecording continuous task for background capture. Stop,
+interruption and shutdown release both the capturer and the task.

@@ -123,7 +123,7 @@ fn without_noise(heard: &str) -> Option<String> {
 
 // Remove filler runs plus an optional comma on each side. A comma consumed
 // by one match must not be consumed again by the next.
-fn unfill(text: &str) -> String {
+pub(crate) fn unfill(text: &str) -> String {
     let chars: Vec<_> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;

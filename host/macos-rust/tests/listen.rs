@@ -350,29 +350,30 @@ fn malformed_and_over_limit_frames() {
         ws.send(frame).unwrap();
         failure(&mut ws, "bad_request", false);
     }
-    // 60 s of input per session. Silent spans are split and finished
-    // without the worker; the next byte pair exceeds the cap.
+    // As Python: no total per session. Ten minutes of silence, past the
+    // old cap of the audio limit, is split and finished without the worker.
     let mut ws = host.ready();
-    for _ in 0..30 {
+    for _ in 0..301 {
         ws.send(Message::binary(vec![0; 64000])).unwrap();
     }
-    ws.send(Message::binary(vec![0; 2])).unwrap();
+    stop(&mut ws);
     let mut finals = 0;
-    let error = loop {
+    loop {
         let Message::Text(data) = ws.read().unwrap() else {
             panic!("expected JSON text")
         };
         let value: Value = serde_json::from_str(&data).unwrap();
         match value["type"].as_str() {
-            Some("final") => finals += 1,
-            Some("error") => break value,
+            Some("final") => {
+                assert_eq!(value["result"]["text"], "");
+                finals += 1;
+            }
+            Some("done") => break,
+            Some("error") => panic!("{value}"),
             _ => {}
         }
-    };
-    assert!(finals <= 21, "{finals}");
-    assert!(error.get("utterance").is_none());
-    assert_eq!(error["error"]["code"], "bad_request");
-    close(&mut ws, 1008);
+    }
+    assert!(finals > 0);
     assert_eq!(
         host.stub.accept().unwrap_err().kind(),
         ErrorKind::WouldBlock
@@ -422,7 +423,16 @@ fn check_final(ws: &mut Socket, raw: &str, text: &str, language: &str) {
     assert!(r["text"] == text && r["raw"] == raw);
     assert_eq!(r["mode"], "transcribe");
     assert_eq!(r["request_id"], "case");
-    assert_eq!(r["warnings"], json!([]));
+    // As Python: a language neither the recognizer nor the transcript shows.
+    let uncertain = language == "auto" && !raw.is_empty();
+    assert_eq!(
+        r["warnings"],
+        if uncertain {
+            json!(["language_uncertain"])
+        } else {
+            json!([])
+        }
+    );
     assert_eq!(r["language"], language);
     assert!(r["models"].is_object());
     assert!(r["timings_ms"]["total"].is_u64());
@@ -649,7 +659,7 @@ fn configured_discovery_advertises_silero_level_and_off() {
         capabilities(&host),
         json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["pcm_s16le"],
         "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},"max_audio_seconds":3,"jobs":{"enabled":false},
-        "speeds":["accurate"],"max_dictionary_terms":500})
+        "speeds":["accurate"],"max_dictionary_terms":500,"languages":["auto","en","zh"]})
     );
 }
 
@@ -1158,3 +1168,24 @@ mod dictate;
 
 #[path = "listen/jobs.rs"]
 mod jobs;
+
+#[path = "listen/health.rs"]
+mod health;
+
+// The app sends the whole dictionary in `start`: far over the 4 KiB other
+// controls may use.
+#[test]
+fn a_start_with_a_full_dictionary_is_accepted() {
+    let host = Host::launch(false, true);
+    let terms: Vec<Value> = (0..500)
+        .map(|i| json!({"term":format!("term-{i}-{}", "x".repeat(80)),"aliases":["alias one","alias two"]}))
+        .collect();
+    let mut value = start();
+    value["options"] = json!({"mode":"transcribe","request_id":"case","language":"auto",
+        "speed":"accurate","dictionary":terms,"context":{"app_id":"com.apple.mail"}});
+    assert!(value.to_string().len() > 50_000);
+    let mut ws = host.connect("", &[]);
+    ready(&mut ws, value);
+    stop(&mut ws);
+    done(&mut ws);
+}

@@ -119,7 +119,12 @@ impl Summary {
         assert_eq!(r["mode"], "summarize");
         assert_eq!(r["request_id"], "case");
         assert_eq!(r["language"], lang);
-        assert_eq!(r["warnings"], json!(warnings));
+        let mut expected: Vec<&str> = warnings.to_vec();
+        if lang == "auto" && !heard.is_empty() {
+            let at = usize::from(expected.first() == Some(&"noise_removed"));
+            expected.insert(at, "language_uncertain");
+        }
+        assert_eq!(r["warnings"], json!(expected));
         assert!(r["raw"] == heard && r["text"] == text);
         assert_eq!(r["models"]["llm"].is_string(), called);
         assert_eq!(r["timings_ms"]["summarize"].is_u64(), called);
@@ -152,10 +157,9 @@ fn opt_in_forms_and_options_are_checked_before_capture() {
         json!({"mode":"transcribe","form":"bullets"}),
         json!({"mode":"summarize","output_language":"fr"}),
         json!({"mode":"summarize","instructions":"brief"}),
-        json!({"mode":"summarize","context":{}}),
         json!({"mode":"summarize","replacements":[{"say":"a-b","write":"alpha"}]}),
         json!({"mode":"summarize","clean_up":false}),
-        json!({"mode":"summarize","language":"en"}),
+        json!({"mode":"summarize","style":"formal"}),
         json!({"mode":"respond"}),
     ] {
         reject(&s.host, options, "unsupported_option");

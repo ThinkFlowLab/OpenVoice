@@ -11,6 +11,7 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+mod context;
 mod dictate;
 mod dictionary;
 mod jobs;
@@ -135,6 +136,7 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
         jobs,
     );
     let dictate = dictate::Dictate::new(worker.clone());
+    let health_worker = worker.clone();
     Router::new()
         .route(
             "/v1/dictate",
@@ -164,7 +166,10 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
             "/v1/jobs/{id}/retry",
             post(move |Path(id): Path<String>| async move { retry.retry(&id) }),
         )
-        .route("/v1/health", get(health).head(method_error))
+        .route(
+            "/v1/health",
+            get(move || health(health_worker.clone())).head(method_error),
+        )
         .route(
             "/v1/capabilities",
             get(move || async move { discovery }).head(method_error),
@@ -181,8 +186,20 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
         ))
 }
 
-async fn health() -> Json<Value> {
-    Json(json!({"status": "down", "version": env!("CARGO_PKG_VERSION"), "backends": {}}))
+// As Python: the version the app names (OPENVOICE_APP_VERSION), else this
+// host's own. Without model servers the host is down.
+async fn health(worker: Option<worker::Worker>) -> Json<Value> {
+    let mut value = match worker {
+        Some(worker) => worker.health().await,
+        None => json!({"status": "down", "backends": {}}),
+    };
+    value["version"] = json!(
+        env::var("OPENVOICE_APP_VERSION")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
+    );
+    Json(value)
 }
 
 fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Value> {
@@ -203,7 +220,7 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
             "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},
             "max_audio_seconds": worker.seconds(), "jobs": jobs.capabilities(),
             "speeds": if worker.has_fast() { json!(["accurate","fast"]) } else { json!(["accurate"]) },
-            "max_dictionary_terms": 500
+            "max_dictionary_terms": 500, "languages": ["auto", "en", "zh"]
         });
         if mt {
             response["output_languages"] = json!([translate::TARGET]);

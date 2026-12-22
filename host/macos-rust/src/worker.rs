@@ -60,6 +60,8 @@ const ASR_FAST_URL: &str = "http://127.0.0.1:8103";
 const ASR_FAST_MODEL: &str = "Qwen3-ASR-1.7B-4bit";
 /// A chat request's size limit before the dictionary's terms are added.
 const CHAT_BODY: usize = 8192;
+/// A model list's size limit (`/v1/health`).
+const MODEL_LIST: usize = 1 << 20;
 
 /// One stage as the Python host reads it: OPENVOICE_<STAGE>_URL and _MODEL,
 /// with defaults. Only a server on this Mac: a cloud stage (another address,
@@ -252,6 +254,105 @@ impl Worker {
         }))
     }
 
+    /// Python's `/v1/health`: each stage's server is asked for its models
+    /// (`GET /v1/models`, 3 s), and a stage is up when its model is listed.
+    /// Speech is what the host cannot do without, so the host is `down`
+    /// without it; without the text model only the modes that need it
+    /// suffer (`degraded`). Translation is listed only when it is another
+    /// model than the text one, and every stage is on this Mac.
+    pub async fn health(&self) -> Value {
+        let base = |endpoint: &str| endpoint.split("/v1/").next().unwrap_or_default().to_owned();
+        // Without polish, the text endpoint serves only summaries.
+        let text = if self.polish {
+            &self.models.llm
+        } else {
+            &self.models.summary
+        };
+        let mut stages = vec![("asr", base(&self.endpoint), self.models.asr.as_str())];
+        if let Some(chat) = &self.chat {
+            stages.push(("llm", base(chat), text));
+        }
+        if let Some(fast) = &self.fast {
+            stages.push(("asr_fast", base(fast), &self.models.fast));
+        }
+        if let Some(mt) = &self.mt
+            && (Some(mt), &self.models.mt) != (self.chat.as_ref(), text)
+        {
+            stages.push(("mt", base(mt), &self.models.mt));
+        }
+        let probe = |i: usize| {
+            let stage = stages.get(i);
+            async move {
+                match stage {
+                    Some((_, url, model)) => self.listed(url).await.iter().any(|m| m == model),
+                    None => false,
+                }
+            }
+        };
+        // Concurrently, as Python's gather: one slow server costs 3 s at most.
+        let (a, b, c, d) = tokio::join!(probe(0), probe(1), probe(2), probe(3));
+        let found = [a, b, c, d];
+        let mut backends = serde_json::Map::new();
+        for ((name, _, model), ok) in stages.iter().zip(&found) {
+            backends.insert(
+                (*name).into(),
+                json!({"ok":ok,"model":model,"local":true,"host":"127.0.0.1"}),
+            );
+        }
+        let up = |name: &str| backends.get(name).is_none_or(|b| b["ok"] == true);
+        let status = if backends["asr"]["ok"] != true {
+            "down"
+        } else if up("llm") {
+            "ok"
+        } else {
+            "degraded"
+        };
+        json!({"status":status,"backends":backends})
+    }
+
+    /// The model names a server lists, as Python's `listed`: none when it
+    /// fails, answers other than 2xx, or sends anything but `data` rows
+    /// with an `id`.
+    async fn listed(&self, base: &str) -> Vec<String> {
+        let request = self
+            .client
+            .get(format!("{base}/v1/models"))
+            .timeout(Duration::from_secs(3));
+        let Ok(mut response) = request.send().await else {
+            return Vec::new();
+        };
+        if !response.status().is_success() {
+            return Vec::new();
+        }
+        // A server can list every model it has (mlx_lm.server: the whole
+        // cache), so the limit is larger than a reply's.
+        let mut body = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if body.len() + chunk.len() <= MODEL_LIST => {
+                    body.extend_from_slice(&chunk)
+                }
+                Ok(None) => break,
+                _ => return Vec::new(),
+            }
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+            return Vec::new();
+        };
+        let Some(rows) = value["data"].as_array() else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for row in rows {
+            match row.get("id") {
+                Some(Value::String(id)) => names.push(id.clone()),
+                Some(_) => (),
+                None => return Vec::new(),
+            }
+        }
+        names
+    }
+
     pub fn has_fast(&self) -> bool {
         self.fast.is_some()
     }
@@ -267,18 +368,23 @@ impl Worker {
     }
 
     /// `prompt`: the dictionary's terms, which the speech model takes as
-    /// context, as from Python.
+    /// context, as from Python. `language`: the requested one, sent unless
+    /// "auto", and reported when the server names none.
     pub async fn recognize(
         &self,
         pcm: &[u8],
         fast: bool,
         prompt: Option<&str>,
+        requested: &str,
     ) -> Result<(String, String), &'static str> {
         let file = Part::bytes(wav(pcm))
             .file_name("input.wav")
             .mime_str("audio/wav")
             .map_err(|_| FAILED)?;
         let mut form = Form::new().text("model", self.asr_model(fast).to_owned());
+        if requested != "auto" {
+            form = form.text("language", requested.to_owned());
+        }
         if let Some(prompt) = prompt {
             form = form.text("prompt", prompt.to_owned());
         }
@@ -296,7 +402,7 @@ impl Worker {
         // As Python: real servers (llama-server, vLLM) send no `language`.
         // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
         // language is unknown ("auto") rather than a failed recognition.
-        let mut language = "auto";
+        let mut language = requested;
         if let Some((prefix, rest)) = text.split_once("<asr_text>")
             && let Some(name) = prefix.strip_prefix("language ")
         {

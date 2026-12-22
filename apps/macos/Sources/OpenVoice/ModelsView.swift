@@ -401,7 +401,6 @@ private struct StageEndpointEditor: View {
     // nil closes the catalog; an empty query browses the full list.
     @State private var query: String?
     @State private var exactModelID: Data?
-    @State private var elsewhere: Bool
     @State private var draft: EndpointDraft
     @State private var error: String?
 
@@ -410,7 +409,6 @@ private struct StageEndpointEditor: View {
         self.saveDisabled = saveDisabled
         self.close = close
         let saved = StageEndpoints.shared.endpoints[stage]
-        _elsewhere = State(initialValue: stage != .asr || saved != nil)
         _draft = State(initialValue: EndpointDraft(saved: saved, key: saved != nil ? Keychain.get(for: stage) ?? "" : ""))
         _exactModelID = State(initialValue: saved.map { Data($0.model.utf8) })
     }
@@ -420,15 +418,7 @@ private struct StageEndpointEditor: View {
         let base = StageEndpoints.baseURL(url, hasKey: !key.isEmpty)
         let request = stage != .asr && base != nil && focus == nil ? discovery.pendingRequest : nil
         VStack(alignment: .leading, spacing: 12) {
-            Text(stage.label).font(.headline)
-            if stage == .asr {
-                Picker(tr("Runs on", "运行于"), selection: $elsewhere) {
-                    Text(tr("This Mac", "本机")).tag(false)
-                    Text(tr("Another server", "其他服务器")).tag(true)
-                }
-                .pickerStyle(.radioGroup)
-            }
-            if elsewhere {
+            VStack(alignment: .leading, spacing: 12) {
                 TextField(tr("API base URL", "API 基础 URL"), text: connectionField(\.url), prompt: Text("https://api.example.com"))
                     .focused($focus, equals: .url)
                 SecureField(tr("API key (optional, HTTPS for remote servers)", "API 密钥（可选，远程服务器需用 HTTPS）"), text: connectionField(\.key))
@@ -482,11 +472,6 @@ private struct StageEndpointEditor: View {
                 Button(tr("Cancel", "取消"), role: .cancel) { dismiss() }
                 Button(tr("Save", "保存")) {
                     let endpoints = StageEndpoints.shared
-                    if !elsewhere {
-                        if endpoints.endpoints[stage] != nil { endpoints.clear(stage) }
-                        dismiss()
-                        return
-                    }
                     error = endpoints.set(stage, url: draft.url, model: draft.model, key: draft.key, consent: draft.consent,
                                           exactModelID: stage == .asr ? nil : exactModelID)
                     if error == nil { dismiss() }

@@ -13,15 +13,10 @@ PCM and uncompressed mono 16 kHz PCM16 WAV, so this job omits FFmpeg.
 
 The job checks formatting, runs Rust tests (including process cleanup), runs
 Clippy with warnings denied and launches the Python host from the repository
-root with `--host-cmd 'python -m host.sessions'`. Job-level `continue-on-error`
-allows the workflow to tolerate a failure. No individual step suppresses errors.
-If checkout, setup or a check fails, subsequent normal steps are skipped.
-The final step uses `if: failure()` so it can still emit a warning and append
-a job summary. Both use fixed text and include no logs or user data.
-Static checks do not verify Actions scheduling or annotation and summary
-rendering. Cancellation, runner loss or a job timeout can prevent reporting.
-The existing `host` job runs independently. Required status depends on repository
-rules, which were not checked or changed. Adoption is a separate decision.
+root with `--host-cmd 'python -m host.sessions'`. A failure fails the workflow,
+as for the Rust host below (#318). No step suppresses errors. The existing `host`
+job runs independently. Whether either job is a required status check depends
+on repository rules, which a maintainer sets.
 
 A second job, `rust-host-contract`, checks the experimental Rust host in
 `host/macos-rust` the same way: formatting, Clippy and its own tests, then this
@@ -29,8 +24,21 @@ runner against its debug build with every `--contract-*` flag. It has no
 `continue-on-error`, so a failure fails the workflow. The host is portable
 Rust, so it runs on Ubuntu rather than macOS.
 
-CI reports the optional positive Silero speech case as skipped because the
-recording is external. Silero silence and the other synthetic cases still run.
+On Ubuntu, CI reports the optional positive Silero speech case as skipped
+because the recording is external. Silero silence and the other synthetic cases
+still run there.
+
+## Native macOS CI
+
+The `app` job runs on macOS whenever the app or the Rust host changes. After
+it builds the Rust host as a release does, it runs this runner against that
+binary with every `--contract-*` flag and `--silero-pcm`, so real speech goes
+through Silero on the platform the host ships for. The Actions cache keeps the
+converted `hello.pcm` (below), so a cache hit needs neither the download nor
+FFmpeg. On a miss the job fetches `hello.ogg` from Wikimedia Commons, checks its
+SHA-256, converts it with FFmpeg (installed with Homebrew if the image lacks
+it), and caches the PCM only when its SHA-256 matches the table. The runner then
+checks the PCM's length and SHA-1 as usual. Nothing is committed.
 This checks a subset of the Python API with loopback stubs. It does not
 compare hosts or measure performance.
 

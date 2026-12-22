@@ -44,6 +44,41 @@ the literal `OPENVOICE_HOST=127.0.0.1` is accepted, even with a token.
   Use a trusted disposable stub. The host cannot verify the identity of a
   process listening on a local port.
 
+### The app's model servers (`--app`, #318)
+
+`--app` reads each stage as the Python host does
+([`host/router`](../../host/router/__init__.py)), so the macOS app can start
+this host against the model servers it already runs:
+
+| Stage | URL setting, default | Model setting, default |
+| --- | --- | --- |
+| Speech | `OPENVOICE_ASR_URL`, `http://127.0.0.1:8100` | `OPENVOICE_ASR_MODEL`, `Qwen/Qwen3-ASR-1.7B` |
+| Fast speech | `OPENVOICE_ASR_FAST_URL`, `http://127.0.0.1:8103`; `none` turns it off | `OPENVOICE_ASR_FAST_MODEL`, `Qwen3-ASR-1.7B-4bit` |
+| Text (polish, summary) | `OPENVOICE_LLM_URL`, `http://127.0.0.1:8101` | `OPENVOICE_LLM_MODEL`, `mlx-community/Qwen3-4B-Instruct-2507-4bit` |
+| Translation | `OPENVOICE_MT_URL`, the text URL | `OPENVOICE_MT_MODEL`, the text model |
+
+Each request names the configured model. As in Python, a trailing slash on a
+URL is dropped and one server may serve several stages. Unlike Python, only
+`http://127.0.0.1:<port>` is accepted: another address or any
+`OPENVOICE_<STAGE>_KEY` (a cloud stage) stops startup, without echoing the
+value, so the app can fall back to the Python host. `--app` excludes the
+`--contract-*` flags and the experimental ports.
+
+As in Python, `speed: "fast"` selects the fast speech model, live partials
+use it whenever it is configured, and `/v1/capabilities` lists `speeds`
+accordingly. Without one, `speed: "fast"` is `unsupported_option`.
+
+The `dictionary` option is accepted in every mode, with Python's limits (500
+terms, 10 aliases each, 100 characters). Its terms go to the speech model as
+`prompt`, to translation as Hy-MT2's terminology prompt, and to summaries as
+"Spell these as written". One difference: in polish mode Python asks the
+clean-up model to write each alias as its term, while this host does it by
+rule, whole words and case ignored, as Python's literal style does. A listen
+`start` message may be up to 1 MiB, the same room as `/v1/dictate` options.
+
+Not yet read: notes, tools and MCP. The app may set them; they are ignored.
+`GET /v1/health` still reports `down`.
+
 ### Opt-in bridge for the shared runner
 
 Use `--contract-asr` to read `OPENVOICE_ASR_URL`. Three independent flags

@@ -167,7 +167,6 @@ fn rejects_unsupported_targets_and_options_before_upload() {
         json!({"mode":"translate","output_language":"de"}),
         json!({"mode":"translate","output_language":""}),
         json!({"mode":"transcribe","output_language":"fr"}),
-        json!({"mode":"translate","output_language":"fr","dictionary":[]}),
         json!({"mode":"translate","output_language":"fr","replacements":[]}),
         json!({"mode":"translate","output_language":"fr","context":{}}),
         json!({"mode":"translate","output_language":"fr","instructions":"short"}),

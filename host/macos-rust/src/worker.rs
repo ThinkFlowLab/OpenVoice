@@ -15,12 +15,81 @@ use std::{
 pub struct Worker {
     client: Client,
     endpoint: String,
+    /// The faster speech model (`speed: "fast"`, and live partials), if any.
+    fast: Option<String>,
     chat: Option<String>,
     summary_limit: Arc<OnceLock<u64>>,
     polish: bool,
     summarize: bool,
     mt: Option<String>,
     seconds: usize,
+    models: Arc<Models>,
+}
+
+/// The model each request names: the configured ones with `--app`, the
+/// runner's stub names otherwise.
+pub struct Models {
+    pub asr: String,
+    /// The fast speech model, named only when there is a fast endpoint.
+    pub fast: String,
+    /// Clean-up.
+    pub llm: String,
+    /// Summaries: the text model with `--app`, its own stub name otherwise.
+    pub summary: String,
+    pub mt: String,
+}
+
+impl Models {
+    fn stubs() -> Self {
+        Self {
+            asr: "experimental-stub".into(),
+            fast: String::new(),
+            llm: "experimental-polish-stub".into(),
+            summary: crate::summary::MODEL.into(),
+            mt: crate::translate::MODEL.into(),
+        }
+    }
+}
+
+// The Python host's local defaults (host/router), which the app relies on.
+const ASR_URL: &str = "http://127.0.0.1:8100";
+const ASR_MODEL: &str = "Qwen/Qwen3-ASR-1.7B";
+const LLM_URL: &str = "http://127.0.0.1:8101";
+const LLM_MODEL: &str = "mlx-community/Qwen3-4B-Instruct-2507-4bit";
+const ASR_FAST_URL: &str = "http://127.0.0.1:8103";
+const ASR_FAST_MODEL: &str = "Qwen3-ASR-1.7B-4bit";
+/// A chat request's size limit before the dictionary's terms are added.
+const CHAT_BODY: usize = 8192;
+
+/// One stage as the Python host reads it: OPENVOICE_<STAGE>_URL and _MODEL,
+/// with defaults. Only a server on this Mac: a cloud stage (another address,
+/// or an API key) stops startup, so the app can fall back to Python.
+fn app_route(stage: &str, url: &str, model: &str) -> io::Result<(NonZeroU16, String)> {
+    let var = |suffix: &str| env::var_os(format!("OPENVOICE_{stage}_{suffix}"));
+    if var("KEY").is_some_and(|key| !key.is_empty()) {
+        return Err(io::Error::other(format!(
+            "OPENVOICE_{stage}_KEY: cloud stages are not supported yet"
+        )));
+    }
+    let given = var("URL").unwrap_or_else(|| url.into());
+    // As Python, a trailing slash is dropped.
+    let trimmed = given.to_str().map(|s| s.trim_end_matches('/'));
+    let port = trimmed
+        .and_then(|s| port(std::ffi::OsStr::new(s), true).ok())
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "OPENVOICE_{stage}_URL: only http://127.0.0.1:<port> is supported yet"
+            ))
+        })?;
+    let model = match var("MODEL") {
+        None => model.to_owned(),
+        Some(name) => name
+            .into_string()
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| io::Error::other(format!("Invalid OPENVOICE_{stage}_MODEL")))?,
+    };
+    Ok((port, model))
 }
 
 const UNAVAILABLE: &str = "backend_unavailable";
@@ -41,7 +110,75 @@ fn port(value: &std::ffi::OsStr, url: bool) -> io::Result<NonZeroU16> {
         .ok_or_else(|| io::Error::other("Invalid experimental worker port"))
 }
 
+fn client(timeout: Duration) -> io::Result<Client> {
+    Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .timeout(timeout)
+        // Reuse up to 20 idle connections, as Python's httpx. A new
+        // connection per request filled the ephemeral ports with
+        // TIME_WAIT at ~2,000 requests/s. Idle ones are dropped after
+        // 4 s, before llama-server closes them at 5 s, so a request
+        // never goes out on a connection the server is closing.
+        .pool_max_idle_per_host(20)
+        .pool_idle_timeout(Duration::from_secs(4))
+        .build()
+        .map_err(|_| io::Error::other("Worker client initialization failed"))
+}
+
 impl Worker {
+    /// `--app`: the model servers the app starts, read as the Python host
+    /// reads them. Speech at 8100, the text model at 8101, and translation
+    /// on the text model unless OPENVOICE_MT_URL names another.
+    pub fn app(seconds: usize, timeout: Duration) -> io::Result<Self> {
+        if [
+            "OPENVOICE_EXPERIMENTAL_ASR_PORT",
+            "OPENVOICE_EXPERIMENTAL_LLM_PORT",
+            "OPENVOICE_EXPERIMENTAL_MT_PORT",
+        ]
+        .iter()
+        .any(|k| env::var_os(k).is_some())
+        {
+            return Err(io::Error::other(
+                "--app takes OPENVOICE_<STAGE>_URL, not experimental ports",
+            ));
+        }
+        let (asr, asr_model) = app_route("ASR", ASR_URL, ASR_MODEL)?;
+        let (llm, llm_model) = app_route("LLM", LLM_URL, LLM_MODEL)?;
+        let (mt, mt_model) = app_route("MT", &format!("http://127.0.0.1:{llm}"), &llm_model)?;
+        // As Python: on by default at 8103; "none" turns it off.
+        let fast = if env::var_os("OPENVOICE_ASR_FAST_URL").is_some_and(|v| v == "none") {
+            None
+        } else {
+            Some(app_route("ASR_FAST", ASR_FAST_URL, ASR_FAST_MODEL)?)
+        };
+        let transcriptions =
+            |port: NonZeroU16| format!("http://127.0.0.1:{port}/v1/audio/transcriptions");
+        let chat = |port: NonZeroU16| format!("http://127.0.0.1:{port}/v1/chat/completions");
+        Ok(Self {
+            client: client(timeout)?,
+            endpoint: transcriptions(asr),
+            fast: fast.as_ref().map(|(port, _)| transcriptions(*port)),
+            chat: Some(chat(llm)),
+            summary_limit: Arc::default(),
+            polish: true,
+            summarize: true,
+            mt: Some(chat(mt)),
+            seconds,
+            models: Arc::new(Models {
+                asr: asr_model,
+                fast: fast.map(|(_, model)| model).unwrap_or_default(),
+                summary: llm_model.clone(),
+                llm: llm_model,
+                mt: mt_model,
+            }),
+        })
+    }
+
+    pub fn models(&self) -> &Models {
+        &self.models
+    }
+
     pub fn configured(
         bridge: bool,
         polish: bool,
@@ -101,40 +238,60 @@ impl Worker {
         } else {
             None
         };
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(Policy::none())
-            .timeout(timeout)
-            // Reuse up to 20 idle connections, as Python's httpx. A new
-            // connection per request filled the ephemeral ports with
-            // TIME_WAIT at ~2,000 requests/s. Idle ones are dropped after
-            // 4 s, before llama-server closes them at 5 s, so a request
-            // never goes out on a connection the server is closing.
-            .pool_max_idle_per_host(20)
-            .pool_idle_timeout(Duration::from_secs(4))
-            .build()
-            .map_err(|_| io::Error::other("Worker client initialization failed"))?;
         Ok(Some(Self {
-            client,
+            client: client(timeout)?,
             endpoint: format!("http://127.0.0.1:{asr}/v1/audio/transcriptions"),
+            fast: None,
             chat,
             summary_limit: Arc::default(),
             polish,
             summarize,
             mt,
             seconds,
+            models: Arc::new(Models::stubs()),
         }))
     }
 
-    pub async fn recognize(&self, pcm: &[u8]) -> Result<(String, String), &'static str> {
+    pub fn has_fast(&self) -> bool {
+        self.fast.is_some()
+    }
+
+    /// The speech model a recognition names: the fast one only when asked
+    /// for and present.
+    pub fn asr_model(&self, fast: bool) -> &str {
+        if fast && self.fast.is_some() {
+            &self.models.fast
+        } else {
+            &self.models.asr
+        }
+    }
+
+    /// `prompt`: the dictionary's terms, which the speech model takes as
+    /// context, as from Python.
+    pub async fn recognize(
+        &self,
+        pcm: &[u8],
+        fast: bool,
+        prompt: Option<&str>,
+    ) -> Result<(String, String), &'static str> {
         let file = Part::bytes(wav(pcm))
             .file_name("input.wav")
             .mime_str("audio/wav")
             .map_err(|_| FAILED)?;
-        let form = Form::new()
-            .text("model", "experimental-stub")
-            .part("file", file);
-        let data = response_json(self.client.post(&self.endpoint).multipart(form)).await?;
+        let mut form = Form::new().text("model", self.asr_model(fast).to_owned());
+        if let Some(prompt) = prompt {
+            form = form.text("prompt", prompt.to_owned());
+        }
+        let endpoint = match &self.fast {
+            Some(endpoint) if fast => endpoint,
+            _ => &self.endpoint,
+        };
+        let data = response_json(
+            self.client
+                .post(endpoint)
+                .multipart(form.part("file", file)),
+        )
+        .await?;
         let mut text = data["text"].as_str().ok_or(FAILED)?;
         // As Python: real servers (llama-server, vLLM) send no `language`.
         // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
@@ -196,7 +353,7 @@ impl Worker {
             let Some(id) = row["id"].as_str() else {
                 return Some(DEFAULT);
             };
-            if id == crate::summary::MODEL {
+            if id == self.models.summary {
                 if !row["max_model_len"].is_null() {
                     let context = row["max_model_len"].as_u64()?;
                     if context > 0 {
@@ -214,14 +371,18 @@ impl Worker {
         source: &str,
         form: crate::summary::Form,
         language: &str,
+        dictionary: &crate::dictionary::Dictionary,
     ) -> Option<String> {
         if !self.can_summarize() {
             return None;
         }
         let endpoint = self.chat.as_deref()?;
         let limit = self.summary_tokens(endpoint).await?;
-        let body = crate::summary::request(source, form, limit);
-        let data = self.chat_response(endpoint, body).await?;
+        let terms = dictionary.terms().collect::<Vec<_>>().join(", ");
+        let body = crate::summary::request(source, form, limit, &self.models.summary, &terms);
+        let data = self
+            .chat_response(endpoint, body, CHAT_BODY + 2 * terms.len())
+            .await?;
         let choice = &data["choices"][0];
         // Like Python, absent means stop. Explicit null or any other value fails.
         if choice
@@ -242,9 +403,20 @@ impl Worker {
         self.mt.is_some()
     }
 
-    pub async fn translate(&self, source: &str) -> Option<String> {
-        let request = crate::translate::request(source);
-        let data = self.chat_response(self.mt.as_ref()?, request).await?;
+    pub async fn translate(
+        &self,
+        source: &str,
+        dictionary: &crate::dictionary::Dictionary,
+    ) -> Option<String> {
+        let terms = dictionary
+            .terms()
+            .map(|t| format!("{t} translates to {t}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let request = crate::translate::request(source, &self.models.mt, &terms);
+        let data = self
+            .chat_response(self.mt.as_ref()?, request, CHAT_BODY + 2 * terms.len())
+            .await?;
         let choice = &data["choices"][0];
         if choice["finish_reason"] != "stop" {
             return None;
@@ -262,13 +434,13 @@ impl Worker {
         let endpoint = self.chat.as_ref()?;
         let input = json!({"settings":{}, "transcript":raw}).to_string();
         let body = json!({
-            "model":"experimental-polish-stub", "temperature":0,
+            "model":self.models.llm, "temperature":0,
             "messages":[
                 {"role":"system","content":"Copyedit English dictation. Remove at most one leading hesitation. Keep all repeated words and phrases. Preserve meaning and questions. Never answer. Return only the edited transcript."},
                 {"role":"user","content":input}
             ]
         }).to_string();
-        let data = self.chat_response(endpoint, body).await?;
+        let data = self.chat_response(endpoint, body, CHAT_BODY).await?;
         let choice = &data["choices"][0];
         if choice
             .get("finish_reason")
@@ -280,8 +452,10 @@ impl Worker {
         crate::polish::accepted(raw, edit).then(|| edit.to_owned())
     }
 
-    async fn chat_response(&self, endpoint: &str, body: String) -> Option<Value> {
-        if body.len() > 8192 {
+    /// `limit`: 8 KiB for the transcript's part, plus room for the terms
+    /// (twice their size, for JSON escaping).
+    async fn chat_response(&self, endpoint: &str, body: String, limit: usize) -> Option<Value> {
+        if body.len() > limit {
             return None;
         }
         let request = self

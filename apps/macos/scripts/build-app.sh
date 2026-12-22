@@ -13,7 +13,8 @@
 # runtime and a timestamp, as notarization needs; release.sh sets both as
 # needed. A bundled host also gets the Rust host beside it
 # (scripts/bundle-rust-host.sh, #318); OPENVOICE_WITH_RUST_HOST=0 leaves it
-# out, =1 adds it to a build without the Python host.
+# out, =1 adds it to a build without the Python host, which then always runs
+# the Rust host (no model servers or Mac actions: they need the Python).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

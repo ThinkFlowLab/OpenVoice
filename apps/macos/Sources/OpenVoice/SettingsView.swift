@@ -183,28 +183,49 @@ struct SettingsView: View {
         }
     }
 
+    /// What the Rust host doesn't do yet: with Notes on, that changes the
+    /// answers, so it is said in orange. `canSwitch`: the Python host is
+    /// bundled too.
+    private func rustHostCaption(canSwitch: Bool) -> some View {
+        let notes = NotesAndTools.shared.notesActive
+        let missing = notes
+            ? tr("The Rust host has no Notes yet: answers won't use your notes. It also can't read answers aloud.",
+                 "Rust host 暂不支持笔记：回答不会用到你的笔记，也不能朗读回答。")
+            : tr("The Rust host serves the same API with the same models, except Notes and reading answers aloud.",
+                 "Rust host 提供相同的 API，使用相同的模型，但暂不支持笔记和朗读回答。")
+        let advice = canSwitch
+            ? tr(" It is new: if something doesn't work, switch back to Python.", "它还是新的：如有问题，请切回 Python。")
+            : tr(" This build has only the Rust host.", "这个构建只有 Rust host。")
+        return Text(missing + advice)
+            .font(.caption)
+            .foregroundStyle(notes ? .orange : .secondary)
+    }
+
     @ViewBuilder private var host: some View {
-        if HostSupervisor.bundledHost == nil && supervisor.state == .off {
+        if !HostSupervisor.hasBundledHost && supervisor.state == .off {
             Text(tr("This build has no host inside: start one at \(AppSettings.hostURL.absoluteString)",
                     "这个构建没有内置 host：请在 \(AppSettings.hostURL.absoluteString) 启动一个"))
                 .foregroundStyle(.orange)
         }
-        if HostSupervisor.bundledRustHost != nil {
+        if HostSupervisor.canChooseHost {
             Picker(tr("Run the host with", "Host 运行方式"), selection: $settings.hostImplementation) {
                 Text("Python").tag(HostImplementation.python)
                 Text(tr("Rust (experimental)", "Rust（实验性）")).tag(HostImplementation.rust)
             }
             if supervisor.rustHostFellBack {
-                Text(tr("The Rust host kept stopping, so the Python host runs instead. Pick a host again to retry.",
-                        "Rust host 反复退出，已改用 Python host。重新选择 host 即可再试。"))
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                HStack {
+                    Text(tr("The Rust host kept stopping, so the Python host runs instead.",
+                            "Rust host 反复退出，已改用 Python host。"))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Button(tr("Try Rust again", "再试 Rust")) { supervisor.applyHostImplementation() }
+                        .controlSize(.small)
+                }
             } else if settings.hostImplementation == .rust {
-                Text(tr("The Rust host serves the same API with the same models. It is new: if something doesn't work, switch back to Python.",
-                        "Rust host 提供相同的 API，使用相同的模型。它还是新的：如有问题，请切回 Python。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                rustHostCaption(canSwitch: true)
             }
+        } else if HostSupervisor.bundledRustHost != nil {
+            rustHostCaption(canSwitch: false)
         }
         ForEach(HostSupervisor.Service.allCases) { service in
             if let (text, color) = describe(service, supervisor.states[service] ?? .off) {

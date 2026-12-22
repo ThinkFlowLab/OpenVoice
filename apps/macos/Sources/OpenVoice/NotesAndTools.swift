@@ -93,14 +93,15 @@ final class NotesAndTools: ObservableObject {
     /// What the host gets from these settings: its environment and the
     /// files it reads. Writes nothing (`write(_:)` does), so it can be
     /// compared with what a running host got. `python` and `pythonPath` run
-    /// the bundled host's Mac server.
+    /// the bundled host's Mac server; without the bundled Python (a build
+    /// with only the Rust host) it is left out.
     struct HostFiles: Equatable {
         var environment: [String: String] = [:]
         var notes: Data?
         var servers: Data?
     }
 
-    func hostFiles(python: String, pythonPath: String) -> HostFiles {
+    func hostFiles(python: String?, pythonPath: String) -> HostFiles {
         var files = HostFiles()
         if notesActive {
             files.notes = Self.notesSettings(folders: folders, answers: notesForAnswers, dictation: notesForDictation)
@@ -111,7 +112,8 @@ final class NotesAndTools: ObservableObject {
             files.environment["OPENVOICE_CONTACT"] = Self.contact
         }
         let user = try? Data(contentsOf: Self.serversFile)
-        let (servers, invalid) = Self.mcpServers(user: user, mac: macActions, python: python, pythonPath: pythonPath)
+        let (servers, invalid) = Self.mcpServers(user: user, mac: macActions && python != nil, python: python ?? "",
+                                                 pythonPath: pythonPath)
         serversError = invalid
             ? tr("Your servers file isn't valid JSON with an \"mcpServers\" object, so it was left out.",
                  "你的服务器文件不是含有 \"mcpServers\" 对象的有效 JSON，因此未被使用。")

@@ -120,7 +120,8 @@ final class HostSupervisor: ObservableObject {
         return dir
     }
 
-    /// The bundled Rust host (#318), if this build carries one beside the Python host.
+    /// The bundled Rust host (#318), if this build carries one, beside the
+    /// Python host or on its own (OPENVOICE_WITH_RUST_HOST=1).
     nonisolated static var bundledRustHost: URL? {
         guard let file = Bundle.main.resourceURL?.appending(path: "rust-host/openvoice-host"),
               FileManager.default.isExecutableFile(atPath: file.path)
@@ -158,13 +159,31 @@ final class HostSupervisor: ObservableObject {
     /// instead; cleared when the user picks a host again.
     @Published private(set) var rustHostFellBack = false
 
-    /// The host to start: Rust when chosen and bundled, unless it kept stopping.
+    /// Some host is bundled: the Python one, the Rust one or both.
+    nonisolated static var hasBundledHost: Bool { bundledHost != nil || bundledRustHost != nil }
+
+    /// Both hosts are bundled, so Settings offers the choice and the Python
+    /// host can take over from the Rust one.
+    nonisolated static var canChooseHost: Bool { bundledHost != nil && bundledRustHost != nil }
+
+    /// The host to start: Rust when chosen and bundled, unless it kept
+    /// stopping; in a build with only the Rust host, always Rust.
     var wantedHost: HostImplementation {
-        Self.host(chosen: HostImplementation.chosen, rustBundled: Self.bundledRustHost != nil, fellBack: rustHostFellBack)
+        Self.host(chosen: HostImplementation.chosen, rustBundled: Self.bundledRustHost != nil,
+                  pythonBundled: Self.bundledHost != nil, fellBack: rustHostFellBack)
     }
 
-    nonisolated static func host(chosen: HostImplementation, rustBundled: Bool, fellBack: Bool) -> HostImplementation {
-        chosen == .rust && rustBundled && !fellBack ? .rust : .python
+    /// Whether a pick in Settings restarts the host: a change, or Rust
+    /// picked again after it fell back to Python, which retries it (#327).
+    nonisolated static func appliesChoice(_ chosen: HostImplementation, was old: HostImplementation,
+                                          fellBack: Bool) -> Bool {
+        chosen != old || (fellBack && chosen == .rust)
+    }
+
+    nonisolated static func host(chosen: HostImplementation, rustBundled: Bool, pythonBundled: Bool = true,
+                                 fellBack: Bool) -> HostImplementation {
+        if rustBundled && !pythonBundled { return .rust }
+        return chosen == .rust && rustBundled && !fellBack ? .rust : .python
     }
 
     func sessionStarted() { sessionRunning = true }
@@ -240,25 +259,30 @@ final class HostSupervisor: ObservableObject {
 
     /// How to start `service`, as start_local.sh does.
     private func launch(_ service: Service) -> Launch {
-        guard let host = Self.bundledHost else { return .notBundled }
-        let python = host.appending(path: "python/bin/python3")
         var environment = ProcessInfo.processInfo.environment
-        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         if service == .host {
-            environment["PYTHONPATH"] = host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path
+            guard Self.hasBundledHost else { return .notBundled }
             environment["OPENVOICE_PORT"] = String(service.port)
             environment["OPENVOICE_APP_VERSION"] = AppSettings.appVersion
-            let settings = notesAndToolsSettings(host)
+            let settings = notesAndToolsSettings()
             NotesAndTools.shared.write(settings)
             environment.merge(settings.environment) { _, new in new }
             hostSettings = settings
-            // The Rust host reads the same environment (#318); --app takes the model servers from it.
+            // The Rust host reads the same environment (#318); --app takes the model servers from it. It
+            // needs no Python, so a build with only the Rust host runs it too.
             if wantedHost == .rust, let rust = Self.bundledRustHost {
                 return .run(executable: rust, arguments: ["--app"], environment: environment)
             }
-            return .run(executable: python, arguments: ["-s", "-m", "host.sessions"], environment: environment)
+            guard let host = Self.bundledHost else { return .notBundled }
+            environment["PYTHONDONTWRITEBYTECODE"] = "1"
+            environment["PYTHONPATH"] = host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path
+            return .run(executable: host.appending(path: "python/bin/python3"), arguments: ["-s", "-m", "host.sessions"],
+                        environment: environment)
         }
-        guard let runtime = Self.bundledRuntime else { return .notBundled }
+        // The model servers run on the bundled Python, so a build with only the Rust host has none.
+        guard let host = Self.bundledHost, let runtime = Self.bundledRuntime else { return .notBundled }
+        let python = host.appending(path: "python/bin/python3")
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         var paths = [runtime.path]
         // Models download only when the user asks, with a progress bar (download(_:)), never a silent 7 GB.
         environment["HF_HUB_OFFLINE"] = "1"
@@ -407,7 +431,7 @@ final class HostSupervisor: ObservableObject {
         if service == .host { runningHost = nil }
         guard recent.count < 3 else {
             // The Rust host is experimental: when it keeps stopping, the Python host takes over (#318).
-            if service == .host, wantedHost == .rust {
+            if service == .host, wantedHost == .rust, Self.bundledHost != nil {
                 rustHostFellBack = true
                 exits[service] = []
                 Task { await start(service) }
@@ -424,10 +448,13 @@ final class HostSupervisor: ObservableObject {
 
     /// What the host gets from NotesAndTools, and the stages the user sent to
     /// another server (Model tab, with their keys from the keychain). Writes nothing.
-    private func notesAndToolsSettings(_ host: URL) -> NotesAndTools.HostFiles {
+    /// The Mac actions server runs on the bundled Python: a build with only
+    /// the Rust host leaves it out.
+    private func notesAndToolsSettings() -> NotesAndTools.HostFiles {
+        let host = Self.bundledHost
         var files = NotesAndTools.shared.hostFiles(
-            python: host.appending(path: "python/bin/python3").path,
-            pythonPath: host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path)
+            python: host?.appending(path: "python/bin/python3").path,
+            pythonPath: host.map { $0.appending(path: "site-packages").path + ":" + $0.appending(path: "src").path } ?? "")
         files.environment.merge(Self.hostEnvironment(speech: .chosen, endpoints: StageEndpoints.shared.environment())) { $1 }
         return files
     }
@@ -498,8 +525,8 @@ final class HostSupervisor: ObservableObject {
     /// keep running), once no session is running; and the notes model starts
     /// or stops. A host the app didn't start is left as it is.
     func applyNotesAndTools() {
-        guard let host = Self.bundledHost else { return }
-        let settings = notesAndToolsSettings(host)
+        guard Self.hasBundledHost else { return }
+        let settings = notesAndToolsSettings()
         restartPending = false
         guard processes[.host] != nil, let running = hostSettings else { return applyNotesModel() }
         // The host rereads the notes file by itself; the rest it reads only when it starts.
@@ -920,9 +947,9 @@ final class HostSupervisor: ObservableObject {
     /// The processes running this app's Python or its Rust host: the host,
     /// the model servers and vLLM's engine processes, a download or an install.
     private static func ourPythons() -> [pid_t] {
-        guard let host = bundledHost else { return [] }
-        let prefix = host.appending(path: "python").resolvingSymlinksInPath().path + "/"
+        let prefix = bundledHost.map { $0.appending(path: "python").resolvingSymlinksInPath().path + "/" }
         let rust = bundledRustHost?.resolvingSymlinksInPath().path
+        guard prefix != nil || rust != nil else { return [] }
         let me = getpid()
         var pids = [pid_t](repeating: 0, count: 8192)
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
@@ -947,7 +974,7 @@ final class HostSupervisor: ObservableObject {
 
     /// A process of this app: on its Python, or exactly its Rust host. Never
     /// another copy of OpenVoice's, or a host someone started elsewhere.
-    nonisolated static func isOurs(_ path: String, python prefix: String, rustHost: String?) -> Bool {
-        isPython(path, under: prefix) || path == rustHost
+    nonisolated static func isOurs(_ path: String, python prefix: String?, rustHost: String?) -> Bool {
+        prefix.map { isPython(path, under: $0) } == true || path == rustHost
     }
 }

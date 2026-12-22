@@ -202,7 +202,8 @@ final class AppSettings: ObservableObject {
     /// host once no session is running.
     @Published var hostImplementation: HostImplementation {
         didSet {
-            guard hostImplementation != oldValue else { return }
+            guard HostSupervisor.appliesChoice(hostImplementation, was: oldValue,
+                                               fellBack: HostSupervisor.shared.rustHostFellBack) else { return }
             UserDefaults.standard.set(hostImplementation.rawValue, forKey: HostImplementation.defaultsKey)
             HostSupervisor.shared.applyHostImplementation()
         }

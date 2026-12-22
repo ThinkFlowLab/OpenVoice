@@ -122,10 +122,19 @@ final class StageEndpoints: ObservableObject {
         return parts.url
     }
 
+    nonisolated static func displayAddress(_ url: String) -> String? {
+        baseURL(url)?.absoluteString ?? check(url: url, hasKey: false)?.host
+    }
+
+    nonisolated static func modelForSave(_ model: String, exactID: Data?) -> String {
+        let trimmed = model.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && exactID == Data(model.utf8) ? model : trimmed
+    }
+
     /// Saves `stage`'s server; the host restarts with it. A server off this
     /// Mac needs `consent`. An empty key removes the stored one.
-    func set(_ stage: Stage, url: String, model: String, key: String, consent: Bool) -> String? {
-        let model = model.trimmingCharacters(in: .whitespaces)
+    func set(_ stage: Stage, url: String, model: String, key: String, consent: Bool, exactModelID: Data? = nil) -> String? {
+        let model = Self.modelForSave(model, exactID: exactModelID)
         guard let base = Self.baseURL(url, hasKey: !key.isEmpty),
               let server = Self.check(url: base.absoluteString, hasKey: !key.isEmpty) else {
             return tr("Enter a valid HTTP or HTTPS base URL. A server off this Mac requires HTTPS when using an API key.",
@@ -166,7 +175,8 @@ final class StageEndpoints: ObservableObject {
     /// the user agreed in the Remove dialog, which says what it sends.
     func moveTranslationToTheTextModel() {
         guard let llm = endpoints[.llm] else { return }
-        _ = set(.mt, url: llm.url, model: llm.model, key: Keychain.get(for: .llm) ?? "", consent: true)
+        let key = Keychain.get(for: .llm) ?? ""
+        _ = set(.mt, url: llm.url, model: llm.model, key: key, consent: true, exactModelID: Data(llm.model.utf8))
     }
 
     nonisolated static func environment(_ endpoints: [Stage: StageEndpoint], keys: (Stage) -> String?,

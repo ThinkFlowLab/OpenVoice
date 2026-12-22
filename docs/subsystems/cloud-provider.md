@@ -48,6 +48,8 @@ The macOS app does this in its Model tab: each stage's dropdown offers the built
 
 The macOS editor accepts a base URL such as `https://openrouter.ai/api` or `https://openrouter.ai/api/v1/` and saves it as `https://openrouter.ai/api`. Editing the scheme, host, port or base path clears the draft key and consent. Cancel discards the draft.
 
+Text model and Translation each open an inline editor in the Model tab. Finish entering the base URL and any required key, then leave the connection fields or press Return to load `GET /v1/models` under the base URL. Refresh loads the list again. Changing the server or key clears previous results. Discovery uses the draft key when supplied, and a known model ID can always be entered by hand. A listed ID is saved exactly as returned. After Save and any required off-device consent, the host uses `POST /v1/chat/completions` for both stages. A model list does not verify support for that API.
+
 Translation the user kept on this Mac stays on the local text model when only the text model moves. Without the local text model:
 
 - a text model server also on this Mac takes translation too;

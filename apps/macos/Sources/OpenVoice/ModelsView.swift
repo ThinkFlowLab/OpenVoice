@@ -16,6 +16,7 @@ struct ModelsView: View {
     @State private var sizes: [URL: Int64] = [:]
     @State private var freed: String?
     @State private var editing: Stage?
+    @State private var cloudEditors: Set<Stage> = []
     /// Models Ollama or LM Studio serve on this Mac, checked while the tab is open.
     @State private var localModels: [LocalServers.Model] = []
 
@@ -24,7 +25,6 @@ struct ModelsView: View {
         case speech(SpeechModel, fast: Bool)
         case builtIn
         case server(url: String, model: String)
-        /// Opens the sheet to name a server.
         case another
     }
 
@@ -183,7 +183,9 @@ struct ModelsView: View {
             Picker(stage.label, selection: choice(stage)) {
                 options()
                 if let saved, !localModels.contains(.init(url: saved.url, id: saved.model)) {
-                    Text(serverLabel(saved.url, saved.model)).tag(Choice.server(url: saved.url, model: saved.model))
+                    let address = StageEndpoints.displayAddress(saved.url) ?? tr("Saved server", "已保存的服务器")
+                    Text(stage == .asr ? serverLabel(saved.url, saved.model) : address + " · " + saved.model)
+                        .tag(Choice.server(url: saved.url, model: saved.model))
                 }
                 Divider()
                 Text(tr("Another server…", "其他服务器…")).tag(Choice.another)
@@ -191,8 +193,14 @@ struct ModelsView: View {
             .pickerStyle(.menu)
             .disabled(stage == .asr && (supervisor.sessionRunning || supervisor.states[.asr] == .downloading))
             if let service, saved == nil { state(of: service) }
+            if stage != .asr, saved != nil, !cloudEditors.contains(stage) {
+                Button(tr("Edit", "编辑")) { _ = cloudEditors.insert(stage) }
+            }
         }
         if let service, saved == nil { progress(of: service) }
+        if cloudEditors.contains(stage) {
+            CloudEndpointEditor(stage: stage) { _ = cloudEditors.remove(stage) }
+        }
     }
 
     /// The models Ollama or LM Studio serve on this Mac, as choices.
@@ -218,9 +226,10 @@ struct ModelsView: View {
 
     private func choose(_ choice: Choice, for stage: Stage) {
         guard choice != current(stage) else { return }
+        if choice != .another { cloudEditors.remove(stage) }
         switch choice {
         case .another:
-            editing = stage
+            if stage == .asr { editing = stage } else { cloudEditors.insert(stage) }
         case .builtIn:
             endpoints.clear(stage)
         case .speech(let model, let fast):

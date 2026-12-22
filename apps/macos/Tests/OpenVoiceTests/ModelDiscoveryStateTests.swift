@@ -1,0 +1,92 @@
+import Foundation
+import Testing
+@testable import OpenVoice
+
+struct ModelDiscoveryStateTests {
+    @Test func listsAutomaticallyWhenTheConnectionIsReadyAndReusesTheResult() {
+        var discovery = ModelDiscoveryState()
+        #expect(discovery.request(connectionReady: false) == nil)
+        #expect(discovery.request(connectionReady: true) == discovery.id)
+        discovery.finish(.success(["first"]), for: discovery.id)
+        #expect(discovery.request(connectionReady: true) == nil)
+        #expect(discovery.result == .success(["first"]))
+
+        discovery = ModelDiscoveryState()
+        #expect(discovery.request(connectionReady: true) == discovery.id)
+    }
+
+    @Test func aConnectionEditOrRefreshRejectsEarlierResults() {
+        var discovery = ModelDiscoveryState()
+        let original = discovery.id
+        discovery.finish(.success(["original"]), for: original)
+        #expect(discovery.result == .success(["original"]))
+
+        discovery = ModelDiscoveryState()
+        let edited = discovery.id
+        discovery.finish(.failure(.authentication), for: original)
+        #expect(discovery.result == nil)
+
+        discovery = ModelDiscoveryState()
+        discovery.finish(.success(["older"]), for: edited)
+        discovery.finish(.failure(.network), for: original)
+        #expect(discovery.result == nil)
+        discovery.finish(.success(["current"]), for: discovery.id)
+        #expect(discovery.result == .success(["current"]))
+    }
+
+    @Test func oneStageCannotChangeTheOtherStagesResults() {
+        var text = ModelDiscoveryState()
+        var translation = ModelDiscoveryState()
+        text.finish(.success(["text"]), for: text.id)
+        translation.finish(.success(["translation"]), for: translation.id)
+        text = ModelDiscoveryState()
+        text.finish(.failure(.network), for: text.id)
+        #expect(translation.result == .success(["translation"]))
+    }
+
+    @Test(arguments: [CloudModels.Failure.authentication, .network, .emptyList, .unsupported])
+    func discoveryFailuresKeepManualIDsAvailable(_ failure: CloudModels.Failure) {
+        var draft = EndpointDraft(saved: nil, key: "")
+        draft.url = "http://127.0.0.1:11434"
+        draft.model = " known/model "
+        var discovery = ModelDiscoveryState()
+        discovery.finish(.failure(failure), for: discovery.id)
+        #expect(discovery.result == .failure(failure))
+        #expect(discovery.request(connectionReady: true) == nil)
+        #expect(StageEndpoints.modelForSave(draft.model, exactID: nil) == "known/model")
+    }
+
+    @Test func searchingAndSavingDistinguishesCanonicallyEquivalentModelIDs() throws {
+        let first = " vendor/caf\u{00E9} ", second = " vendor/cafe\u{0301} "
+        #expect(first == second)
+        let ids = ModelDiscoveryState.matching([first, "other", second], search: " VENDOR/ ")
+        #expect(ids == [Data(first.utf8), Data(second.utf8)])
+        #expect(Set(ids).count == 2)
+        #expect(ModelDiscoveryState.matching([first, second], search: "missing").isEmpty)
+
+        for id in ids {
+            let selected = String(decoding: id, as: UTF8.self)
+            let model = StageEndpoints.modelForSave(selected, exactID: id)
+            let endpoint = StageEndpoint(url: "https://api.example.com", model: model, consentedHost: "api.example.com")
+            let saved = try JSONDecoder().decode(StageEndpoint.self, from: JSONEncoder().encode(endpoint))
+            let reopened = EndpointDraft(saved: saved, key: "")
+            #expect(Data(reopened.model.utf8) == id)
+            #expect(Data(StageEndpoints.modelForSave(reopened.model, exactID: Data(saved.model.utf8)).utf8) == id)
+            let environment = StageEndpoints.environment([.llm: saved], keys: { _ in nil })
+            let routedModel = try #require(environment["OPENVOICE_LLM_MODEL"])
+            #expect(Data(routedModel.utf8) == id)
+        }
+        let edited = StageEndpoints.modelForSave(second, exactID: Data(first.utf8))
+        #expect(Data(edited.utf8) == Data("vendor/cafe\u{0301}".utf8))
+    }
+
+    @Test func aCancelledTaskCannotPublishEvenWithTheCurrentID() async {
+        let task = Task {
+            var discovery = ModelDiscoveryState()
+            withUnsafeCurrentTask { $0?.cancel() }
+            discovery.finish(.success(["cancelled"]), for: discovery.id)
+            return discovery.result
+        }
+        #expect(await task.value == nil)
+    }
+}

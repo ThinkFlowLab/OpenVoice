@@ -347,7 +347,11 @@ the Rust host only when Settings asks for it.
 For a development build with the host: `OPENVOICE_WITH_HOST=1
 ./scripts/build-app.sh`; with the runtime too: `OPENVOICE_WITH_RUNTIME=1`.
 Either also bundles the Rust host; `OPENVOICE_WITH_RUST_HOST=0` leaves it
-out, and `OPENVOICE_WITH_RUST_HOST=1` bundles only it.
+out, and `OPENVOICE_WITH_RUST_HOST=1` bundles only it. Such a build always
+runs the Rust host, with no choice in Settings and no Python to fall back
+to. It has no model servers or Mac actions either, since both run on the
+bundled Python: start the models yourself, or point the stages at other
+servers in the Model tab.
 
 A release is signed with `OPENVOICE_SIGN_IDENTITY` (below), ad hoc without
 one. With a Developer ID and `OPENVOICE_NOTARY_PROFILE`, a `notarytool`

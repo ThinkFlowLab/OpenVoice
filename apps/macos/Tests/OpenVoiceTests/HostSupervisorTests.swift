@@ -46,6 +46,28 @@ struct HostSupervisorTests {
         #expect(HostSupervisor.host(chosen: .rust, rustBundled: true, fellBack: true) == .python)
     }
 
+    /// A build with only the Rust host runs it whatever was chosen, and has
+    /// no Python to fall back to.
+    @Test func aBuildWithOnlyTheRustHostRunsIt() {
+        for chosen in [HostImplementation.python, .rust] {
+            for fellBack in [false, true] {
+                #expect(HostSupervisor.host(chosen: chosen, rustBundled: true, pythonBundled: false,
+                                            fellBack: fellBack) == .rust)
+            }
+        }
+        #expect(HostSupervisor.host(chosen: .rust, rustBundled: false, pythonBundled: true, fellBack: false) == .python)
+    }
+
+    /// Picking Rust again after the fallback retries it; picking the same
+    /// host otherwise changes nothing (#327).
+    @Test func pickingRustAgainAfterTheFallbackRetriesIt() {
+        #expect(HostSupervisor.appliesChoice(.rust, was: .rust, fellBack: true))
+        #expect(!HostSupervisor.appliesChoice(.rust, was: .rust, fellBack: false))
+        #expect(!HostSupervisor.appliesChoice(.python, was: .python, fellBack: true))
+        #expect(HostSupervisor.appliesChoice(.python, was: .rust, fellBack: false))
+        #expect(HostSupervisor.appliesChoice(.rust, was: .python, fellBack: false))
+    }
+
     @Test func pythonIsTheDefaultHost() {
         let saved = UserDefaults.standard.string(forKey: HostImplementation.defaultsKey)
         defer { UserDefaults.standard.set(saved, forKey: HostImplementation.defaultsKey) }
@@ -67,6 +89,9 @@ struct HostSupervisorTests {
                                        python: python, rustHost: rust))
         #expect(!HostSupervisor.isOurs(rust + "-old", python: python, rustHost: rust))
         #expect(!HostSupervisor.isOurs(rust, python: python, rustHost: nil))
+        // A build with only the Rust host has no Python of its own.
+        #expect(HostSupervisor.isOurs(rust, python: nil, rustHost: rust))
+        #expect(!HostSupervisor.isOurs(python + "bin/python3.12", python: nil, rustHost: rust))
     }
 
     @Test func onlyAnOpenVoiceHostsCapabilitiesPass() {

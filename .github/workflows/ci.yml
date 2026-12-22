@@ -287,30 +287,33 @@ jobs:
           mkdir -p "$RUNNER_TEMP/OpenVoice.app/Contents/Resources"
           ./scripts/bundle-rust-host.sh "$RUNNER_TEMP/OpenVoice.app"
       # Real speech through Silero on this Mac (#318): the public-domain "hello" in tests/contract/README.md. No
-      # recording may be committed, so it is fetched from Wikimedia Commons, kept in the cache, and checked
-      # against its documented SHA-256; the runner checks the converted PCM's length and SHA-1.
+      # recording may be committed. The cache holds the converted PCM, so a hit needs neither the download nor
+      # FFmpeg. On a miss the original is fetched from Wikimedia Commons, checked against its documented
+      # SHA-256 and converted; the PCM must then match its own documented SHA-256 before it is cached. The
+      # runner checks the PCM's length and SHA-1 as usual.
       - name: Restore the speech fixture
         id: fixture
         uses: actions/cache@v4
         with:
-          path: ~/.cache/openvoice-contract/hello.ogg
-          key: contract-hello-ogg-ade8485f1cfd454e27ec1bb93cc0234d3187b2507230f72e96f46ac686e82972
-      - name: Fetch the speech fixture
+          path: ~/.cache/openvoice-contract/hello.pcm
+          key: contract-hello-pcm-c0185858e75d5d8076d03ef390cd210a78a54657ef04870af3d213f0156781bd
+      - name: Make the speech fixture
         if: steps.fixture.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.cache/openvoice-contract
           # Wikimedia's robot policy asks for a User-Agent naming the project.
           curl --proto '=https' --tlsv1.2 -sSfL --retry 3 \
             -A 'OpenVoice-CI/1.0 (https://github.com/ThinkFlowLab/OpenVoice)' \
-            -o ~/.cache/openvoice-contract/hello.ogg \
+            -o "$RUNNER_TEMP/hello.ogg" \
             https://upload.wikimedia.org/wikipedia/commons/5/52/En-us-hello.ogg
-      - name: Convert the speech fixture to PCM
-        run: |
-          echo "ade8485f1cfd454e27ec1bb93cc0234d3187b2507230f72e96f46ac686e82972  $HOME/.cache/openvoice-contract/hello.ogg" | shasum -a 256 -c -
+          echo "ade8485f1cfd454e27ec1bb93cc0234d3187b2507230f72e96f46ac686e82972  $RUNNER_TEMP/hello.ogg" | shasum -a 256 -c -
           if ! command -v ffmpeg >/dev/null; then
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ffmpeg
           fi
-          ffmpeg -nostdin -v error -i ~/.cache/openvoice-contract/hello.ogg -ac 1 -ar 16000 -f s16le "$RUNNER_TEMP/hello.pcm"
+          ffmpeg -nostdin -v error -i "$RUNNER_TEMP/hello.ogg" -ac 1 -ar 16000 -f s16le "$RUNNER_TEMP/hello.pcm"
+          # A different PCM is never cached: the key names this hash.
+          echo "c0185858e75d5d8076d03ef390cd210a78a54657ef04870af3d213f0156781bd  $RUNNER_TEMP/hello.pcm" | shasum -a 256 -c -
+          mv "$RUNNER_TEMP/hello.pcm" ~/.cache/openvoice-contract/hello.pcm
       - name: Release Rust host contract with real speech (#318)
         timeout-minutes: 10
         working-directory: .
@@ -318,4 +321,4 @@ jobs:
           cargo build --locked --manifest-path tests/contract/Cargo.toml
           tests/contract/target/debug/contract --host-cmd \
             "'$RUNNER_TEMP/OpenVoice.app/Contents/Resources/rust-host/openvoice-host' --contract-asr --contract-polish --contract-mt --contract-summarize" \
-            --silero-pcm "$RUNNER_TEMP/hello.pcm"
+            --silero-pcm "$HOME/.cache/openvoice-contract/hello.pcm"

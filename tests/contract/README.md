@@ -33,11 +33,12 @@ still run there.
 The `app` job runs on macOS whenever the app or the Rust host changes. After
 it builds the Rust host as a release does, it runs this runner against that
 binary with every `--contract-*` flag and `--silero-pcm`, so real speech goes
-through Silero on the platform the host ships for. It fetches `hello.ogg`
-(below) from Wikimedia Commons, keeps it in the Actions cache, and checks its
-SHA-256 before converting it with FFmpeg (installed with Homebrew if the image
-lacks it). The runner then checks the PCM's length and SHA-1 as usual. Nothing
-is committed.
+through Silero on the platform the host ships for. The Actions cache keeps the
+converted `hello.pcm` (below), so a cache hit needs neither the download nor
+FFmpeg. On a miss the job fetches `hello.ogg` from Wikimedia Commons, checks its
+SHA-256, converts it with FFmpeg (installed with Homebrew if the image lacks
+it), and caches the PCM only when its SHA-256 matches the table. The runner then
+checks the PCM's length and SHA-1 as usual. Nothing is committed.
 This checks a subset of the Python API with loopback stubs. It does not
 compare hosts or measure performance.
 

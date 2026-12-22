@@ -1407,6 +1407,77 @@ def test_listen_sends_live_partials(backend):
         assert any(e["type"] == "partial" and e["text"] == "um hi there" for e in events)
 
 
+@pytest.mark.parametrize("entrypoint", ["http", "listen"])
+@pytest.mark.parametrize("status, candidate, finish, expected, warning", [
+    pytest.param(200, "我们 350 元的 OpenVoice API 预算够吗？", "stop",
+                 "我们 350 元的 OpenVoice API-v2 预算够吗？", None, id="faithful-mixed-language"),
+    pytest.param(200, "够了，350 元就可以。", "stop", None, "polish_failed", id="answer-rejected"),
+    pytest.param(200, "我们 351 元的 OpenVoice API 预算够吗？", "stop", None, "polish_failed", id="changed-number"),
+    pytest.param(200, "我们 350 元的 OpenVoice API 预算够吗", "stop", None, "polish_failed", id="lost-question-mark"),
+    pytest.param(200, "我们 350 元的 OpenVoice API 预算够吗？", "length", None, "polish_failed", id="truncated"),
+    pytest.param(200, " \n", "stop", None, "polish_failed", id="blank"),
+    pytest.param(200, None, "stop", None, "polish_failed", id="null"),
+    pytest.param(200, None, None, None, "polish_failed", id="missing-choice"),
+    pytest.param(503, None, None, None, "polish_failed", id="worker-unavailable"),
+])
+def test_dictation_cleanup_preserves_raw_on_both_entrypoints(entrypoint, status, candidate, finish, expected, warning):
+    raw = "[咳嗽] 嗯，我们 350 元的 open voice API 预算够吗？"
+    source = "嗯，我们 350 元的 open voice API 预算够吗？"
+    opts = {"dictionary": [{"term": "OpenVoice", "aliases": ["open voice"]}],
+            "replacements": [{"say": "API", "write": "API-v2"}]}
+    calls = []
+
+    def serve(req):
+        calls.append(req.url.path)
+        if req.url.path == "/v1/audio/transcriptions":
+            assert b"OpenVoice" in req.read()
+            return httpx.Response(200, json={"text": "language Chinese<asr_text>" + raw})
+        assert req.url.path == "/v1/chat/completions"
+        envelope = json.loads(json.loads(req.read())["messages"][-1]["content"])
+        assert envelope["transcript"] == source  # no noise or expanded shortcuts in the model request
+        assert envelope["settings"]["dictionary"] == opts["dictionary"]
+        choices = [] if finish is None else [{"message": {"content": candidate}, "finish_reason": finish}]
+        return httpx.Response(status, json={"choices": choices})
+
+    with listening(httpx.MockTransport(serve)) as c:
+        if entrypoint == "http":
+            response = post(c, opts)
+            assert response.status_code == 200
+            result = response.json()
+        else:
+            with c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+                ws.send_json({**START, "options": opts, "vad": {"model": "off", "partials": False}})
+                assert ws.receive_json()["type"] == "ready"
+                ws.send_bytes(b"\1\0" * 1600)
+                ws.send_json({"type": "stop"})
+                events = listen_events(ws, "done")
+            assert [e["type"] for e in events] == ["speech_start", "speech_end", "transcript", "final", "done"]
+            assert events[2]["utterance"] == events[3]["utterance"] == 1
+            assert (events[2]["raw"], events[2]["language"]) == (raw, "zh")
+            result = events[3]["result"]
+
+    fallback = "嗯，我们 350 元的 open voice API-v2 预算够吗？"
+    assert (result["raw"], result["text"], result["language"]) == (raw, expected or fallback, "zh")
+    assert result["warnings"] == ["noise_removed"] + ([warning] if warning else [])
+    assert calls == ["/v1/audio/transcriptions", "/v1/chat/completions"]
+
+
+@pytest.mark.parametrize("status, body, code", [
+    pytest.param(503, {"error": "unavailable"}, "backend_unavailable", id="unavailable"),
+    pytest.param(200, {"text": ["hello"]}, "asr_failed", id="non-string-text"),
+])
+def test_dictation_rejects_invalid_recognizer_results(status, body, code):
+    def serve(req):
+        assert req.url.path == "/v1/audio/transcriptions"  # no cleanup for failed recognition
+        return httpx.Response(status, json=body)
+
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        response = post(c)
+    assert response.status_code == (503 if status == 503 else 502)
+    assert response.json()["error"]["code"] == code
+    assert "text" not in response.json()
+
+
 def test_listen_events_carry_audio_offsets(backend):
     with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
         ws.send_json(START)

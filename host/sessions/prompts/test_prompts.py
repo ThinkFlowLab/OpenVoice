@@ -99,6 +99,16 @@ def test_an_alias_replaced_by_its_term_is_not_a_change():
     assert not accepted("what is open voice", "What is OpenVoice?")
 
 
+@pytest.mark.parametrize("candidate", [None, {}, "", " \n\t"])
+def test_guard_rejects_unusable_candidates(candidate):
+    assert not accepted("Um, can we meet tomorrow?", candidate)
+
+
+def test_guard_ignores_empty_dictionary_alias():
+    terms = [Term(term="OpenVoice", aliases=["", "open voice"])]
+    assert accepted("Um, what is open voice?", "What is OpenVoice?", terms)
+
+
 @pytest.mark.parametrize("raw", ["Um. Actually, I found a job.", "I I think so", "And I don't, I don't do it.", "呃，更具有一点。",
                                  "我们专业专业课", "我这个，我这个车", "那个你们那个专业的", "就是很多人",
                                  "Book it at 2 p.m. No, 3 p.m.", "两点的会，不对，三点"])
@@ -178,6 +188,15 @@ def test_replacements(text, out):
     table = [Replacement(say=s, write=w) for s, w in [("btw", "by the way"), ("asap", "ASAP"), ("my email", "sam@example.com"),
                                                         ("我的邮箱", "sam@example.com"), ("open voice", "OpenVoice")]]
     assert replaced(text, table) == out
+
+
+def test_replacements_use_longest_match_without_recursion():
+    table = [Replacement(say="my email", write="personal@example.test"),
+             Replacement(say="MY  EMAIL", write="wrong@example.test"),
+             Replacement(say="my email address", write="my email"),
+             Replacement(say="   ", write="ignored")]
+    assert replaced("My email address, my email, my emailer.", table) == "My email, personal@example.test, my emailer."
+    assert replaced("Keep this.", [table[-1]]) == "Keep this."
 
 
 # --- summarize mode ---

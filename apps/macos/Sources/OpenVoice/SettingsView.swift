@@ -189,10 +189,10 @@ struct SettingsView: View {
     private func rustHostCaption(canSwitch: Bool) -> some View {
         let notes = NotesAndTools.shared.notesActive
         let missing = notes
-            ? tr("The Rust host has no Notes yet: answers won't use your notes. It also can't read answers aloud.",
-                 "Rust host 暂不支持笔记：回答不会用到你的笔记，也不能朗读回答。")
-            : tr("The Rust host serves the same API with the same models, except Notes and reading answers aloud.",
-                 "Rust host 提供相同的 API，使用相同的模型，但暂不支持笔记和朗读回答。")
+            ? tr("The Rust host has no Notes yet: answers won't use your notes.",
+                 "Rust host 暂不支持笔记：回答不会用到你的笔记。")
+            : tr("The Rust host serves the same API with the same models, except Notes.",
+                 "Rust host 提供相同的 API，使用相同的模型，但暂不支持笔记。")
         let advice = canSwitch
             ? tr(" It is new: if something doesn't work, switch back to Python.", "它还是新的：如有问题，请切回 Python。")
             : tr(" This build has only the Rust host.", "这个构建只有 Rust host。")

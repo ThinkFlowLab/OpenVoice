@@ -377,7 +377,7 @@ fn invalid_replies_keep_original_instead_of_prepared_source() {
         completion("  ", "stop"),
         completion("Salut", "length"),
         completion(&"é".repeat(49), "stop"),
-        format!("{}{}", " ".repeat(16384), completion("Salut", "stop")),
+        format!("{}{}", " ".repeat(4 << 20), completion("Salut", "stop")),
     ] {
         let ws = t.recognize(raw, "en", input());
         reply(t.pending("hi"), 200, &body);

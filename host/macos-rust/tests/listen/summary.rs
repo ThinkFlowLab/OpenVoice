@@ -357,7 +357,7 @@ fn numeric_guard_and_finish_reason_follow_supported_subset() {
         r#"{"choices":[]}"#.into(),
         format!(
             "{}{}",
-            " ".repeat(16384),
+            " ".repeat(4 << 20),
             completion("Need 3 apples.", "stop")
         ),
     ] {

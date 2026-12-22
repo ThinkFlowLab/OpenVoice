@@ -619,7 +619,7 @@ impl Worker {
         if let Some((prefix, rest)) = text.split_once("<asr_text>")
             && let Some(name) = prefix.strip_prefix("language ")
         {
-            text = rest.trim();
+            text = rest.trim_matches(crate::noise::space);
             language = match name.trim() {
                 "English" => "en",
                 "Chinese" => "zh",
@@ -633,8 +633,12 @@ impl Worker {
             Some(Value::String(given)) if (1..=32).contains(&given.len()) => language = given,
             Some(_) => return Err(FAILED),
         }
-        // As Python: the transcript without surrounding whitespace.
-        Ok((text.trim().into(), language.into()))
+        // As Python's str.strip: the transcript without surrounding
+        // whitespace, including the ASCII separators U+001C–U+001F.
+        Ok((
+            text.trim_matches(crate::noise::space).into(),
+            language.into(),
+        ))
     }
     /// OPENVOICE_MAX_AUDIO_SECONDS: the longest dictation or utterance.
     pub fn seconds(&self) -> usize {

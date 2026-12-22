@@ -149,3 +149,29 @@ fn next_utterance_partial_arrives_while_the_previous_final_waits() {
     recognized(&mut ws, 2, "second");
     done(&mut ws);
 }
+
+// As Python: a partial is a transcription without coughs, and a cough alone
+// sends none.
+#[test]
+fn partials_leave_out_coughs() {
+    let host = Host::launch(false, true);
+    let mut ws = open(&host, json!({"model":"off"}));
+    let audio = loud(960);
+    send(&mut ws, &audio);
+    assert_eq!(speech(&mut ws, "speech_start", 1)["start_ms"], 0);
+    reply(host.upload(&audio), 200, &text("Cough. so far"));
+    assert_eq!(
+        event(&mut ws, "partial"),
+        json!({"type":"partial","utterance":1,"text":"So far"})
+    );
+    let more = loud(700);
+    send(&mut ws, &more);
+    reply(host.upload(&[audio, more].concat()), 200, &text("Cough."));
+    sleep(Duration::from_millis(200));
+    stop(&mut ws);
+    // No partial for the cough: speech_end comes next.
+    speech(&mut ws, "speech_end", 1);
+    reply(host.upload(&loud(1660)), 200, &text("so far and done"));
+    recognized(&mut ws, 1, "so far and done");
+    done(&mut ws);
+}

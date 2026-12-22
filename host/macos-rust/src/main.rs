@@ -11,12 +11,14 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+mod casefold;
 mod context;
 mod dictate;
 mod dictionary;
 mod jobs;
 mod listen;
 mod mcp;
+mod noise;
 mod polish;
 mod replacements;
 mod respond;

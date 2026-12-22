@@ -3,7 +3,7 @@ pub(crate) mod silero;
 use crate::{
     context::{self, Context, Style},
     dictionary::Dictionary,
-    polish,
+    noise, polish,
     replacements::Replacements,
     respond::{self, Turn},
     summary, translate,
@@ -658,10 +658,15 @@ impl<'a> Session<'a> {
 
     // A missed partial is harmless: the transcript follows.
     async fn deliver(&mut self, n: usize, text: Option<String>, config: &Start) -> Result<()> {
-        let Some(text) = text.and_then(|raw| config.options.replacements.apply(&raw)) else {
+        // As Python, a partial is a transcription: without coughs, then
+        // with the shortcuts; a cough alone sends nothing.
+        let Some(text) = text
+            .map(|raw| noise::without_noise(&raw))
+            .and_then(|raw| config.options.replacements.apply(&raw))
+        else {
             return Ok(());
         };
-        if text.trim().is_empty() || self.open().map(|open| open.0) != Some(n) {
+        if text.is_empty() || self.open().map(|open| open.0) != Some(n) {
             return Ok(());
         }
         event(self.ws, json!({"type":"partial","utterance":n,"text":text})).await
@@ -674,19 +679,25 @@ impl<'a> Session<'a> {
                 self.partial = None;
                 self.deliver(n, text, config).await
             }
-            heard = reply_done(&mut self.reply) => self.answered(heard).await,
+            heard = reply_done(&mut self.reply) => self.answered(heard, config).await,
         }
     }
 
     /// A spoken answer to the waiting action: a yes or no answers it;
     /// anything else declines it and is processed as a new request. Nothing
     /// recognised (a cough) leaves the action waiting.
-    async fn answered(&mut self, heard: Option<String>) -> Result<()> {
+    async fn answered(&mut self, heard: Option<String>, config: &Start) -> Result<()> {
         let Some(Reply { n, pcm, id, .. }) = self.reply.take() else {
             return Ok(());
         };
-        let heard = heard.unwrap_or_default();
-        let heard = heard.trim();
+        // As Python, which reads the answer as a transcription: without
+        // coughs, then with the shortcuts. Past the expansion limit, which
+        // only this host has, the action keeps waiting.
+        let heard = noise::without_noise(&heard.unwrap_or_default());
+        let Some(heard) = config.options.replacements.apply(&heard) else {
+            return Ok(());
+        };
+        let heard = heard.as_str();
         if heard.is_empty() {
             return Ok(());
         }
@@ -859,7 +870,7 @@ impl<'a> Session<'a> {
                         return Err(BAD);
                     }
                     (n, e) = next_event(&mut events) => self.forward(n, e).await?,
-                    heard = reply_done(&mut self.reply) => self.answered(heard).await?,
+                    heard = reply_done(&mut self.reply) => self.answered(heard, config).await?,
                     result = &mut request => break result,
                 }
                 continue;
@@ -871,7 +882,7 @@ impl<'a> Session<'a> {
                     self.deliver(n, text, config).await?;
                 }
                 (n, e) = next_event(&mut events) => self.forward(n, e).await?,
-                heard = reply_done(&mut self.reply) => self.answered(heard).await?,
+                heard = reply_done(&mut self.reply) => self.answered(heard, config).await?,
                 result = &mut request => break result,
             }
         };
@@ -1028,11 +1039,16 @@ pub(crate) async fn process(
         }
     };
     let elapsed = began.elapsed().as_millis();
-    let raw = if matches!(options.mode, Mode::Summarize(_)) {
-        raw.trim()
-    } else {
-        raw.as_str()
-    };
+    // As Python: every mode works on the transcript without coughs, sound
+    // tags or hesitation alone; `heard` is what the recognizer wrote, which
+    // the transcript event and the result's `raw` report.
+    let heard = raw;
+    let raw = noise::without_noise(&heard);
+    let raw = raw.as_str();
+    let mut warnings = Vec::new();
+    if raw != heard {
+        warnings.push("noise_removed");
+    }
     // As Python: a recognizer that names no language (vLLM drops
     // Qwen3-ASR's prefix) leaves it to the transcript.
     let mut language = language;
@@ -1040,7 +1056,7 @@ pub(crate) async fn process(
         language = context::spoken_language(raw).unwrap_or("auto").to_owned();
     }
     if !silence {
-        waiter.transcript(n, raw, &language).await?;
+        waiter.transcript(n, &heard, &language).await?;
     }
     let mut text = if options.mode == Mode::Transcribe {
         let Some(expanded) = options.replacements.apply(raw) else {
@@ -1056,7 +1072,6 @@ pub(crate) async fn process(
         json!({"asr":worker.asr_model(options.fast)})
     };
     let mut timings = json!({"asr":elapsed});
-    let mut warnings = Vec::new();
     let mut tool_calls = None;
     if !silence && language == "auto" {
         warnings.push("language_uncertain");
@@ -1130,12 +1145,7 @@ pub(crate) async fn process(
     } else if let Mode::Summarize(form) = options.mode {
         if !raw.is_empty() {
             if let Some(prepared) = summary::prepare(raw, &language) {
-                if prepared.noise_removed {
-                    // First, as in Python, which removes noise before
-                    // judging the language.
-                    warnings.insert(0, "noise_removed");
-                }
-                text = prepared.text;
+                text = prepared;
                 if summary::worth_summarizing(&text) {
                     let started = Instant::now();
                     models["llm"] = json!(worker.models().summary);
@@ -1178,7 +1188,7 @@ pub(crate) async fn process(
     };
     timings["total"] = json!(began.elapsed().as_millis());
     let mut result = json!({
-        "request_id":options.id,"raw":raw,"text":text,"mode":mode,"language":language,
+        "request_id":options.id,"raw":heard,"text":text,"mode":mode,"language":language,
         "warnings":warnings,"models":models,"timings_ms":timings
     });
     if let Some(calls) = tool_calls {

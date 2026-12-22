@@ -97,6 +97,27 @@ fn transcribes_with_replacements_and_the_supplied_request_id() {
     assert!(result["timings_ms"]["total"].is_u64());
 }
 
+// As Python: a dictation goes through the same noise removal as a session.
+#[test]
+fn a_cough_written_as_words_is_removed_before_replacements() {
+    let host = Host::launch(false, true);
+    let pcm = speech(1000);
+    let options = r#"{"mode":"transcribe","replacements":[{"say":"btw","write":"by the way"}]}"#;
+    let addr = host.addr;
+    let body = form(Some(&wav(&pcm, 1)), Some(options));
+    let client = std::thread::spawn(move || post(addr, &body));
+    reply(
+        host.upload(&pcm),
+        200,
+        r#"{"text":"(coughs) Cough. btw it works","language":"en"}"#,
+    );
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(result["raw"], "(coughs) Cough. btw it works");
+    assert_eq!(result["text"], "by the way it works");
+    assert_eq!(result["warnings"], json!(["noise_removed"]));
+}
+
 #[test]
 fn silence_is_an_empty_result_without_recognition() {
     let host = Host::launch(false, true);

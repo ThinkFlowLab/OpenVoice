@@ -429,3 +429,89 @@ fn listen_respond_forwards_the_answer_as_it_is_written() {
     assert!(r["timings_ms"]["respond"].is_u64());
     done(&mut ws);
 }
+
+/// An MCP server that writes the names of its environment to a file named
+/// by its first argument, then serves no tools.
+const ENV_SERVER: &str = r#"
+import json, os, sys
+with open(sys.argv[1], "w") as f:
+    json.dump(sorted(os.environ), f)
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "env", "version": "1"}} \
+        if m["method"] == "initialize" else {"tools": []}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#;
+
+/// As the MCP SDK: a server gets a few of the host's variables, with or
+/// without `env`, then its own; never the rest, such as a model's API key.
+/// An `env` that is not an object skips the server, as Python's
+/// StdioServerParameters refuses it.
+#[test]
+fn mcp_servers_get_only_safe_variables_and_their_own() {
+    let dir = std::env::temp_dir().join(format!("openvoice-mcp-env-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("server.py"), ENV_SERVER).unwrap();
+    let server = |name: &str, env: Option<Value>| {
+        let mut config = json!({"command": "/usr/bin/python3",
+            "args": ["-I", dir.join("server.py"), dir.join(format!("{name}.json"))]});
+        if let Some(env) = env {
+            config["env"] = env;
+        }
+        config
+    };
+    let config = json!({"mcpServers": {
+        "plain": server("plain", None),
+        "null": server("null", Some(Value::Null)),
+        "empty": server("empty", Some(json!({}))),
+        "own": server("own", Some(json!({"OWN": "1"}))),
+        "bad": server("bad", Some(json!(["OWN"]))),
+    }});
+    std::fs::write(dir.join("mcp.json"), config.to_string()).unwrap();
+    let llm = TcpListener::bind("127.0.0.1:0").unwrap();
+    let _host = Host::configured(|cmd, addr| {
+        cmd.args(["--contract-asr", "--contract-polish"])
+            .env("OPENVOICE_ASR_URL", format!("http://{addr}"))
+            .env("OPENVOICE_MCP", dir.join("mcp.json"))
+            .env(
+                "OPENVOICE_LLM_URL",
+                format!("http://{}", llm.local_addr().unwrap()),
+            )
+            .env("PATH", "/usr/bin:/bin")
+            .env("OPENVOICE_TEST_SECRET", "key")
+            .env("TERM", "() { :; }");
+    });
+    let seen = |name: &str| -> Vec<String> {
+        let path = dir.join(format!("{name}.json"));
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(names) = serde_json::from_str(&text)
+            {
+                return names;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{name} did not start");
+    };
+    for name in ["plain", "null", "empty", "own"] {
+        let names = seen(name);
+        assert!(names.iter().any(|n| n == "PATH"), "{name}: {names:?}");
+        assert!(
+            !names
+                .iter()
+                .any(|n| n == "OPENVOICE_TEST_SECRET" || n == "OPENVOICE_MCP"),
+            "{name}: {names:?}"
+        );
+        // A shell function is never passed on.
+        assert!(!names.iter().any(|n| n == "TERM"), "{name}: {names:?}");
+        assert_eq!(
+            names.iter().any(|n| n == "OWN"),
+            name == "own",
+            "{name}: {names:?}"
+        );
+    }
+    assert!(!dir.join("bad.json").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

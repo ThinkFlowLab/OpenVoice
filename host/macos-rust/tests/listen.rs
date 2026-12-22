@@ -72,16 +72,18 @@ impl Host {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stderr.as_mut().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let addr: SocketAddr = line
-            .trim()
-            .strip_prefix("Experimental OpenVoice host listening on ")
-            .unwrap()
-            .parse()
-            .unwrap();
+        // Warnings (an MCP server skipped) may come first.
+        let mut stderr = BufReader::new(child.stderr.as_mut().unwrap());
+        let addr: SocketAddr = loop {
+            let mut line = String::new();
+            assert!(stderr.read_line(&mut line).unwrap() > 0, "the host exited");
+            if let Some(addr) = line
+                .trim()
+                .strip_prefix("Experimental OpenVoice host listening on ")
+            {
+                break addr.parse().unwrap();
+            }
+        };
         assert!(addr.ip().is_loopback());
         Self { child, addr, stub }
     }

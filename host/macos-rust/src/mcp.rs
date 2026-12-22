@@ -249,17 +249,25 @@ async fn connect(config: &Value) -> Result<Link, String> {
     for arg in config["args"].as_array().into_iter().flatten() {
         process.arg(arg.as_str().ok_or("args must be strings")?);
     }
-    if let Some(env) = config["env"].as_object() {
-        // As the MCP SDK: a few of the host's variables, then the server's own.
-        process.env_clear();
-        for key in ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"] {
-            if let Some(v) = std::env::var_os(key) {
-                process.env(key, v);
+    // As the MCP SDK (`get_default_environment`), with or without `env`: a
+    // few of the host's variables, never a shell function, then the
+    // server's own. Nothing else of the host's, such as a model's API key.
+    process.env_clear();
+    for key in ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"] {
+        if let Some(v) = std::env::var_os(key).filter(|v| !v.as_encoded_bytes().starts_with(b"()"))
+        {
+            process.env(key, v);
+        }
+    }
+    match &config["env"] {
+        Value::Null => {}
+        Value::Object(env) => {
+            for (k, v) in env {
+                process.env(k, v.as_str().ok_or("env values must be strings")?);
             }
         }
-        for (k, v) in env {
-            process.env(k, v.as_str().ok_or("env values must be strings")?);
-        }
+        // As Python's StdioServerParameters, which refuses it: skipped.
+        _ => return Err("env must be an object".to_string()),
     }
     if let Some(cwd) = config["cwd"].as_str() {
         process.current_dir(cwd);

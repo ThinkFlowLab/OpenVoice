@@ -73,16 +73,6 @@ impl Replacements {
             .collect()
     }
 
-    // Keep summary matching inside the shared ASCII/Han subset. In
-    // particular, Python normalizes hyphens again during table lookup.
-    pub fn supported_for_summary(&self) -> bool {
-        self.rules.iter().all(|rule| {
-            rule.key
-                .iter()
-                .all(|&c| c.is_ascii_alphanumeric() || c == ' ' || ('一'..='鿿').contains(&c))
-        })
-    }
-
     pub fn apply(&self, raw: &str) -> Option<String> {
         let mut text = String::with_capacity(raw.len());
         let mut rest = raw;

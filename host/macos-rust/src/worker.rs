@@ -662,7 +662,7 @@ impl Worker {
         let base = endpoint.strip_suffix("/chat/completions")?;
         let Ok(data) = response_json(
             self.get(&format!("{base}/models"))
-                .timeout(Duration::from_secs(1)),
+                .timeout(Duration::from_secs(3)),
             MODEL_LIST,
         )
         .await
@@ -694,7 +694,6 @@ impl Worker {
         &self,
         source: &str,
         form: crate::summary::Form,
-        language: &str,
         dictionary: &crate::dictionary::Dictionary,
     ) -> Option<String> {
         if !self.can_summarize() {
@@ -715,12 +714,9 @@ impl Worker {
         {
             return None;
         }
-        crate::summary::checked(
-            source,
-            choice["message"]["content"].as_str()?,
-            form,
-            language,
-        )
+        // As Python: the tidied answer, kept only if the guard passes.
+        let candidate = crate::summary::tidy(choice["message"]["content"].as_str()?);
+        crate::summary::summarized(source, &candidate).then_some(candidate)
     }
 
     pub fn can_translate(&self) -> bool {

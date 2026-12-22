@@ -369,9 +369,6 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
         return Err(UNSUPPORTED);
     }
     let replacements = Replacements::parse(entries).ok_or(BAD)?;
-    if summarizing && !replacements.supported_for_summary() {
-        return Err(UNSUPPORTED);
-    }
     let dictionary = Dictionary::parse(value.get("dictionary")).ok_or(BAD)?;
     // As Python: a value outside the two is invalid; "fast" without a fast
     // model is a supported option this host lacks.
@@ -1144,29 +1141,27 @@ pub(crate) async fn process(
         "translate"
     } else if let Mode::Summarize(form) = options.mode {
         if !raw.is_empty() {
-            if let Some(prepared) = summary::prepare(raw, &language) {
-                text = prepared;
-                if summary::worth_summarizing(&text) {
-                    let started = Instant::now();
-                    models["llm"] = json!(worker.models().summary);
-                    let candidate = waiter
-                        .wait(worker.summarize(&text, form, &language, &options.dictionary))
-                        .await?;
-                    timings["summarize"] = json!(started.elapsed().as_millis());
-                    match candidate {
-                        Some(output) => text = output,
-                        None => warnings.push("summarize_failed"),
-                    }
-                } else if !text.is_empty() {
-                    warnings.push("summary_not_needed");
+            // As Python: hesitations go first in English and Chinese; a
+            // short dictation is its own summary.
+            text = summary::prepare(raw, &language);
+            if summary::worth_summarizing(&text) {
+                let started = Instant::now();
+                models["llm"] = json!(worker.models().summary);
+                let candidate = waiter
+                    .wait(worker.summarize(&text, form, &options.dictionary))
+                    .await?;
+                timings["summarize"] = json!(started.elapsed().as_millis());
+                match candidate {
+                    Some(output) => text = output,
+                    None => warnings.push("summarize_failed"),
                 }
-                let Some(expanded) = options.replacements.apply(&text) else {
-                    return Ok(Err(Failure::Expansion));
-                };
-                text = expanded;
             } else {
-                warnings.push("summarize_failed");
+                warnings.push("summary_not_needed");
             }
+            let Some(expanded) = options.replacements.apply(&text) else {
+                return Ok(Err(Failure::Expansion));
+            };
+            text = expanded;
         }
         "summarize"
     } else if options.mode == Mode::Respond {

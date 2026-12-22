@@ -110,21 +110,28 @@ fn new_id() -> String {
 
 /// Sends a `confirm` event and waits for the answer or the timeout (= no).
 async fn ask(events: &Events, name: &str, label: String, args: &Value) -> bool {
+    /// Takes the confirmation off `WAITING` however the wait ends, even
+    /// when the request is dropped while it waits: Python's `finally`.
+    struct Waiting(String);
+    impl Drop for Waiting {
+        fn drop(&mut self) {
+            WAITING.lock().unwrap().remove(&self.0);
+        }
+    }
     let id = new_id();
     let (sender, answer) = oneshot::channel();
     WAITING.lock().unwrap().insert(id.clone(), sender);
+    let _waiting = Waiting(id.clone());
     let sent = events.send((
         "confirm",
         json!({"id": id, "name": name, "label": label, "arguments": args,
                "timeout_s": CONFIRM_SECONDS}),
     ));
-    let approved = sent.is_ok()
+    sent.is_ok()
         && matches!(
             tokio::time::timeout(Duration::from_secs(CONFIRM_SECONDS), answer).await,
             Ok(Ok(true))
-        );
-    WAITING.lock().unwrap().remove(&id);
-    approved
+        )
 }
 
 /// Python's `respond`: the answer to the request (or the rewrite of the
@@ -638,5 +645,21 @@ mod tests {
         assert!(resolve("abc", true));
         assert!(!waiting("abc"));
         assert_eq!(new_id().len(), 32);
+    }
+
+    /// A request dropped while it waits for the user (its session closed)
+    /// leaves no confirmation behind, as Python's `finally`.
+    #[tokio::test]
+    async fn a_dropped_wait_leaves_no_confirmation() {
+        let (events, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        let wait =
+            tokio::spawn(async move { ask(&events, "ring", "Ring".into(), &json!({})).await });
+        let (kind, event) = sent.recv().await.unwrap();
+        assert_eq!(kind, "confirm");
+        let id = event["id"].as_str().unwrap().to_owned();
+        assert!(waiting(&id));
+        wait.abort();
+        assert!(wait.await.unwrap_err().is_cancelled());
+        assert!(!waiting(&id));
     }
 }

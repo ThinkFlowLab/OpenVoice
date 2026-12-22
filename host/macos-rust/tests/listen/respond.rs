@@ -26,6 +26,8 @@ struct Agent {
     host: Host,
     llm: TcpListener,
     _dir: Option<std::path::PathBuf>,
+    /// Whether the model's context was looked up: once per host.
+    discovered: std::cell::Cell<bool>,
 }
 
 impl Agent {
@@ -60,11 +62,22 @@ impl Agent {
             host,
             llm,
             _dir: dir,
+            discovered: Default::default(),
         }
+    }
+
+    /// The model list, asked once, as Python's `room`: a context far above
+    /// what respond asks for.
+    fn models(&self, body: &str) {
+        let (stream, _) = worker_request(&self.llm, "GET", "/v1/models", 0);
+        reply(stream, 200, body);
     }
 
     /// The next chat request, which must be streamed.
     fn chat(&self) -> (TcpStream, Value) {
+        if !self.discovered.replace(true) {
+            self.models(r#"{"data":[{"id":"experimental-polish-stub","max_model_len":32768}]}"#);
+        }
         let (stream, body) = request(&self.llm, "/v1/chat/completions", 1 << 20);
         let payload: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["stream"], true);
@@ -570,4 +583,53 @@ fn a_cough_while_an_action_waits_keeps_it_waiting() {
     assert_eq!(value["result"]["tool_calls"][0]["approved"], true);
     stop(&mut ws);
     done(&mut ws);
+}
+
+/// As Python's `room`: the answer's `max_tokens` is capped at the context
+/// the model's server reports. A lookup that fails is tried again; one
+/// that works is kept.
+#[test]
+fn respond_caps_its_answer_at_the_models_context() {
+    let a = Agent::launch(false);
+    a.discovered.set(true);
+    let ask = |models: Option<&str>, wanted: Value| {
+        let answer = post(&a.host, "/v1/respond", r#"{"text":"Hi."}"#);
+        if let Some(body) = models {
+            a.models(body);
+        }
+        let (stream, payload) = a.chat();
+        assert_eq!(payload["max_tokens"], wanted);
+        reply(stream, 200, &streamed(&["Hello."], None, "stop"));
+        let (status, result) = answer.join().unwrap();
+        assert_eq!((status, result["text"].clone()), (200, json!("Hello.")));
+    };
+    // Not JSON: what respond asks for, and the next request asks again.
+    ask(Some("oops"), json!(400));
+    ask(
+        Some(r#"{"data":[{"id":"other"},{"id":"experimental-polish-stub","max_model_len":300}]}"#),
+        json!(300),
+    );
+    // Kept: no lookup.
+    ask(None, json!(300));
+}
+
+/// A context given as text makes Python's `min` raise: the answer fails
+/// before the model is asked, and keeps failing.
+#[test]
+fn respond_fails_on_a_context_given_as_text() {
+    let a = Agent::launch(false);
+    a.discovered.set(true);
+    for models in [
+        Some(r#"{"data":[{"id":"experimental-polish-stub","max_model_len":"4096"}]}"#),
+        None,
+    ] {
+        let answer = post(&a.host, "/v1/respond", r#"{"text":"Hi."}"#);
+        if let Some(body) = models {
+            a.models(body);
+        }
+        let (status, result) = answer.join().unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(result["warnings"], json!(["respond_failed"]));
+    }
+    assert_eq!(a.llm.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }

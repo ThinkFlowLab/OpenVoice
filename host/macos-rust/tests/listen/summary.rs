@@ -77,7 +77,7 @@ impl Summary {
         if !self.discovered.replace(true) {
             self.models(200, r#"{"data":[]}"#);
         }
-        self.chat(source, bullets, 600)
+        self.chat(source, bullets, json!(600))
     }
 
     fn models(&self, status: u16, body: &str) {
@@ -85,7 +85,7 @@ impl Summary {
         reply(stream, status, body);
     }
 
-    fn chat(&self, source: &str, bullets: bool, limit: u64) -> TcpStream {
+    fn chat(&self, source: &str, bullets: bool, limit: Value) -> TcpStream {
         let (stream, body) = request(&self.llm, "/v1/chat/completions", 8192);
         let payload: Value = serde_json::from_slice(&body).unwrap();
         let mut policy = String::from(
@@ -484,7 +484,7 @@ fn context_lookup_retries_failure_and_caches_only_the_matching_model() {
             _ => (),
         }
         reply(
-            s.chat(&source, false, limit),
+            s.chat(&source, false, json!(limit)),
             200,
             &completion("Plan ahead.", "stop"),
         );
@@ -493,7 +493,7 @@ fn context_lookup_retries_failure_and_caches_only_the_matching_model() {
 }
 
 #[test]
-fn discovery_timeout_retries_and_invalid_context_declines_chat() {
+fn discovery_timeout_retries_and_the_context_is_sent_as_python_reads_it() {
     let s = Summary::launch();
     let source = "plan ".repeat(40).trim().to_owned();
     let ws = s.session(&source, "en", input());
@@ -501,23 +501,22 @@ fn discovery_timeout_retries_and_invalid_context_declines_chat() {
     // As Python, the lookup waits three seconds.
     std::thread::sleep(Duration::from_millis(1500));
     reply(
-        s.chat(&source, false, 600),
+        s.chat(&source, false, json!(600)),
         200,
         &completion("Plan ahead.", "stop"),
     );
     s.finish(ws, &source, "en", "Plan ahead.", &[], true);
+    // As Python's `min(600, -1)`: sent as it is, and kept; the model
+    // refuses it.
     let ws = s.session(&source, "en", input());
     s.models(
         200,
         r#"{"data":[{"id":"experimental-summary-stub","max_model_len":-1}]}"#,
     );
+    reply(s.chat(&source, false, json!(-1)), 400, "{}");
     s.finish(ws, &source, "en", &source, FAILED, true);
     let ws = s.session(&source, "en", input());
-    s.models(
-        200,
-        r#"{"data":[{"id":"experimental-summary-stub","max_model_len":2048}]}"#,
-    );
-    let mut stream = s.chat(&source, false, 600);
+    let mut stream = s.chat(&source, false, json!(-1));
     stream
         .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n{")
         .unwrap();

@@ -63,7 +63,13 @@ fn mixed(source: &str) -> String {
 }
 
 /// `terms`: the dictionary's terms, comma-separated, or empty.
-pub fn request(source: &str, form: Form, limit: u64, model: &str, terms: &str) -> String {
+pub fn request(
+    source: &str,
+    form: Form,
+    limit: serde_json::Value,
+    model: &str,
+    terms: &str,
+) -> String {
     let instruction = match form {
         Form::Paragraph => "Write one short paragraph.",
         Form::Bullets => {
@@ -142,7 +148,8 @@ mod tests {
     fn mixed_english_matches_python() {
         let system = |source: &str| {
             let body: serde_json::Value =
-                serde_json::from_str(&request(source, Form::Paragraph, 9, "m", "T")).unwrap();
+                serde_json::from_str(&request(source, Form::Paragraph, 9.into(), "m", "T"))
+                    .unwrap();
             body["messages"][0]["content"].as_str().unwrap().to_owned()
         };
         // Python: prompts.summary(text, "paragraph", [Term(term="T")])
@@ -172,7 +179,8 @@ mod tests {
     fn dictionary_terms_are_spelled_as_written() {
         let system = |terms: &str| {
             let body: serde_json::Value =
-                serde_json::from_str(&request("text", Form::Paragraph, 600, "m", terms)).unwrap();
+                serde_json::from_str(&request("text", Form::Paragraph, 600.into(), "m", terms))
+                    .unwrap();
             body["messages"][0]["content"].as_str().unwrap().to_owned()
         };
         assert!(system("").ends_with("Write one short paragraph."));
@@ -235,7 +243,8 @@ mod tests {
                 .filter(|t| !t.is_empty())
                 .collect();
             let body: serde_json::Value =
-                serde_json::from_str(&request(text, form, 600, "m", &terms.join(", "))).unwrap();
+                serde_json::from_str(&request(text, form, 600.into(), "m", &terms.join(", ")))
+                    .unwrap();
             (body["messages"] != c["messages"]).then(|| format!("{text:?}: {}", body["messages"]))
         });
     }

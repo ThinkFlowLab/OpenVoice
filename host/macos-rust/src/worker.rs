@@ -8,7 +8,7 @@ use std::{
     collections::HashMap,
     env, io,
     num::NonZeroU16,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -19,10 +19,9 @@ pub struct Worker {
     /// The faster speech model (`speed: "fast"`, and live partials), if any.
     fast: Option<String>,
     chat: Option<String>,
-    summary_limit: Arc<OnceLock<u64>>,
-    /// The translation model's context (`max_model_len`), once known; None
-    /// when its server names none.
-    mt_context: Arc<OnceLock<Option<u64>>>,
+    /// Python's `contexts`: what each model's server reports as its
+    /// context (`max_model_len`), once a lookup has worked.
+    contexts: Arc<Mutex<HashMap<(String, String), Value>>>,
     polish: bool,
     summarize: bool,
     mt: Option<String>,
@@ -233,8 +232,7 @@ impl Worker {
             endpoint: transcriptions(&asr),
             fast: fast.as_ref().map(transcriptions),
             chat: Some(chat(&llm)),
-            summary_limit: Arc::default(),
-            mt_context: Arc::default(),
+            contexts: Arc::default(),
             polish: true,
             summarize: true,
             mt: Some(chat(&mt)),
@@ -339,8 +337,7 @@ impl Worker {
             endpoint: format!("http://127.0.0.1:{asr}/v1/audio/transcriptions"),
             fast: None,
             chat,
-            summary_limit: Arc::default(),
-            mt_context: Arc::default(),
+            contexts: Arc::default(),
             polish,
             summarize,
             mt,
@@ -653,41 +650,58 @@ impl Worker {
         self.summarize && self.chat.is_some()
     }
 
-    // Shared by sessions on this configured stub. Failed lookups stay uncached.
-    async fn summary_tokens(&self, endpoint: &str) -> Option<u64> {
-        const DEFAULT: u64 = 600;
-        if let Some(&tokens) = self.summary_limit.get() {
-            return Some(tokens);
-        }
+    /// Python's `room(k, wanted)`: `wanted` output tokens, capped at the
+    /// context the model's server reports, which vLLM would otherwise
+    /// refuse. A lookup that fails is tried again next time; one that works
+    /// is kept, even when it names no context. `None` where Python's `min`
+    /// raises (a context given as text, a list or an object): the request
+    /// then fails, as Python's does.
+    pub(crate) async fn room(&self, endpoint: &str, model: &str, wanted: u64) -> Option<Value> {
+        let key = (endpoint.to_owned(), model.to_owned());
+        let known = self.contexts.lock().unwrap().get(&key).cloned();
+        let context = match known {
+            Some(context) => context,
+            None => {
+                let Some(found) = self.context(endpoint, model).await else {
+                    return Some(json!(wanted));
+                };
+                self.contexts
+                    .lock()
+                    .unwrap()
+                    .entry(key)
+                    .or_insert(found)
+                    .clone()
+            }
+        };
+        capped(wanted, &context)
+    }
+
+    /// Python's lookup: `next((row.get("max_model_len") for row in
+    /// r.json()["data"] if row["id"] == model), None)`, whatever the
+    /// status. `None` where Python's raises: no JSON, no list of rows, or a
+    /// row before the model's that is not an object with an `id`.
+    async fn context(&self, endpoint: &str, model: &str) -> Option<Value> {
         let base = endpoint.strip_suffix("/chat/completions")?;
-        let Ok(data) = response_json(
-            self.get(&format!("{base}/models"))
-                .timeout(Duration::from_secs(3)),
-            MODEL_LIST,
-        )
-        .await
-        else {
-            return Some(DEFAULT);
-        };
-        let Some(rows) = data["data"].as_array() else {
-            return Some(DEFAULT);
-        };
-        let mut tokens = DEFAULT;
-        for row in rows {
-            let Some(id) = row["id"].as_str() else {
-                return Some(DEFAULT);
-            };
-            if id == self.models.summary {
-                if !row["max_model_len"].is_null() {
-                    let context = row["max_model_len"].as_u64()?;
-                    if context > 0 {
-                        tokens = DEFAULT.min(context);
-                    }
-                }
-                break;
+        let mut response = self
+            .get(&format!("{base}/models"))
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .ok()?;
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if body.len() + chunk.len() > MODEL_LIST {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let data: Value = serde_json::from_slice(&body).ok()?;
+        for row in data.get("data")?.as_array()? {
+            if row.as_object()?.get("id")? == model {
+                return Some(row.get("max_model_len").cloned().unwrap_or(Value::Null));
             }
         }
-        Some(*self.summary_limit.get_or_init(|| tokens))
+        Some(Value::Null)
     }
 
     pub async fn summarize(
@@ -700,7 +714,7 @@ impl Worker {
             return None;
         }
         let endpoint = self.chat.as_deref()?;
-        let limit = self.summary_tokens(endpoint).await?;
+        let limit = self.room(endpoint, &self.models.summary, 600).await?;
         let terms = dictionary.terms().collect::<Vec<_>>().join(", ");
         let body = crate::summary::request(source, form, limit, &self.models.summary, &terms);
         let data = self
@@ -731,40 +745,6 @@ impl Worker {
         self.chat.is_some()
     }
 
-    /// Python's `room("mt", wanted)`: `wanted` output tokens, capped at the
-    /// translation model's context, which vLLM would otherwise refuse. A
-    /// failed lookup is asked again next time.
-    async fn mt_room(&self, endpoint: &str, wanted: u64) -> u64 {
-        if let Some(context) = self.mt_context.get() {
-            return context.map_or(wanted, |c| wanted.min(c));
-        }
-        let Some(base) = endpoint.strip_suffix("/chat/completions") else {
-            return wanted;
-        };
-        let request = self
-            .get(&format!("{base}/models"))
-            .timeout(Duration::from_secs(3));
-        let Ok(data) = response_json(request, MODEL_LIST).await else {
-            return wanted;
-        };
-        let Some(rows) = data["data"].as_array() else {
-            return wanted;
-        };
-        let mut context = None;
-        for row in rows {
-            let Some(id) = row["id"].as_str() else {
-                return wanted;
-            };
-            if id == self.models.mt {
-                // Absent, null or 0: no cap, as Python's `contexts[k] or wanted`.
-                context = row["max_model_len"].as_u64().filter(|&n| n > 0);
-                break;
-            }
-        }
-        let context = *self.mt_context.get_or_init(|| context);
-        context.map_or(wanted, |c| wanted.min(c))
-    }
-
     /// Python's `translate`: `source` into `target` (a code from
     /// `translate::LANGUAGES`), with the dictionary's terms and `kept`
     /// (what replacements wrote) as Hy-MT2's terminology. `None` when the
@@ -790,7 +770,7 @@ impl Worker {
             "model": self.models.mt,
             "messages": crate::translate::messages(source, language, &terms),
             "temperature": 0,
-            "max_tokens": self.mt_room(endpoint, wanted).await,
+            "max_tokens": self.room(endpoint, &self.models.mt, wanted).await?,
         })
         .to_string();
         let data = self
@@ -838,6 +818,15 @@ impl Worker {
 
     /// A streamed chat completion on the text model (respond mode): the
     /// response, once the server accepted the request.
+    /// `room` for respond's model on the chat endpoint; `wanted` when
+    /// there is none, and the request then fails as it is sent.
+    pub async fn chat_room(&self, wanted: u64) -> Option<Value> {
+        match self.chat.as_deref() {
+            Some(endpoint) => self.room(endpoint, &self.models.llm, wanted).await,
+            None => Some(json!(wanted)),
+        }
+    }
+
     pub async fn chat_stream(&self, body: String) -> Option<reqwest::Response> {
         let endpoint = self.chat.as_ref()?;
         let response = self
@@ -862,6 +851,31 @@ impl Worker {
             .body(body);
         response_json(request, REPLY).await.ok()
     }
+}
+
+/// Python's `min(wanted, context or wanted)`: a context that is 0, null,
+/// false or empty leaves `wanted`; a number or `true` (1) below it is sent
+/// as given; text, a list or an object makes Python raise.
+fn capped(wanted: u64, context: &Value) -> Option<Value> {
+    let below = match context {
+        Value::Null | Value::Bool(false) => false,
+        Value::Bool(true) => wanted > 1,
+        Value::Number(n) => match (n.as_u64(), n.as_i64(), n.as_f64()) {
+            (Some(c), ..) => c != 0 && c < wanted,
+            (None, Some(_), _) => true,
+            (_, _, Some(c)) => c != 0.0 && c < wanted as f64,
+            _ => false,
+        },
+        Value::String(s) if s.is_empty() => false,
+        Value::Array(a) if a.is_empty() => false,
+        Value::Object(o) if o.is_empty() => false,
+        _ => return None,
+    };
+    Some(if below {
+        context.clone()
+    } else {
+        json!(wanted)
+    })
 }
 
 async fn response_json(
@@ -916,4 +930,41 @@ fn host(url: &str) -> String {
 /// On this Mac, as Python's `Route.local`.
 fn local(url: &str) -> bool {
     matches!(host(url).as_str(), "127.0.0.1" | "localhost" | "::1")
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::capped;
+    use serde_json::{Value, json};
+
+    /// Python's `min(400, context or 400)` for each kind of JSON value, as
+    /// Python 3.12 gives it; `None` where it raises.
+    #[test]
+    fn the_cap_is_pythons_min() {
+        for (context, python) in [
+            ("null", Some("400")),
+            ("false", Some("400")),
+            ("true", Some("true")),
+            ("0", Some("400")),
+            ("0.0", Some("400")),
+            ("-0.0", Some("400")),
+            (r#""""#, Some("400")),
+            ("[]", Some("400")),
+            ("{}", Some("400")),
+            ("300", Some("300")),
+            ("400", Some("400")),
+            ("1000", Some("400")),
+            ("-1", Some("-1")),
+            ("300.5", Some("300.5")),
+            ("1e3", Some("400")),
+            (r#""4096""#, None),
+            ("[1]", None),
+            (r#"{"a":1}"#, None),
+        ] {
+            let context: Value = serde_json::from_str(context).unwrap();
+            let python = python.map(|p| serde_json::from_str::<Value>(p).unwrap());
+            assert_eq!(capped(400, &context), python, "{context}");
+        }
+        assert_eq!(capped(400, &json!(399)), Some(json!(399)));
+    }
 }

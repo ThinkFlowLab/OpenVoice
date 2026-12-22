@@ -164,11 +164,16 @@ pub async fn respond(worker: &Worker, request: &Ask, events: Option<&Events>) ->
     let failed = |calls| Answer { text: None, calls };
     for turn in 0..TURNS {
         let last = turn == TURNS - 1;
+        // A rewrite of the selection can be longer than it: about 2 tokens
+        // per character, plus a short answer; as Python, capped at the
+        // model's context.
+        let wanted = 400 + 2 * request.selected_text.chars().count() as u64;
+        let Some(max_tokens) = worker.chat_room(wanted).await else {
+            return failed(calls);
+        };
         let mut body = json!({
             "model": worker.models().llm, "messages": messages, "temperature": 0,
-            // A rewrite of the selection can be longer than it: about 2 tokens
-            // per character, plus a short answer.
-            "max_tokens": 400 + 2 * request.selected_text.chars().count(),
+            "max_tokens": max_tokens,
             "stream": true,
         });
         if !specs.is_empty() && !last {

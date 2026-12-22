@@ -63,7 +63,9 @@ impl Host {
             .env_clear()
             .env("OPENVOICE_PORT", "0")
             .env("OPENVOICE_MAX_AUDIO_SECONDS", "3")
-            .env("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "3000");
+            .env("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "3000")
+            // --app warms its models; only the warm-up tests want that.
+            .env("OPENVOICE_WARM_UP", "0");
         configure(&mut command, stub.local_addr().unwrap());
         let mut child = command
             .stdout(Stdio::piped())
@@ -870,8 +872,9 @@ fn replacement_limit_counts_utf8_bytes_without_truncation() {
     let host = Host::launch(false, true);
     let write = format!("{}a", "é".repeat(1023));
     let entries = json!([{"say":"x","write":write}]);
-    let raw = "x ".repeat(16);
-    let expected = format!("{write} ").repeat(16);
+    // The recognizer's text arrives trimmed, as in Python.
+    let raw = format!("{}x.", "x ".repeat(15));
+    let expected = format!("{}{write}.", format!("{write} ").repeat(15));
     assert_eq!(expected.len(), 32 * 1024);
     let mut ws = shortcuts(&host, entries.clone(), &raw);
     check_result(&mut ws, &raw, &expected);
@@ -935,13 +938,17 @@ impl Polish {
     }
 
     fn pending(&self, raw: &str) -> TcpStream {
-        let (stream, body) = request(&self.chat, "/v1/chat/completions", 8192);
+        let (stream, body) = request(&self.chat, "/v1/chat/completions", 1 << 20);
         let payload: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["model"], "experimental-polish-stub");
         assert_eq!(payload["temperature"], 0);
         let messages = payload["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["role"], "system");
+        // Python's clean-up policy, and the transcript's language.
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.starts_with("Act as a verbatim dictation editor."));
+        assert!(system.ends_with(". Return it in English.") || system.ends_with("filler 那个)."));
         assert_eq!(messages[1]["role"], "user");
         let envelope: Value =
             serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
@@ -997,11 +1004,16 @@ fn default_and_explicit_polish_keep_raw_and_skip_clean_text() {
         polished(ws, raw, edit, None, true);
         p.no_extra_calls();
     }
+    // As Python, Chinese goes to the model too.
+    let raw = "嗯，明天见。";
+    let ws = p.session(raw, true);
+    reply(p.pending(raw), 200, &completion("明天见。", "stop"));
+    polished(ws, raw, "明天见。", None, true);
+    p.no_extra_calls();
     for (raw, warning) in [
         ("See you at three.", "polish_not_needed"),
         ("The umbrella is here.", "polish_not_needed"),
         ("", "polish_skipped_empty"),
-        ("嗯，明天见。", "polish_failed"),
     ] {
         polished(p.session(raw, true), raw, raw, Some(warning), false);
         p.no_extra_calls();
@@ -1060,23 +1072,17 @@ fn polish_failure_timeout_redirect_and_bounds_preserve_raw() {
         polished(ws, raw, raw, Some("polish_failed"), true);
         p.no_extra_calls();
     }
-    let long = format!("um {}", "x".repeat(4096));
-    polished(
-        p.session(&long, false),
-        &long,
-        &long,
-        Some("polish_failed"),
-        false,
-    );
-    let escaped = format!("um {}", "\\".repeat(2100));
-    polished(
-        p.session(&escaped, true),
-        &escaped,
-        &escaped,
-        Some("polish_failed"),
-        true,
-    );
-    p.no_extra_calls();
+    // As Python, a long transcript and one that escapes to more bytes go
+    // to the model like any other.
+    for raw in [
+        format!("um {}", "word ".repeat(1000).trim_end()),
+        format!("um say {} now", "\\".repeat(2100)),
+    ] {
+        let ws = p.session(&raw, true);
+        reply(p.pending(&raw), 200, &completion(&raw[3..], "stop"));
+        polished(ws, &raw, &raw[3..], None, true);
+        p.no_extra_calls();
+    }
 }
 
 #[test]
@@ -1090,6 +1096,14 @@ fn disconnect_cancels_polish() {
         .set_read_timeout(Some(Duration::from_secs(1)))
         .unwrap();
     assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+    p.no_extra_calls();
+}
+
+fn expect_polish_accepted(raw: &str, edit: &str) {
+    let p = Polish::launch();
+    let ws = p.session(raw, false);
+    reply(p.pending(raw), 200, &completion(edit, "stop"));
+    polished(ws, raw, edit, None, true);
     p.no_extra_calls();
 }
 
@@ -1111,9 +1125,12 @@ fn punctuation_guard_operator_fallback() {
     expect_polish_fallback("Um, x > y.", "x < y.");
 }
 
+// Python's guard compares words, so commas may change: removing the
+// fillers of "I mean, we should, you know, ship it" needs that.
 #[test]
-fn punctuation_guard_comma_fallback() {
-    expect_polish_fallback("Um, let's eat, Sam.", "Let's eat Sam.");
+fn punctuation_guard_allows_comma_edits_as_python() {
+    expect_polish_accepted("Um, let's eat, Sam.", "Let's eat Sam.");
+    expect_polish_accepted("um stop, then go.", "Stop then, go.");
 }
 
 #[test]
@@ -1121,31 +1138,23 @@ fn punctuation_guard_moved_symbol_fallback() {
     expect_polish_fallback("Um, pay $5 or 10.", "Pay 5 or $10.");
     // The entire punctuation sequence is unchanged, including the final period.
     expect_polish_fallback("um pay $5 or 10.", "Pay 5 or $10.");
-    expect_polish_fallback("um stop, then go.", "Stop then, go.");
 }
 
 #[test]
 fn repeat_guard_double_negation_fallback() {
     expect_polish_fallback("I am not not going", "I am not going");
-}
-
-#[test]
-fn repeat_guard_phrase_fallback() {
-    expect_polish_fallback("turn left turn left then stop", "Turn left then stop.");
-}
-
-#[test]
-fn repeat_guard_multiple_copies_fallback() {
-    expect_polish_fallback("go now go now go now go now", "Go now.");
-}
-
-#[test]
-fn repeat_guard_ambiguous_deletions_fall_back_even_with_fillers() {
-    expect_polish_fallback("I I think so", "I think so.");
-    expect_polish_fallback("I do not I do not agree", "I do not agree.");
     expect_polish_fallback("um I am not not going", "I am not going.");
-    expect_polish_fallback("um um hi there", "Um hi there.");
-    expect_polish_fallback("we um should go", "We should go.");
+}
+
+// Repeats and fillers are what clean-up removes, as Python's guard allows.
+#[test]
+fn repeats_and_fillers_may_go_as_in_python() {
+    expect_polish_accepted("turn left turn left then stop", "Turn left then stop.");
+    expect_polish_accepted("go now go now go now go now", "Go now.");
+    expect_polish_accepted("I I think so", "I think so.");
+    expect_polish_accepted("I do not I do not agree", "I do not agree.");
+    expect_polish_accepted("um um hi there", "Um hi there.");
+    expect_polish_accepted("we um should go", "We should go.");
 }
 
 #[path = "listen/translate.rs"]
@@ -1171,6 +1180,12 @@ mod jobs;
 
 #[path = "listen/health.rs"]
 mod health;
+
+#[path = "listen/warm.rs"]
+mod warm;
+
+#[path = "listen/keys.rs"]
+mod keys;
 
 // The app sends the whole dictionary in `start`: far over the 4 KiB other
 // controls may use.

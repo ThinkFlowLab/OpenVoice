@@ -67,6 +67,34 @@ impl Dictionary {
             .filter(|t| !t.is_empty())
     }
 
+    /// Whether any alias occurs in `text`, case ignored, anywhere (Python's
+    /// `needs_polish`): the clean-up model writes it as its term.
+    pub fn alias_in(&self, text: &str) -> bool {
+        let lowered = text.to_lowercase();
+        self.0.iter().any(|e| {
+            e.aliases
+                .iter()
+                .any(|a| !a.is_empty() && lowered.contains(&a.to_lowercase()))
+        })
+    }
+
+    /// `raw` with the aliases of each term the model wrote in `candidate`
+    /// replaced by that term (Python's `accepted`): an alias the model
+    /// replaced with its term is not a change.
+    pub fn as_terms_in(&self, raw: &str, candidate: &str) -> String {
+        let written = candidate.to_lowercase();
+        let mut out = raw.to_owned();
+        for entry in &self.0 {
+            if entry.term.is_empty() || !written.contains(&entry.term.to_lowercase()) {
+                continue;
+            }
+            for alias in entry.aliases.iter().filter(|a| !a.is_empty()) {
+                out = replace_word(&out, alias, &entry.term);
+            }
+        }
+        out
+    }
+
     /// Each alias written as its term, as Python's `literal()`: whole
     /// words, case ignored, one entry and alias after another.
     pub fn apply_aliases(&self, text: &str) -> String {

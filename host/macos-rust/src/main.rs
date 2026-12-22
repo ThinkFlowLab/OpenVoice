@@ -94,6 +94,9 @@ async fn main() -> io::Result<()> {
     } else {
         worker::Worker::configured(bridge, polish, mt, summarize, seconds, timeout)?
     };
+    if let Some(worker) = &worker {
+        worker.warm_all();
+    }
     listen::silero::load();
     let jobs = jobs(worker.as_ref())?;
     let listener = TcpListener::bind(addr).await?;
@@ -223,7 +226,8 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
             "max_dictionary_terms": 500, "languages": ["auto", "en", "zh"]
         });
         if mt {
-            response["output_languages"] = json!([translate::TARGET]);
+            let codes: Vec<&str> = translate::LANGUAGES.iter().map(|(code, _)| *code).collect();
+            response["output_languages"] = json!(codes);
         }
         return Json(response);
     }

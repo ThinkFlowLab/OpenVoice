@@ -329,7 +329,7 @@ fn expansion_overflow_during_saturated_stop() {
     );
     assert_eq!(
         utterance(&mut ws, "transcript", 2),
-        json!({"type":"transcript","utterance":2,"raw":raw,"language":"en"})
+        json!({"type":"transcript","utterance":2,"raw":raw.trim(),"language":"en"})
     );
     expansion_error(&mut ws, 2);
     for n in 3..=10 {

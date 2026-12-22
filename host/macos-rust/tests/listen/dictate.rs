@@ -322,7 +322,8 @@ fn app_mode_routes_fast_speech_and_sends_dictionary_terms() {
     let dictionary = r#"[{"term":"Qwen3","aliases":["qwen 3"]},{"term":"vLLM"}]"#;
 
     // Fast speech, with the terms as the recognizer's prompt. In polish
-    // mode an alias is written as its term, by rule: no clean-up call.
+    // mode an alias sends the transcript to the clean-up model with the
+    // dictionary, as in Python, and the guard lets the term replace it.
     let addr = host.addr;
     let options = format!(r#"{{"mode":"polish","speed":"fast","dictionary":{dictionary}}}"#);
     let body = form(Some(&wav(&speech(1000), 1)), Some(&options));
@@ -335,11 +336,24 @@ fn app_mode_routes_fast_speech_and_sends_dictionary_terms() {
         200,
         r#"{"text":"we run qwen 3 on vllm","language":"en"}"#,
     );
+    let (stream, chat) = request(&host.stub, "/v1/chat/completions", 1 << 20);
+    let chat: Value = serde_json::from_slice(&chat).unwrap();
+    let envelope: Value =
+        serde_json::from_str(chat["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        envelope,
+        json!({"settings":{"dictionary":[{"term":"Qwen3","aliases":["qwen 3"]},{"term":"vLLM"}]},
+            "transcript":"we run qwen 3 on vllm"})
+    );
+    reply(stream, 200, &completion("We run Qwen3 on vLLM.", "stop"));
     let (status, result) = client.join().unwrap();
     assert_eq!(status, 200, "{result}");
     assert_eq!(result["raw"], "we run qwen 3 on vllm");
-    assert_eq!(result["text"], "we run Qwen3 on vllm");
-    assert_eq!(result["models"], json!({"asr":"fixture/fast"}));
+    assert_eq!(result["text"], "We run Qwen3 on vLLM.");
+    assert_eq!(
+        result["models"],
+        json!({"asr":"fixture/fast","llm":"fixture/llm"})
+    );
 
     // Accurate speech, and Hy-MT2's terminology prompt for translation.
     let options =
@@ -349,6 +363,7 @@ fn app_mode_routes_fast_speech_and_sends_dictionary_terms() {
     let (stream, upload) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
     assert!(has(&upload, &field("model", "fixture/asr")));
     reply(stream, 200, r#"{"text":"Qwen3 runs well","language":"en"}"#);
+    models(&host);
     let (stream, chat) = request(&host.stub, "/v1/chat/completions", 8192);
     let chat: Value = serde_json::from_slice(&chat).unwrap();
     let prompt = chat["messages"][0]["content"].as_str().unwrap();
@@ -443,6 +458,67 @@ fn app_mode_takes_the_apps_language_context_and_history() {
     assert_eq!(result["language"], "zh");
     assert_eq!(result["warnings"], json!([]));
 
+    // The app sends its shortcuts in polish mode too: applied after
+    // clean-up, as in Python.
+    let client = dictate(json!({"mode":"polish","language":"auto",
+        "replacements":[{"say":"btw","write":"by the way"}]}));
+    let (stream, _) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+    reply(
+        stream,
+        200,
+        r#"{"text":"Um, btw the build is green for you and me."}"#,
+    );
+    let (stream, _) = request(&host.stub, "/v1/chat/completions", 1 << 20);
+    reply(
+        stream,
+        200,
+        &completion("Btw the build is green for you and me.", "stop"),
+    );
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(
+        result["text"],
+        "By the way the build is green for you and me."
+    );
+    assert_eq!(result["warnings"], json!([]));
+
+    // In translate mode too: the shortcut goes in first, and what it wrote
+    // is kept as written, after the dictionary's terms, as in Python.
+    let client = dictate(
+        json!({"mode":"translate","output_language":"fr","language":"auto",
+        "dictionary":[{"term":"OpenVoice"}],
+        "replacements":[{"say":"my email","write":"sam@example.com"},{"say":"unused","write":"never"}]}),
+    );
+    let (stream, _) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+    reply(
+        stream,
+        200,
+        r#"{"text":"Send the file to my email today."}"#,
+    );
+    models(&host);
+    let (stream, chat) = request(&host.stub, "/v1/chat/completions", 1 << 20);
+    let chat: Value = serde_json::from_slice(&chat).unwrap();
+    assert_eq!(
+        chat["messages"][0]["content"],
+        "Reference the following translations:\nOpenVoice translates to OpenVoice\n\
+         sam@example.com translates to sam@example.com\n\nTranslate the following text into French. \
+         Note that you must ONLY output the translated result without any additional explanation:\
+         \n\nSend the file to sam@example.com today."
+    );
+    reply(
+        stream,
+        200,
+        &completion("Envoie le fichier à sam@example.com aujourd'hui.", "stop"),
+    );
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["raw"], "Send the file to my email today.");
+    assert_eq!(
+        result["text"],
+        "Envoie le fichier à sam@example.com aujourd'hui."
+    );
+    assert_eq!(result["warnings"], json!([]));
+
     for (options, code) in [
         (
             json!({"mode":"transcribe","language":"en_US"}),
@@ -465,4 +541,11 @@ fn app_mode_takes_the_apps_language_context_and_history() {
         let body = form(Some(&wav(&speech(1000), 1)), Some(&options.to_string()));
         failed(post(host.addr, &body), 400, code);
     }
+}
+
+// Before its first translation the host asks the server for the model's
+// context, as Python's `room` does.
+fn models(host: &Host) {
+    let (stream, _) = worker_request(&host.stub, "GET", "/v1/models", 0);
+    reply(stream, 200, r#"{"data":[]}"#);
 }

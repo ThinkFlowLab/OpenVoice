@@ -49,6 +49,9 @@ pub struct Ask {
     pub selected_text: String,
     /// A code from `translate::LANGUAGES`.
     pub output_language: Option<&'static str>,
+    /// A labelled session: user turns start with a voice tag
+    /// ("[Speaker S1] ") because several people may be talking.
+    pub speakers: bool,
 }
 
 /// The answer (`None` when the model failed) and the tool calls made.
@@ -281,10 +284,18 @@ pub async fn respond(
             if let Some(content) = delta["content"].as_str().filter(|c| !c.is_empty()) {
                 // Drops Markdown bold the model still emits sometimes.
                 text.push_str(&content.replace("**", ""));
+                let visible = if request.speakers {
+                    untag(text)
+                } else {
+                    text.as_str()
+                };
                 // Hold back leading whitespace a tool call might follow.
-                if !text.trim().is_empty() && text.len() > *shown {
-                    emit("delta", json!({"text": &text[*shown..]}));
-                    *shown = text.len();
+                if !visible.trim().is_empty()
+                    && visible.len() > *shown
+                    && let Some(new) = visible.get(*shown..)
+                {
+                    emit("delta", json!({"text": new}));
+                    *shown = visible.len();
                 }
             }
             for part in delta["tool_calls"].as_array().into_iter().flatten() {
@@ -339,7 +350,11 @@ pub async fn respond(
         }
         if pending.is_empty() {
             // The deltas were a preview.
-            let answer = tidy(&text);
+            let answer = tidy(if request.speakers {
+                untag(&text)
+            } else {
+                &text
+            });
             if private
                 && !answer.is_empty()
                 && let Some(n) = &tools.notes
@@ -487,7 +502,24 @@ async fn today() -> Option<String> {
     (out.status.success() && !date.is_empty()).then_some(date)
 }
 
-/// Python's `prompts.respond`, without speaker labels. `notes`: (label,
+/// Python's `untag`: the answer without the [To S2] tag the model copies
+/// from its tagged history; "" while a tag may still be arriving in a
+/// stream.
+pub fn untag(text: &str) -> &str {
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*\[(?:To|Speaker) [^\]\n]{1,64}\]\s*").unwrap());
+    if let Some(tag) = TAG.find(text) {
+        return &text[tag.end()..];
+    }
+    let start = text.trim_start();
+    if start.starts_with('[') && !start.contains(']') && start.chars().count() < 72 {
+        ""
+    } else {
+        text
+    }
+}
+
+/// Python's `prompts.respond`. `notes`: (label,
 /// heading, text) passages from the user's notes that matched the request.
 /// `unmatched`: an earlier answer came from the notes, but nothing in them
 /// matched this request.
@@ -508,6 +540,16 @@ pub async fn messages(
         && let Some(date) = today().await
     {
         system += &format!(" Today is {date}.");
+    }
+    if request.speakers {
+        // Without the [To ...] tags on its own replies the model sometimes
+        // answered as if it were a speaker.
+        system += " Several people may be talking. Each message from them begins with a tag like [Speaker S1] saying \
+who spoke, recognised from their voice, and each of your replies begins with [To S1], the person it \
+answered. Keep track of who said what: I, me and my mean that speaker. You are only the assistant: \
+answer that speaker in one reply and never write lines for the speakers. Refer to anyone other than \
+the person you answer by their label, such as S2; I and me are only ever you, the assistant, who eats \
+and wants nothing. When people want different things, suggest something that works for everyone.";
     }
     if actions {
         system += " Some tools act on the user's computer or accounts. When the user asks for such an action, call the \
@@ -731,6 +773,7 @@ mod tests {
             }],
             selected_text: "A long paragraph.".into(),
             output_language: Some("fr"),
+            speakers: false,
         };
         let m = messages(&ask, false, &[], false).await;
         assert_eq!(m.len(), 3);
@@ -747,6 +790,7 @@ mod tests {
             history: vec![],
             selected_text: String::new(),
             output_language: None,
+            speakers: false,
         };
         assert!(
             messages(&dated, false, &[], false).await[0]["content"]
@@ -783,6 +827,7 @@ mod tests {
                         .unwrap()
                         .0
                 }),
+                speakers: false,
             };
             let notes: Vec<(String, String, String)> = case["notes"]
                 .as_array()
@@ -793,6 +838,33 @@ mod tests {
             let unmatched = case["unmatched"].as_bool().unwrap();
             let got = messages(&ask, false, &notes, unmatched).await;
             assert_eq!(Value::from(got), case["messages"], "{}", case["raw"]);
+        }
+    }
+
+    /// A labelled session's prompt and the reply's tag, as Python's
+    /// (tests/fixtures/speakers-parity.json).
+    #[tokio::test]
+    async fn speaker_tags_match_python() {
+        let all: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/speakers-parity.json")).unwrap();
+        for case in all["untag"].as_array().unwrap() {
+            let text = case["text"].as_str().unwrap();
+            assert_eq!(untag(text), case["untagged"], "{text:?}");
+        }
+        for case in all["respond"].as_array().unwrap() {
+            let raw = case["raw"].as_str().unwrap();
+            let ask = Ask {
+                raw: match case["speaker"].as_str() {
+                    Some(id) => format!("[Speaker {id}] {raw}"),
+                    None => raw.to_owned(),
+                },
+                history: Vec::new(),
+                selected_text: String::new(),
+                output_language: None,
+                speakers: true,
+            };
+            let got = messages(&ask, false, &[], false).await;
+            assert_eq!(Value::from(got), case["messages"], "{raw}");
         }
     }
 

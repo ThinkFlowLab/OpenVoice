@@ -2,6 +2,7 @@ mod segment;
 pub(crate) mod silero;
 use crate::{
     context::{self, Context, Style},
+    diarizer::{self, Labeller, Pending},
     dictionary::Dictionary,
     noise, polish,
     replacements::Replacements,
@@ -180,6 +181,8 @@ pub(crate) enum Mode {
 pub(crate) struct Start {
     vad: Option<(Model, usize)>,
     partials: bool,
+    /// `speakers: true`: each sentence gets its speaker's label (Labs).
+    speakers: bool,
     options: Options,
 }
 
@@ -214,8 +217,7 @@ fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
             k.as_str(),
             "type" | "audio" | "options" | "vad" | "speakers"
         )
-    }) || value.get("speakers").is_some_and(|s| s != false)
-    {
+    }) {
         return Err(UNSUPPORTED);
     }
     // Like Python (`msg.get("vad") or {}`), an omitted or null `vad` takes
@@ -251,9 +253,18 @@ fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
         _ => return Err(UNSUPPORTED),
     };
     let options = options(value.get("options"), worker)?;
+    // As Python: labels only where the host has them (Labs and a model).
+    let speakers = match value.get("speakers") {
+        None => false,
+        Some(flag) => flag.as_bool().ok_or(BAD)?,
+    };
+    if speakers && !diarizer::available() {
+        return Err(UNSUPPORTED);
+    }
     Ok(Start {
         vad,
         partials,
+        speakers,
         options,
     })
 }
@@ -266,6 +277,7 @@ impl Options {
             history: history.to_vec(),
             selected_text: self.selected_text.clone(),
             output_language: self.output_language,
+            speakers: false,
         }
     }
 
@@ -510,6 +522,12 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
             matches!(mode, Mode::Respond),
         );
     }
+    // Hears all of the session's audio, labels each utterance by its time span.
+    let labeller = if config.speakers {
+        Some(Labeller::open().await?)
+    } else {
+        None
+    };
     event(ws, json!({"type":"ready","request_id":config.options.id})).await?;
     let mut session = Session {
         ws,
@@ -527,12 +545,14 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         replies: Vec::new(),
         terms: Arc::default(),
         learning: Learning::default(),
+        labeller,
     };
     loop {
         if let Some(item) = session.pending.pop_front() {
             match item {
-                Item::Utterance(n, pcm) => {
-                    recognize(&mut session, worker.ok_or(UNSUPPORTED)?, n, &pcm, &config).await?
+                Item::Utterance(n, pcm, label) => {
+                    let worker = worker.ok_or(UNSUPPORTED)?;
+                    recognize(&mut session, worker, n, &pcm, label, &config).await?
                 }
                 // Queued, so it applies after the utterances spoken before it.
                 Item::Reset => {
@@ -549,6 +569,8 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
 }
 
 type Request<'a> = Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+/// A recognition, then its speaker's label.
+type Heard<'a> = Pin<Box<dyn Future<Output = (Option<String>, Option<Pending>)> + Send + 'a>>;
 
 // One live partial at most: a recognition of the open utterance so far.
 struct Partial<'a> {
@@ -570,13 +592,16 @@ struct Reply<'a> {
     n: usize,
     pcm: Vec<u8>,
     id: String,
-    request: Request<'a>,
+    /// The recognition, then the speaker's label.
+    request: Heard<'a>,
 }
 
-/// The first spoken answer recognised, taken from `replies`, and what was
-/// heard. Pends forever while none is done, so a select can always include
-/// it.
-async fn reply_done<'a>(replies: &mut Vec<Reply<'a>>) -> (Reply<'a>, Option<String>) {
+/// The first spoken answer recognised, taken from `replies`, with what was
+/// heard and its speaker's label. Pends forever while none is done, so a
+/// select can always include it.
+async fn reply_done<'a>(
+    replies: &mut Vec<Reply<'a>>,
+) -> (Reply<'a>, (Option<String>, Option<Pending>)) {
     std::future::poll_fn(|cx| {
         for i in 0..replies.len() {
             if let std::task::Poll::Ready(heard) = replies[i].request.as_mut().poll(cx) {
@@ -601,7 +626,8 @@ async fn next_event(
 }
 
 pub(crate) enum Item {
-    Utterance(usize, Vec<u8>),
+    /// An utterance, its audio and, in a labelled session, its label.
+    Utterance(usize, Vec<u8>, Option<Pending>),
     /// `{"type":"reset"}`: respond mode forgets the conversation.
     Reset,
 }
@@ -628,6 +654,8 @@ pub(crate) struct Session<'a> {
     /// them, ended with the session.
     terms: Arc<std::sync::Mutex<Vec<String>>>,
     learning: Learning,
+    /// `speakers: true`: the session's diarizer stream.
+    labeller: Option<Labeller>,
 }
 
 /// The session's term lookups, aborted when it ends.
@@ -724,7 +752,7 @@ impl<'a> Session<'a> {
     async fn answered(
         &mut self,
         Reply { n, pcm, id, .. }: Reply<'_>,
-        heard: Option<String>,
+        (heard, mut label): (Option<String>, Option<Pending>),
         config: &Start,
     ) -> Result<()> {
         // As Python, which reads the answer as a transcription: without
@@ -739,16 +767,16 @@ impl<'a> Session<'a> {
         respond::resolve(&id, said == Some(true));
         match said {
             None => {
-                self.pending.push_back(Item::Utterance(n, pcm));
+                self.pending.push_back(Item::Utterance(n, pcm, label));
                 Ok(())
             }
             Some(yes) => {
-                event(
-                    self.ws,
-                    json!({"type":"transcript","utterance":n,"raw":heard,
-                           "answer":if yes {"yes"} else {"no"}}),
-                )
-                .await
+                let mut value = json!({"type":"transcript","utterance":n,"raw":heard,
+                                       "answer":if yes {"yes"} else {"no"}});
+                if let Some(label) = &mut label {
+                    labelled(&mut value, label.get().await);
+                }
+                event(self.ws, value).await
             }
         }
     }
@@ -779,6 +807,9 @@ impl<'a> Session<'a> {
                 }
                 if config.options.mode == Mode::EmptyOnly {
                     return Err(UNSUPPORTED);
+                }
+                if let Some(labeller) = &self.labeller {
+                    labeller.feed(&bytes);
                 }
                 match &mut self.segmenter {
                     Some(segmenter) => segmenter.feed(&bytes),
@@ -829,6 +860,7 @@ impl<'a> Session<'a> {
                     // Cancel a partial still running: none may follow speech_end.
                     self.partial = None;
                     let kind = if let Some(audio) = pcm {
+                        let label = self.label(start_ms, end_ms, config);
                         let asked = self.asking.clone().filter(|id| respond::waiting(id));
                         if let (Some(id), Some(worker)) = (asked, self.worker) {
                             // The action asked about now, not whichever waits
@@ -843,18 +875,24 @@ impl<'a> Session<'a> {
                                 pcm: audio,
                                 id,
                                 request: Box::pin(async move {
-                                    if heard.iter().all(|&b| b == 0) {
-                                        return None;
+                                    let heard = if heard.iter().all(|&b| b == 0) {
+                                        None
+                                    } else {
+                                        worker
+                                            .recognize(&heard, fast, prompt.as_deref(), &language)
+                                            .await
+                                            .ok()
+                                            .map(|r| r.0)
+                                    };
+                                    let mut label = label;
+                                    if let Some(label) = &mut label {
+                                        label.get().await;
                                     }
-                                    worker
-                                        .recognize(&heard, fast, prompt.as_deref(), &language)
-                                        .await
-                                        .ok()
-                                        .map(|r| r.0)
+                                    (heard, label)
                                 }),
                             });
                         } else {
-                            self.pending.push_back(Item::Utterance(n, audio));
+                            self.pending.push_back(Item::Utterance(n, audio, label));
                         }
                         "speech_end"
                     } else {
@@ -869,6 +907,20 @@ impl<'a> Session<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Python's `start_label`: labels the utterance that just ended while
+    /// it is transcribed; `None` when labels are off or busy. Its span is
+    /// the speech, without the pause that ended it: none at stop or in
+    /// push-to-talk.
+    fn label(&self, start_ms: usize, end_ms: usize, config: &Start) -> Option<Pending> {
+        let labeller = self.labeller.as_ref()?;
+        let trailing = match config.vad {
+            Some((_, end_silence)) if !self.stopped => (end_silence / 32).max(1) * 32,
+            _ => 0,
+        };
+        let seconds = |ms: usize| ms as f64 / 1000.0;
+        labeller.label((seconds(start_ms), seconds(end_ms.saturating_sub(trailing))))
     }
 
     // Keep capturing while one request is outstanding, until QUEUED
@@ -931,8 +983,9 @@ impl<'a> Session<'a> {
 // Only a failed send should interrupt the queue drain.
 /// Where a session's recognition is waited for and its transcript sent.
 pub(crate) enum Waiter<'s, 'a> {
-    /// A /v1/listen session keeps capturing while requests run.
-    Session(&'s mut Session<'a>, &'s Start),
+    /// A /v1/listen session keeps capturing while requests run. In a
+    /// labelled session, the utterance's speaker.
+    Session(&'s mut Session<'a>, &'s Start, Speaker),
     /// /v1/dictate awaits each request and sends no events.
     Direct,
 }
@@ -940,7 +993,7 @@ pub(crate) enum Waiter<'s, 'a> {
 impl Waiter<'_, '_> {
     async fn wait<T>(&mut self, request: impl Future<Output = T>) -> Result<T> {
         match self {
-            Self::Session(session, config) => session.wait(config, request).await,
+            Self::Session(session, config, _) => session.wait(config, request).await,
             Self::Direct => Ok(request.await),
         }
     }
@@ -948,7 +1001,7 @@ impl Waiter<'_, '_> {
     /// The session's terms from the user's notes, as they are now.
     fn session_terms(&self) -> Vec<String> {
         match self {
-            Self::Session(session, _) => session.terms.lock().unwrap().clone(),
+            Self::Session(session, ..) => session.terms.lock().unwrap().clone(),
             Self::Direct => Vec::new(),
         }
     }
@@ -956,7 +1009,7 @@ impl Waiter<'_, '_> {
     /// The conversation so far: the session's, else the request's.
     fn history<'h>(&'h self, options: &'h Options) -> &'h [Turn] {
         match self {
-            Self::Session(session, _) => &session.history,
+            Self::Session(session, ..) => &session.history,
             Self::Direct => &options.history,
         }
     }
@@ -971,7 +1024,7 @@ impl Waiter<'_, '_> {
         n: usize,
     ) -> Result<respond::Answer> {
         match self {
-            Self::Session(session, config) => {
+            Self::Session(session, config, _) => {
                 let (sender, mut receiver) = mpsc::unbounded_channel();
                 let answer = respond::respond(worker, ask, notes, Some(&sender));
                 let result = session
@@ -986,15 +1039,54 @@ impl Waiter<'_, '_> {
 
     async fn transcript(&mut self, n: usize, raw: &str, language: &str) -> Result<()> {
         match self {
-            Self::Session(session, _) => {
-                event(
-                    session.ws,
-                    json!({"type":"transcript","utterance":n,"raw":raw,"language":language}),
-                )
-                .await
+            Self::Session(session, config, speaker) => {
+                // As Python: the transcript waits for its label, which the
+                // final and the conversation then reuse.
+                if let Some(pending) = &mut speaker.pending {
+                    speaker.label = session.wait(config, pending.get()).await?;
+                }
+                let mut value =
+                    json!({"type":"transcript","utterance":n,"raw":raw,"language":language});
+                labelled(&mut value, speaker.label.clone());
+                event(session.ws, value).await
             }
             Self::Direct => Ok(()),
         }
+    }
+
+    /// In a labelled session, the request as respond mode's model sees it:
+    /// "[Speaker S1] ...". `None` elsewhere.
+    fn spoken(&self, raw: &str) -> Option<String> {
+        match self {
+            Self::Session(session, _, speaker) if session.labeller.is_some() => {
+                Some(spoken_by(raw, speaker.label.as_ref(), "Speaker"))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// An utterance's speaker: asked for when it ended, known once its
+/// transcript is sent.
+#[derive(Default)]
+pub(crate) struct Speaker {
+    pending: Option<Pending>,
+    label: Option<Value>,
+}
+
+/// Adds `speaker` to a transcript or final, when there is a label.
+fn labelled(event: &mut Value, label: Option<Value>) {
+    if let Some(label) = label {
+        event["speaker"] = label;
+    }
+}
+
+/// Python's `spoken_by`: a turn as the model sees it in a labelled session,
+/// "[Speaker S1] I like pizza", and its reply "[To S1] ...".
+fn spoken_by(text: &str, label: Option<&Value>, tag: &str) -> String {
+    match label.and_then(|l| l["id"].as_str()) {
+        Some(id) => format!("[{tag} {id}] {text}"),
+        None => text.to_owned(),
     }
 }
 
@@ -1008,24 +1100,29 @@ async fn recognize(
     worker: &Worker,
     n: usize,
     pcm: &[u8],
+    pending: Option<Pending>,
     config: &Start,
 ) -> Result<()> {
-    let outcome = process(
-        &mut Waiter::Session(session, config),
-        worker,
-        n,
-        pcm,
-        &config.options,
-    )
-    .await?;
+    let speaker = Speaker {
+        pending,
+        label: None,
+    };
+    let mut waiter = Waiter::Session(session, config, speaker);
+    let outcome = process(&mut waiter, worker, n, pcm, &config.options).await?;
+    let Waiter::Session(session, _, Speaker { label, .. }) = waiter else {
+        unreachable!()
+    };
     if let (Ok(result), Mode::Respond) = (&outcome, &config.options.mode) {
-        let said = |key: &str| {
-            result[key]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(|s| s.chars().take(8000).collect::<String>())
+        // As Python: in a labelled session the turns keep their tags.
+        let said = |key: &str, tag: &str| {
+            result[key].as_str().filter(|s| !s.is_empty()).map(|s| {
+                spoken_by(s, label.as_ref(), tag)
+                    .chars()
+                    .take(8000)
+                    .collect::<String>()
+            })
         };
-        if let (Some(raw), Some(text)) = (said("raw"), said("text")) {
+        if let (Some(raw), Some(text)) = (said("raw", "Speaker"), said("text", "To")) {
             session.history.push(Turn {
                 user: true,
                 content: raw,
@@ -1043,7 +1140,11 @@ async fn recognize(
         Err(_) => None,
     };
     let value = match outcome {
-        Ok(result) => json!({"type":"final","utterance":n,"result":result}),
+        Ok(result) => {
+            let mut value = json!({"type":"final","utterance":n,"result":result});
+            labelled(&mut value, label);
+            value
+        }
         Err(Failure::Recognition(code)) => json!({"type":"error","utterance":n,
             "error":{"code":code,"message":"Recognition failed.","retryable":true}}),
     };
@@ -1210,9 +1311,14 @@ pub(crate) async fn process(
         if !raw.is_empty() {
             let started = Instant::now();
             models["llm"] = json!(worker.models().llm);
-            let ask = options.ask(raw, waiter.history(options));
+            let mut ask = options.ask(raw, waiter.history(options));
             // As Python: the notes are looked up first, inside `respond`'s time.
             found = waiter.wait(respond::notes_for(&ask)).await?;
+            // In a labelled session the model is told who spoke.
+            if let Some(spoken) = waiter.spoken(raw) {
+                ask.raw = spoken;
+                ask.speakers = true;
+            }
             looked = started.elapsed().as_millis();
             let answer = waiter
                 .respond(worker, &ask, found.as_deref().unwrap_or_default(), n)

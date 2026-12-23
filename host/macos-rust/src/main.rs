@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 
 mod casefold;
 mod context;
+mod diarizer;
 mod dictate;
 mod dictionary;
 mod jobs;
@@ -111,6 +112,7 @@ async fn main() -> io::Result<()> {
     }
     respond::install(respond_tools(notes.clone()).await?);
     listen::silero::load();
+    diarizer::configure();
     let jobs = jobs(worker.as_ref())?;
     let listener = TcpListener::bind(addr).await?;
     let local = listener.local_addr()?;
@@ -307,7 +309,9 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
         }
         let mut response = json!({
             "contract": "0.9", "modes": modes, "audio_formats":["pcm_s16le"],
-            "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},
+            "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],
+                       "speakers":diarizer::available(),
+                       "speaker_model":diarizer::available().then_some(diarizer::MODEL_ID)},
             "max_audio_seconds": worker.seconds(), "jobs": jobs.capabilities(),
             "speeds": if worker.has_fast() { json!(["accurate","fast"]) } else { json!(["accurate"]) },
             "max_dictionary_terms": 500, "languages": ["auto", "en", "zh"],

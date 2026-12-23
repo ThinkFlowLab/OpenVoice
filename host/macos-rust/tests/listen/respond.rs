@@ -97,7 +97,7 @@ impl Agent {
 }
 
 /// A streamed chat completion: content pieces, or one tool call.
-fn streamed(pieces: &[&str], call: Option<(&str, &str)>, finish: &str) -> String {
+pub(super) fn streamed(pieces: &[&str], call: Option<(&str, &str)>, finish: &str) -> String {
     let mut body = String::new();
     for piece in pieces {
         let chunk = json!({"choices":[{"delta":{"content":piece},"finish_reason":null}]});

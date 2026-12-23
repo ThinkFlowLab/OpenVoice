@@ -151,6 +151,44 @@ fn rows(db: &Path) -> String {
 }
 
 #[test]
+fn embeddings_use_their_own_key_on_the_text_server() {
+    let dir = folder("embed-key");
+    let notes = dir.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::write(notes.join("launch.md"), "We ship the launch on Monday.").unwrap();
+    let settings = dir.join("notes.json");
+    std::fs::write(&settings, json!({"folders":[notes]}).to_string()).unwrap();
+    let host = Host::configured(|command, addr| {
+        let url = format!("http://{addr}");
+        command
+            .arg("--app")
+            .env("OPENVOICE_DATA_DIR", dir.join("data"))
+            .env("OPENVOICE_NOTES", &settings)
+            .env("OPENVOICE_LLM_URL", &url)
+            .env("OPENVOICE_LLM_KEY", "text-key")
+            .env("OPENVOICE_EMBED_URL", &url)
+            .env("OPENVOICE_EMBED_MODEL", "fixture/embed")
+            .env("OPENVOICE_EMBED_KEY", "embed-key");
+    });
+    let (stream, path, auth, body) = keys::accept(&host.stub);
+    assert_eq!(path, "/v1/embeddings");
+    assert_eq!(auth.as_deref(), Some("Bearer embed-key"));
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["model"], "fixture/embed");
+    reply(
+        stream,
+        200,
+        r#"{"data":[{"index":0,"embedding":[1.0,0.0]}]}"#,
+    );
+    assert_eq!(
+        notes_when(&host, |n| n["indexing"] == "ready" && n["passages"] == 1)["passages"],
+        1
+    );
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn notes_are_off_and_their_index_deleted_without_a_settings_file() {
     let data = folder("off");
     std::fs::write(data.join("notes.sqlite"), "an index from before").unwrap();

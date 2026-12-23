@@ -38,7 +38,7 @@ impl Text {
     }
 }
 
-fn post(host: &Host, path: &str, body: &str) -> thread::JoinHandle<(u16, Value)> {
+pub(super) fn post(host: &Host, path: &str, body: &str) -> thread::JoinHandle<(u16, Value)> {
     post_typed(host, path, "application/json", body)
 }
 

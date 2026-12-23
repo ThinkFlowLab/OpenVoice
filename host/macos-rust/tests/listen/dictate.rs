@@ -406,6 +406,37 @@ fn app_mode_routes_fast_speech_and_sends_dictionary_terms() {
 }
 
 #[test]
+fn accurate_and_fast_speech_keep_their_keys_on_one_endpoint() {
+    let host = Host::configured(|command, addr| {
+        let url = format!("http://{addr}");
+        command
+            .arg("--app")
+            .env("OPENVOICE_ASR_URL", &url)
+            .env("OPENVOICE_ASR_MODEL", "fixture/asr")
+            .env("OPENVOICE_ASR_KEY", "asr-key")
+            .env("OPENVOICE_ASR_FAST_URL", &url)
+            .env("OPENVOICE_ASR_FAST_MODEL", "fixture/fast")
+            .env("OPENVOICE_ASR_FAST_KEY", "fast-key");
+    });
+    for (speed, model, key) in [
+        ("accurate", "fixture/asr", "Bearer asr-key"),
+        ("fast", "fixture/fast", "Bearer fast-key"),
+    ] {
+        let options = json!({"mode":"transcribe","speed":speed}).to_string();
+        let body = form(Some(&wav(&speech(1000), 1)), Some(&options));
+        let addr = host.addr;
+        let client = std::thread::spawn(move || post(addr, &body));
+        let (stream, path, auth, body) = keys::accept(&host.stub);
+        assert_eq!(path, "/v1/audio/transcriptions");
+        assert_eq!(auth.as_deref(), Some(key));
+        let field = format!("name=\"model\"\r\n\r\n{model}\r\n");
+        assert!(body.windows(field.len()).any(|w| w == field.as_bytes()));
+        reply(stream, 200, r#"{"text":"Hello there.","language":"en"}"#);
+        assert_eq!(client.join().unwrap().0, 200);
+    }
+}
+
+#[test]
 fn app_mode_without_a_fast_model_refuses_fast_speech() {
     let host = Host::configured(|command, addr| {
         command

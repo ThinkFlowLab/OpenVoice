@@ -710,15 +710,15 @@ call the model writes as text, and `tidy` on the answer. A cut-off answer
   answers `{"type":"reset"}` with `{"type":"reset"}` after the utterances
   queued before it.
 
-Unlike Python: notes are indexed but not yet put in the prompt, so no
-passages and no `notes` flag in effect; a
+Unlike Python: a
 `"python"` command is run as written (the app writes an absolute path);
 and a busy
 host refuses `?stream=1` with 429 before the stream starts.
 
 ## Notes (`OPENVOICE_NOTES`, #318)
 
-As Python's `host/sessions/notes.py`, step 1 of 4: the index.
+As Python's `host/sessions/notes.py`, steps 1 and 2 of 4: the index, and
+answers from it.
 `OPENVOICE_NOTES` names the settings file (`host/notes.example.json`), read as
 pydantic reads it (strict types, no extra keys, the same limits) and again
 whenever it changes; an invalid edit keeps the last valid settings. Unset, notes
@@ -746,13 +746,23 @@ stage and warm-up includes it (a respond session warms it too).
 `tests/fixtures/notes_parity.py` writes what Python gives for settings,
 passages, terms, aliases, decoding, Word files and the term list.
 
+In respond mode (`/v1/respond` and listen sessions) the request is embedded
+with Python's query instruction (2 s at most, then no notes) and up to four
+passages that score at least `min_score`, about 3,000 characters, go in the
+prompt, labelled with their folder's name and path, unless text is selected or
+`use_for.answers` is off. With notes in the prompt the web lookups are not
+offered and MCP servers only with `"notes": true`. An answer written from notes
+is remembered by its hash (the `noted` table, the newest 10,000), so a
+follow-up that matches no note keeps the same limits and is told to say what it
+does not know. Results gain `timings_ms.notes` and `models.embed`, and `notes`,
+the files used.
+
 Not yet: PDF text (a PDF already in the index is kept, a new one waits),
-Chinese names as terms (jieba), and using the notes: passages in respond's
-prompt and terms in dictation.
+Chinese names as terms (jieba), and terms in dictation.
 
 ## Remaining gaps
 
-Notes in answers and dictation, PDF text and Chinese names as terms, speaker labels,
+Notes in dictation, PDF text and Chinese names as terms, speaker labels,
 speech output (`/v1/speak`), utterance backpressure (Python pauses reading
 at four queued utterances; this host refuses the ninth), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,

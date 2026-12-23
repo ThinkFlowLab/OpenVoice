@@ -109,7 +109,7 @@ async fn main() -> io::Result<()> {
     if let Some(notes) = &notes {
         notes.keep();
     }
-    respond::install(respond_tools().await?);
+    respond::install(respond_tools(notes.clone()).await?);
     listen::silero::load();
     let jobs = jobs(worker.as_ref())?;
     let listener = TcpListener::bind(addr).await?;
@@ -120,7 +120,7 @@ async fn main() -> io::Result<()> {
 
 // As Python: OPENVOICE_TOOLS=1 turns the web lookups on, and OPENVOICE_MCP
 // names the MCP servers' file.
-async fn respond_tools() -> io::Result<respond::Tools> {
+async fn respond_tools(notes: Option<notes::Notes>) -> io::Result<respond::Tools> {
     let web = if setting("OPENVOICE_TOOLS", "")? == "1" {
         Some(tools::client()?)
     } else {
@@ -132,7 +132,7 @@ async fn respond_tools() -> io::Result<respond::Tools> {
     } else {
         mcp::Mcp::start(std::path::Path::new(&path)).await
     };
-    Ok(respond::Tools { web, mcp })
+    Ok(respond::Tools { web, mcp, notes })
 }
 
 // Only `OPENVOICE_JOBS=1` turns jobs on, as in Python. Unlike Python, the

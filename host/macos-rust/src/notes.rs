@@ -39,6 +39,13 @@ use crate::{
 pub const PASSAGE_CHARS: usize = 800;
 const SETTINGS_MAX_BYTES: u64 = 256 * 1024;
 const BATCH: usize = 32;
+const QUERY: &str = "Instruct: Given a request or a dictated sentence, retrieve passages from the user's notes about the same \
+subject\nQuery: ";
+/// A request waits this long for the embedding server, then goes on
+/// without notes.
+const QUERY_SECONDS: Duration = Duration::from_secs(2);
+/// Answers written from notes that are remembered (by hash), newest first.
+const NOTED: i64 = 10_000;
 /// A PDF or Word file is mostly layout and pictures: its file may be 20
 /// times the size of a text note.
 const DOCUMENT_SCALE: u64 = 20;
@@ -828,14 +835,35 @@ impl From<rusqlite::Error> for Damaged {
 /// What `load` reads: each passage's file and terms, and the counts.
 #[derive(Default)]
 struct Loaded {
-    rows: Vec<(String, Vec<String>)>,
+    rows: Vec<Row>,
+    /// The normalized vectors, `width` floats per row, as Python's matrix.
+    matrix: Vec<f32>,
+    width: usize,
     files: i64,
+}
+
+/// A passage as Python's `rows` hold it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub path: String,
+    pub heading: String,
+    pub text: String,
+    pub terms: Vec<String>,
+}
+
+/// Python's `Hit`: a passage that matched, with its score.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub row: Row,
+    pub score: f32,
 }
 
 /// The index as requests see it.
 struct View {
     state: &'static str,
     skipped: usize,
+    /// The folders of the last scan, resolved, for `label`.
+    folders: Vec<PathBuf>,
     loaded: Loaded,
 }
 
@@ -870,30 +898,49 @@ fn open_db(path: &Path, model: &str) -> Result<(Connection, Loaded), Damaged> {
 /// Python's `load`: the passages' rows, which must parse; their vectors
 /// must make one matrix.
 fn load(db: &Connection) -> Result<Loaded, Damaged> {
-    let mut statement = db.prepare("SELECT path, terms, vector FROM passages ORDER BY id")?;
+    let mut statement =
+        db.prepare("SELECT path, heading, text, terms, vector FROM passages ORDER BY id")?;
     let mut rows = statement.query([])?;
     let mut loaded = Loaded::default();
     let mut width = None;
+    let text = |value: ValueRef| match value {
+        ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
+        _ => String::new(),
+    };
     while let Some(row) = rows.next()? {
         let path = match row.get_ref(0)? {
             ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
             _ => return Err(Damaged::Value),
         };
-        let terms = match row.get_ref(1)? {
+        let (heading, body) = (text(row.get_ref(1)?), text(row.get_ref(2)?));
+        let terms = match row.get_ref(3)? {
             ValueRef::Text(t) => {
                 serde_json::from_slice::<Vec<String>>(t).map_err(|_| Damaged::Value)?
             }
             _ => return Err(Damaged::Value),
         };
-        let size = match row.get_ref(2)? {
-            ValueRef::Blob(v) if v.len() % 4 == 0 => v.len(),
+        let vector = match row.get_ref(4)? {
+            ValueRef::Blob(v) if v.len() % 4 == 0 => v,
             _ => return Err(Damaged::Value),
         };
-        if *width.get_or_insert(size) != size {
+        if *width.get_or_insert(vector.len()) != vector.len() {
             return Err(Damaged::Value);
         }
-        loaded.rows.push((path, terms));
+        loaded.matrix.extend(
+            vector
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b)),
+        );
+        loaded.rows.push(Row {
+            path,
+            heading,
+            text: body,
+            terms,
+        });
     }
+    loaded.width = width.unwrap_or(0) / 4;
     loaded.files = db.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))?;
     Ok(loaded)
 }
@@ -941,6 +988,7 @@ impl Index {
             view: Mutex::new(View {
                 state,
                 skipped: 0,
+                folders: Vec::new(),
                 loaded,
             }),
         })
@@ -948,14 +996,27 @@ impl Index {
 
     /// An index of these rows (path, terms), for tests.
     #[cfg(test)]
-    fn in_memory(rows: Vec<(String, Vec<String>)>) -> Self {
+    fn in_memory(rows: Vec<Row>, matrix: Vec<f32>, folders: Vec<PathBuf>) -> Self {
+        let width = if rows.is_empty() {
+            0
+        } else {
+            matrix.len() / rows.len()
+        };
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(SCHEMA).unwrap();
         Self {
-            db: Mutex::new(Connection::open_in_memory().unwrap()),
+            db: Mutex::new(db),
             scanning: tokio::sync::Mutex::new(()),
             view: Mutex::new(View {
                 state: "ready",
                 skipped: 0,
-                loaded: Loaded { rows, files: 0 },
+                folders,
+                loaded: Loaded {
+                    rows,
+                    matrix,
+                    width,
+                    files: 0,
+                },
             }),
         }
     }
@@ -972,7 +1033,15 @@ impl Index {
     /// server fails; the next pass retries what is left.
     pub async fn scan(&self, settings: &Settings, worker: &Worker) {
         let _scanning = self.scanning.lock().await;
-        self.view.lock().unwrap().state = "indexing";
+        {
+            let mut view = self.view.lock().unwrap();
+            view.state = "indexing";
+            view.folders = settings
+                .folders
+                .iter()
+                .map(|f| resolve(&expand_user(f)))
+                .collect();
+        }
         let mut changed = false;
         let result = self.pass(settings, worker, &mut changed).await;
         self.view.lock().unwrap().state = match result {
@@ -1118,6 +1187,124 @@ impl Index {
         tx.commit().map_err(|_| "DatabaseError")
     }
 
+    /// Python's `remember`: `answer` was written with the user's notes in
+    /// the prompt; the newest 10,000 are kept, by hash only.
+    pub fn remember(&self, answer: &str) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        let mut db = self.db.lock().unwrap();
+        let written = db.transaction().and_then(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO noted VALUES (?, ?)",
+                params![noted_key(answer), at],
+            )?;
+            tx.execute(
+                "DELETE FROM noted WHERE key NOT IN (SELECT key FROM noted ORDER BY at DESC LIMIT ?)",
+                [NOTED],
+            )?;
+            tx.commit()
+        });
+        if written.is_err() {
+            eprintln!("Notes answer not remembered: DatabaseError");
+        }
+    }
+
+    /// Python's `carries`: whether any of these earlier answers was written
+    /// from the user's notes.
+    pub fn carries<'a>(&self, answers: impl IntoIterator<Item = &'a str>) -> bool {
+        let keys: Vec<String> = answers.into_iter().map(noted_key).collect();
+        if keys.is_empty() {
+            return false;
+        }
+        let db = self.db.lock().unwrap();
+        let sql = format!(
+            "SELECT 1 FROM noted WHERE key IN ({}) LIMIT 1",
+            vec!["?"; keys.len()].join(",")
+        );
+        db.prepare(&sql)
+            .and_then(|mut s| s.exists(rusqlite::params_from_iter(&keys)))
+            .unwrap_or(false)
+    }
+
+    /// Python's `search`: the best `k` passages for a vector, at least
+    /// `min_score`; none when its width differs.
+    pub fn search(&self, vector: &[f32], k: usize, min_score: f64) -> Vec<Hit> {
+        let view = self.view.lock().unwrap();
+        let loaded = &view.loaded;
+        if loaded.rows.is_empty() || vector.len() != loaded.width {
+            return Vec::new();
+        }
+        let norm = norm(vector);
+        let q: Vec<f32> = vector.iter().map(|&x| x / norm).collect();
+        let mut scores: Vec<(usize, f32)> = loaded
+            .matrix
+            .chunks_exact(loaded.width.max(1))
+            .map(|row| {
+                row.iter()
+                    .zip(&q)
+                    .map(|(a, b)| f64::from(*a) * f64::from(*b))
+                    .sum::<f64>() as f32
+            })
+            .enumerate()
+            .collect();
+        // Python's argsort(-scores): best first.
+        scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+        scores
+            .into_iter()
+            .take(k)
+            .filter(|&(_, score)| f64::from(score) >= min_score)
+            .map(|(i, score)| Hit {
+                row: loaded.rows[i].clone(),
+                score,
+            })
+            .collect()
+    }
+
+    /// Python's `query`: the best passages for a request; none when the
+    /// index is empty or the embedding server fails or takes over 2 s.
+    pub async fn query(&self, worker: &Worker, text: &str, k: usize, min_score: f64) -> Vec<Hit> {
+        if self.view.lock().unwrap().loaded.rows.is_empty() {
+            return Vec::new();
+        }
+        let embedded =
+            tokio::time::timeout(QUERY_SECONDS, worker.embed(&[format!("{QUERY}{text}")])).await;
+        let vector = match embedded {
+            Ok(Ok(vectors)) => match vectors.into_iter().next() {
+                Some(vector) => vector,
+                None => {
+                    eprintln!("Notes query failed: IndexError");
+                    return Vec::new();
+                }
+            },
+            Ok(Err(kind)) => {
+                eprintln!("Notes query failed: {kind}");
+                return Vec::new();
+            }
+            Err(_) => {
+                eprintln!("Notes query failed: TimeoutError");
+                return Vec::new();
+            }
+        };
+        self.search(&vector, k, min_score)
+    }
+
+    /// Python's `label`: what the model is shown for a note, its folder's
+    /// name and the path inside it.
+    pub fn label(&self, path: &str) -> String {
+        let p = Path::new(path);
+        for folder in &self.view.lock().unwrap().folders {
+            if let Ok(inside) = p.strip_prefix(folder) {
+                let name = folder
+                    .file_name()
+                    .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                return format!("{name}/{}", inside.to_string_lossy());
+            }
+        }
+        p.file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+    }
+
     /// Python's `term_list`: the terms found in the notes, by how many
     /// files use them, for the user to review.
     pub fn term_list(&self, exclude: &[String], extra: &[String]) -> Value {
@@ -1126,7 +1313,10 @@ impl Index {
         // In the order first seen, as Python's dict, for its stable sort.
         let mut order: Vec<&str> = Vec::new();
         let mut files: HashMap<&str, HashSet<&str>> = HashMap::new();
-        for (path, found) in &view.loaded.rows {
+        for Row {
+            path, terms: found, ..
+        } in &view.loaded.rows
+        {
             for t in found {
                 if skip.contains(&casefold(t)) {
                     continue;
@@ -1154,19 +1344,37 @@ impl Index {
     }
 }
 
-/// A vector as Python stores it: float32, divided by its norm (unless 0),
-/// little-endian bytes.
-fn normalized(vector: &[f32]) -> Vec<u8> {
+/// Python's `np.linalg.norm(v) or 1`, in float32.
+fn norm(vector: &[f32]) -> f32 {
     let norm = vector
         .iter()
         .map(|&x| f64::from(x) * f64::from(x))
         .sum::<f64>()
         .sqrt() as f32;
-    let norm = if norm == 0.0 { 1.0 } else { norm };
+    if norm == 0.0 { 1.0 } else { norm }
+}
+
+/// A vector as Python stores it: float32, divided by its norm (unless 0),
+/// little-endian bytes.
+fn normalized(vector: &[f32]) -> Vec<u8> {
+    let norm = norm(vector);
     vector
         .iter()
         .flat_map(|&x| (x / norm).to_le_bytes())
         .collect()
+}
+
+/// Python's `noted_key`: an answer's fingerprint, the same whether the app
+/// sends it back, cut at 8,000 characters, or a labelled session keeps it
+/// as "[To S1] ...". Only the hash is stored, never the text.
+pub fn noted_key(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    static LABEL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\[To [^\]]*\][\s\x1c-\x1f]*").unwrap());
+    let stripped = text.trim_matches(space);
+    let plain = LABEL.replace(stripped, "");
+    let hash = Sha256::digest(cut(&plain, 2000).0.as_bytes());
+    hash.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // --------------------------------------------------------------- notes
@@ -1257,6 +1465,54 @@ impl Notes {
                 .await;
             }
         });
+    }
+
+    /// Python's `searches_notes`: whether a request looks in the notes: not
+    /// for selected text, nor with answers off.
+    pub fn searches(&self, selected_text: &str) -> bool {
+        self.settings()
+            .is_some_and(|s| s.answers && selected_text.is_empty())
+    }
+
+    /// Python's `notes_for`: passages that match a request, at most 4 and
+    /// about 3,000 characters.
+    pub async fn notes_for(&self, raw: &str, selected_text: &str) -> Vec<Hit> {
+        let Some(settings) = self.settings().filter(|_| self.searches(selected_text)) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut room = 3000;
+        for hit in self
+            .0
+            .index
+            .query(&self.0.worker, raw, 4, settings.min_score)
+            .await
+        {
+            let len = hit.row.text.chars().count();
+            if len > room {
+                break;
+            }
+            room -= len;
+            found.push(hit);
+        }
+        found
+    }
+
+    pub fn carries<'a>(&self, answers: impl IntoIterator<Item = &'a str>) -> bool {
+        self.0.index.carries(answers)
+    }
+
+    pub fn remember(&self, answer: &str) {
+        self.0.index.remember(answer)
+    }
+
+    pub fn label(&self, path: &str) -> String {
+        self.0.index.label(path)
+    }
+
+    /// The embedding model's name, for results' `models`.
+    pub fn model(&self) -> String {
+        self.0.worker.models().embed.clone()
     }
 
     /// POST /v1/notes/reindex: a pass now, or right after the one running.
@@ -1421,12 +1677,102 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|r| (r[0].as_str().unwrap().to_owned(), strings(&r[1])))
+                .map(|r| Row {
+                    path: r[0].as_str().unwrap().to_owned(),
+                    heading: String::new(),
+                    text: String::new(),
+                    terms: strings(&r[1]),
+                })
                 .collect();
-            let index = Index::in_memory(rows);
+            let index = Index::in_memory(rows, Vec::new(), Vec::new());
             let got = index.term_list(&strings(&case["exclude"]), &strings(&case["extra"]));
             assert_eq!(got, case["list"]);
         }
+    }
+
+    #[test]
+    fn noted_keys_match_python() {
+        for case in cases("noted_key") {
+            let text = case["text"].as_str().unwrap();
+            assert_eq!(noted_key(text), case["key"].as_str().unwrap(), "{text:?}");
+        }
+    }
+
+    fn floats(v: &Value) -> Vec<f32> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap() as f32)
+            .collect()
+    }
+
+    fn row(path: &str) -> Row {
+        Row {
+            path: path.into(),
+            heading: String::new(),
+            text: String::new(),
+            terms: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn search_matches_python() {
+        for case in cases("search") {
+            let matrix: Vec<Vec<f32>> = case["matrix"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(floats)
+                .collect();
+            let rows = (0..matrix.len()).map(|i| row(&format!("p{i}"))).collect();
+            let index = Index::in_memory(rows, matrix.concat(), Vec::new());
+            let hits = index.search(
+                &floats(&case["query"]),
+                case["k"].as_u64().unwrap() as usize,
+                case["min_score"].as_f64().unwrap(),
+            );
+            let want = case["hits"].as_array().unwrap();
+            assert_eq!(hits.len(), want.len(), "{case}");
+            for (hit, want) in hits.iter().zip(want) {
+                assert_eq!(hit.row.path, format!("p{}", want[0]), "{case}");
+                assert!(
+                    (f64::from(hit.score) - want[1].as_f64().unwrap()).abs() < 1e-5,
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn labels_match_python() {
+        for case in cases("label") {
+            let folders = strings(&case["folders"])
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            let index = Index::in_memory(Vec::new(), Vec::new(), folders);
+            let path = case["path"].as_str().unwrap();
+            assert_eq!(index.label(path), case["label"].as_str().unwrap(), "{case}");
+        }
+    }
+
+    #[test]
+    fn answers_from_notes_are_recognised_later() {
+        let tmp = tempfile();
+        let db = tmp.join("notes.sqlite");
+        let index = Index::open(&db, "m").unwrap();
+        assert!(!index.carries(["Monday."]));
+        index.remember("Monday.");
+        assert!(index.carries(["What?", "  Monday. "]) && index.carries(["[To S1] Monday."]));
+        assert!(!index.carries(["Tuesday."]) && !index.carries([]));
+        drop(index);
+        // Kept across a restart, whatever the model.
+        assert!(
+            Index::open(&db, "another-model")
+                .unwrap()
+                .carries(["Monday."])
+        );
+        fs::remove_dir_all(tmp).unwrap();
     }
 
     /// A new, empty folder of this test's own.

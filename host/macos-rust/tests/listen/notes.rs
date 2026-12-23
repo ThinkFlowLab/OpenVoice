@@ -43,6 +43,27 @@ struct Embedder {
 }
 
 fn embedder() -> Embedder {
+    embedder_with(|t| vec![t.len() as f64, 0.0, 0.0, 3.0])
+}
+
+/// A bag of words in 32 dimensions, of what follows "Query: " in a query.
+fn words(text: &str) -> Vec<f64> {
+    let text = text.rsplit_once("Query: ").map_or(text, |(_, q)| q);
+    let mut v = vec![0.0; 32];
+    for word in text
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        let hash = word.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+        v[(hash % 32) as usize] += 1.0;
+    }
+    v
+}
+
+fn embedder_with(vector: fn(&str) -> Vec<f64>) -> Embedder {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -86,7 +107,7 @@ fn embedder() -> Embedder {
                 .iter()
                 .enumerate()
                 .rev()
-                .map(|(i, t)| json!({"index": i, "embedding": [t.len() as f64, 0.0, 0.0, 3.0]}))
+                .map(|(i, t)| json!({"index": i, "embedding": vector(t)}))
                 .collect();
             reply(stream, 200, &json!({"data": data}).to_string());
         }
@@ -337,6 +358,208 @@ fn health_lists_the_embedding_model_while_notes_are_on() {
         value["backends"]["embed"],
         json!({"ok": true, "model": "fixture/embed", "local": true, "host": "127.0.0.1"})
     );
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The text model: each chat request's body, answered "Monday." as a
+/// stream; its model list is empty.
+fn chat() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            deadlines(&stream);
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut len = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length: ") {
+                    len = n.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            let stream = reader.into_inner();
+            if line.starts_with("GET ") {
+                reply(stream, 200, r#"{"data":[]}"#);
+                continue;
+            }
+            log.lock()
+                .unwrap()
+                .push(serde_json::from_slice(&body).unwrap());
+            reply(
+                stream,
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Monday.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+            );
+        }
+    });
+    (url, seen)
+}
+
+fn post(host: &Host, path: &str, body: &Value) -> Value {
+    let mut stream = TcpStream::connect_timeout(&host.addr, WAIT).unwrap();
+    deadlines(&stream);
+    let body = body.to_string();
+    write!(
+        stream,
+        "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        host.addr,
+        body.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+/// A host with notes, web lookups and a text model, once its two notes are
+/// indexed.
+fn agent(dir: &Path, settings: &Path, embed: &Embedder) -> (Host, Arc<Mutex<Vec<Value>>>) {
+    let (llm, bodies) = chat();
+    let (data, settings_path, embed_url) =
+        (dir.join("data"), settings.to_owned(), embed.url.clone());
+    let host = Host::configured(move |command, addr| {
+        command
+            .args(["--contract-asr", "--contract-polish"])
+            .env("OPENVOICE_ASR_URL", format!("http://{addr}"))
+            .env("OPENVOICE_LLM_URL", llm)
+            .env("OPENVOICE_TOOLS", "1")
+            .env("OPENVOICE_DATA_DIR", data)
+            .env("OPENVOICE_NOTES", settings_path)
+            .env("OPENVOICE_EMBED_URL", embed_url)
+            .env("OPENVOICE_EMBED_MODEL", "fixture/embed");
+    });
+    notes_when(&host, |n| n["indexing"] == "ready" && n["files"] == 2);
+    (host, bodies)
+}
+
+fn two_notes(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = folder(name);
+    let notes = dir.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::write(
+        notes.join("launch.md"),
+        "# Launch\n\nWe ship the launch on Monday. Sam owns the demo.",
+    )
+    .unwrap();
+    std::fs::write(
+        notes.join("cat.txt"),
+        "My cat likes fish and sleeps all day.",
+    )
+    .unwrap();
+    let settings = dir.join("notes.json");
+    std::fs::write(
+        &settings,
+        json!({"folders": [notes], "min_score": 0.3}).to_string(),
+    )
+    .unwrap();
+    (dir, notes, settings)
+}
+
+// A listen session in respond mode looks in the notes too.
+#[test]
+fn a_spoken_request_is_answered_from_the_notes() {
+    let (dir, notes, settings) = two_notes("listen");
+    let embed = embedder_with(words);
+    let (host, bodies) = agent(&dir, &settings, &embed);
+    let mut ws = host.connect("", &[]);
+    let mut input = start();
+    input["options"] = json!({"mode": "respond", "request_id": "case"});
+    ready(&mut ws, input);
+    let mut ws = send_audio(ws, &[vec![3; 640]]);
+    reply(
+        host.upload(&[3; 640]),
+        200,
+        &json!({"text": "When do we ship the launch?", "language": "en"}).to_string(),
+    );
+    event(&mut ws, "transcript");
+    assert_eq!(event(&mut ws, "delta")["text"], "Monday.");
+    let r = event(&mut ws, "final")["result"].clone();
+    assert_eq!(r["notes"], json!([notes.join("launch.md")]), "{r}");
+    assert_eq!(r["models"]["embed"], "fixture/embed");
+    assert!(r["timings_ms"]["notes"].is_u64());
+    done(&mut ws);
+    let body = bodies.lock().unwrap().remove(0);
+    assert!(body.get("tools").is_none(), "{body}");
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// As Python's respond with notes: matching passages go in the prompt and
+// keep the web lookups away; a follow-up to an answer from notes that
+// matches nothing is told so, and still gets no lookups.
+#[test]
+fn respond_answers_from_the_notes() {
+    let (dir, notes, settings) = two_notes("respond");
+    let embed = embedder_with(words);
+    let (host, bodies) = agent(&dir, &settings, &embed);
+
+    let first = post(
+        &host,
+        "/v1/respond",
+        &json!({"request_id": "r1", "text": "when do we ship the launch"}),
+    );
+    assert_eq!(first["text"], "Monday.");
+    assert_eq!(first["notes"], json!([notes.join("launch.md")]));
+    assert_eq!(first["models"]["embed"], "fixture/embed");
+    assert!(first["timings_ms"]["notes"].is_u64());
+    let body = bodies.lock().unwrap().remove(0);
+    assert!(body.get("tools").is_none(), "{body}");
+    let user = body["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        user,
+        "when do we ship the launch\n\nFrom the user's notes:\n\n[notes/launch.md - Launch]\nWe ship the launch on Monday. Sam owns the demo."
+    );
+    let query = embed.seen.lock().unwrap().last().unwrap().clone();
+    assert_eq!(
+        query,
+        [
+            "Instruct: Given a request or a dictated sentence, retrieve passages from the user's notes about the same subject\nQuery: when do we ship the launch"
+        ]
+    );
+
+    // A follow-up that matches nothing, after an answer from notes.
+    let history = json!([{"role": "user", "content": "when do we ship the launch"},
+                         {"role": "assistant", "content": "Monday."}]);
+    let second = post(
+        &host,
+        "/v1/respond",
+        &json!({"request_id": "r2", "text": "wifi password please", "history": history}),
+    );
+    assert!(second.get("notes").is_none(), "{second}");
+    assert_eq!(second["models"]["embed"], "fixture/embed");
+    let body = bodies.lock().unwrap().remove(0);
+    assert!(body.get("tools").is_none(), "{body}");
+    let user = body["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(user.ends_with("(Nothing in the user's notes matched this request. About the user, their notes or their plans, answer only from what this conversation already says, or say you don't know.)"), "{user}");
+
+    // Without notes in play, the lookups are offered.
+    let third = post(
+        &host,
+        "/v1/respond",
+        &json!({"request_id": "r3", "text": "wifi password please"}),
+    );
+    assert!(third.get("notes").is_none(), "{third}");
+    let body = bodies.lock().unwrap().remove(0);
+    assert!(body["tools"].is_array(), "{body}");
     drop(host);
     std::fs::remove_dir_all(dir).unwrap();
 }

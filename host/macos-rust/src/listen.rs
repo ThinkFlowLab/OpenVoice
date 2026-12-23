@@ -922,19 +922,20 @@ impl Waiter<'_, '_> {
         &mut self,
         worker: &Worker,
         ask: &respond::Ask,
+        notes: &[crate::notes::Hit],
         n: usize,
     ) -> Result<respond::Answer> {
         match self {
             Self::Session(session, config) => {
                 let (sender, mut receiver) = mpsc::unbounded_channel();
-                let answer = respond::respond(worker, ask, Some(&sender));
+                let answer = respond::respond(worker, ask, notes, Some(&sender));
                 let result = session
                     .wait_events(config, answer, Some((&mut receiver, n)))
                     .await;
                 drop(sender);
                 result
             }
-            Self::Direct => Ok(respond::respond(worker, ask, None).await),
+            Self::Direct => Ok(respond::respond(worker, ask, notes, None).await),
         }
     }
 
@@ -1053,6 +1054,8 @@ pub(crate) async fn process(
     };
     let mut timings = json!({"asr":elapsed});
     let mut tool_calls = None;
+    let mut found: Option<Vec<crate::notes::Hit>> = None;
+    let mut looked = 0;
     if !silence && language == "auto" {
         warnings.push("language_uncertain");
     }
@@ -1144,7 +1147,12 @@ pub(crate) async fn process(
             let started = Instant::now();
             models["llm"] = json!(worker.models().llm);
             let ask = options.ask(raw, waiter.history(options));
-            let answer = waiter.respond(worker, &ask, n).await?;
+            // As Python: the notes are looked up first, inside `respond`'s time.
+            found = waiter.wait(respond::notes_for(&ask)).await?;
+            looked = started.elapsed().as_millis();
+            let answer = waiter
+                .respond(worker, &ask, found.as_deref().unwrap_or_default(), n)
+                .await?;
             text = answer.text.unwrap_or_default();
             if text.is_empty() {
                 warnings.push("respond_failed");
@@ -1161,6 +1169,9 @@ pub(crate) async fn process(
         "request_id":options.id,"raw":heard,"text":text,"mode":mode,"language":language,
         "warnings":warnings,"models":models,"timings_ms":timings
     });
+    if tool_calls.is_some() {
+        respond::noted(&mut result, found.as_deref(), looked);
+    }
     if let Some(calls) = tool_calls {
         result["tool_calls"] = json!(calls);
     }

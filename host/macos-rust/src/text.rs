@@ -195,19 +195,30 @@ impl Text {
         let ask = options.ask(text, options.history());
         let raw = text.to_owned();
         let work = async move |events: Option<respond::Events>| {
-            let answer = respond::respond(&worker, &ask, events.as_ref()).await;
+            // As Python: the notes are looked up first, inside `respond`'s time.
+            let found = respond::notes_for(&ask).await;
+            let looked = started.elapsed().as_millis();
+            let answer = respond::respond(
+                &worker,
+                &ask,
+                found.as_deref().unwrap_or_default(),
+                events.as_ref(),
+            )
+            .await;
             let text = answer.text.unwrap_or_default();
             let warnings: Vec<&str> = if text.is_empty() {
                 vec!["respond_failed"]
             } else {
                 vec![]
             };
-            json!({
+            let mut result = json!({
                 "request_id": id, "mode": "respond", "raw": raw, "text": text,
                 "warnings": warnings, "tool_calls": answer.calls,
                 "timings_ms": {"respond": started.elapsed().as_millis()},
                 "models": {"llm": worker.models().llm},
-            })
+            });
+            respond::noted(&mut result, found.as_deref(), looked);
+            result
         };
         if !stream {
             return Json(work(None).await).into_response();

@@ -14,11 +14,14 @@ import json
 import random
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from host.sessions import notes
-from host.sessions.notes import Index, Settings, passages, read_note, spoken, terms
+import numpy as np
+
+from host.sessions import notes, prompts
+from host.sessions.notes import Index, Settings, noted_key, passages, read_note, spoken, terms
 
 notes.chinese_names = lambda text: []  # not ported yet
 
@@ -189,6 +192,53 @@ with tempfile.TemporaryDirectory() as tmp:
         p.write_bytes(data)
         docs.append({"xml": xml, "hex": data.hex(), "text": read_note(p)})
 
+# Answers remembered from notes: their fingerprint.
+answers = ["Monday.", "  Monday. ", "[To S1] Monday.", "[To S1]Monday.", "[To S1 and S2]\n Monday.", "[To] Monday.",
+           "x[To S1] Monday.", "[To S1] [To S2] Monday.", "", " ", "\u3000Monday\x1f", "a" * 2001, "汉" * 2001,
+           "😀" * 1999 + "ab", "[To S1\n] Monday.", "[to S1] Monday."]
+
+# Search: the best k passages, at least min_score, from a normalized matrix.
+searches = []
+for _ in range(60):
+    width = rng.choice([2, 3, 8])
+    n = rng.randrange(1, 12)
+    matrix = []
+    for _ in range(n):
+        v = np.asarray([rng.choice([0, 0.5, 1, -1, 2, rng.uniform(-1, 1)]) for _ in range(width)], dtype=np.float32)
+        v /= np.linalg.norm(v) or 1
+        matrix.append(v)
+    query = [rng.uniform(-1, 1) for _ in range(rng.choice([width, width, width, width + 1]))]
+    k, min_score = rng.choice([1, 3, 4]), rng.choice([0, 0.1, 0.45, 0.9, -1])
+    index = SimpleNamespace(matrix=np.vstack(matrix), rows=[(f"p{i}", "", "", []) for i in range(n)])
+    hits = Index.search(index, query, k, min_score)
+    searches.append({"matrix": [m.tolist() for m in matrix], "query": query, "k": k, "min_score": min_score,
+                     "hits": [[int(h.path[1:]), h.score] for h in hits]})
+
+# Labels: a note's folder name and the path inside it.
+labels = [(["/n/notes"], "/n/notes/a.md"), (["/n/notes"], "/n/notes/sub/b.md"), (["/n/a", "/n/a/b"], "/n/a/b/c.md"),
+          (["/n/a/b", "/n/a"], "/n/a/b/c.md"), (["/n/notes"], "/n/other/c.md"), (["/n/notes"], "/n/notes2/c.md"),
+          ([], "/n/x/y.md"), (["/"], "/z.md"), (["/n/笔记"], "/n/笔记/会议 1.md")]
+
+# Respond's prompt with notes, and after an answer from notes that nothing matches now.
+History = SimpleNamespace
+prompt_cases = []
+for raw, selected, language, history, shown, unmatched in [
+    ("when do we ship the launch", "", None, [], [("notes/launch.md", "Launch", "We ship on Monday.")], False),
+    ("what about the budget", "", None, [], [("n/a.md", "", "A."), ("n/b.md", "B", "B\n\nC.")], False),
+    ("我们什么时候发布", "", None, [], [("笔记/发布.md", "发布", "周四上午十点发布。")], False),
+    ("and the wifi name?", "", None, [History(role="user", content="when?"), History(role="assistant", content="At ten.")],
+     [], True),
+    ("summarise it", "", "fr", [], [("n/a.md", "", "A.")], False),
+    ("what is the wifi name", "", "zh", [], [], True),
+    ("rewrite this", "Some text.", None, [], [], False),
+]:
+    opts = SimpleNamespace(history=history, context=SimpleNamespace(selected_text=selected), output_language=language)
+    messages = prompts.respond(raw, opts, actions=False, notes=shown, unmatched=unmatched)
+    assert f"{datetime.now():%Y}" not in messages[0]["content"], "a case mentions time: the date would be in it"
+    prompt_cases.append({"raw": raw, "selected": selected, "language": language,
+                         "history": [[t.role, t.content] for t in history], "notes": [list(n) for n in shown],
+                         "unmatched": unmatched, "messages": messages})
+
 cases = {
     "settings": [{"json": s, "settings": dump(parse(s))} for s in settings],
     "passages": [{"text": t, "passages": [list(p) for p in passages(t)]} for t in texts],
@@ -200,6 +250,11 @@ cases = {
     "term_list": [{"rows": [[p, t] for p, t in rows], "exclude": ex, "extra": extra,
                    "list": Index.term_list(SimpleNamespace(rows=[(p, "", "", t) for p, t in rows]), ex, extra)}
                   for rows, ex, extra in lists],
+    "noted_key": [{"text": a, "key": noted_key(a)} for a in answers],
+    "search": searches,
+    "label": [{"folders": f, "path": p,
+               "label": Index.label(SimpleNamespace(folders=[Path(x) for x in f]), p)} for f, p in labels],
+    "respond_prompt": prompt_cases,
 }
 
 with OUT.open("w", encoding="utf-8") as f:

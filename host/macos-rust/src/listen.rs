@@ -502,6 +502,7 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
             config.options.fast,
             matches!(mode, Mode::Polish | Mode::Summarize(_) | Mode::Respond),
             matches!(mode, Mode::Translate { .. }),
+            matches!(mode, Mode::Respond),
         );
     }
     event(ws, json!({"type":"ready","request_id":config.options.id})).await?;
@@ -519,6 +520,8 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         history: config.options.history.clone(),
         asking: None,
         reply: None,
+        terms: Arc::default(),
+        learning: Learning::default(),
     };
     loop {
         if let Some(item) = session.pending.pop_front() {
@@ -605,6 +608,23 @@ pub(crate) struct Session<'a> {
     /// The action this session was last asked to confirm.
     asking: Option<String>,
     reply: Option<Reply<'a>>,
+    /// Python's `session_terms`: spelling hints from the user's notes,
+    /// for the recognizer's next utterances, and the lookups that find
+    /// them, ended with the session.
+    terms: Arc<std::sync::Mutex<Vec<String>>>,
+    learning: Learning,
+}
+
+/// The session's term lookups, aborted when it ends.
+#[derive(Default)]
+struct Learning(Vec<tokio::task::AbortHandle>);
+
+impl Drop for Learning {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
 }
 
 impl<'a> Session<'a> {
@@ -637,8 +657,11 @@ impl<'a> Session<'a> {
         self.partial_from = heard;
         if let Some(pcm) = pcm {
             // As Python, partials use the fast model whenever there is one,
-            // with the dictionary's terms.
-            let prompt = config.options.dictionary.prompt();
+            // with the dictionary's terms and the session's.
+            let prompt = config
+                .options
+                .dictionary
+                .prompt_with(&self.terms.lock().unwrap());
             let language = config.options.language.clone();
             self.partial = Some(Partial {
                 n,
@@ -799,6 +822,8 @@ impl<'a> Session<'a> {
                             // once the reply is recognised.
                             let fast = worker.has_fast();
                             let language = config.options.language.clone();
+                            // As Python, with the dictionary's terms.
+                            let prompt = config.options.dictionary.prompt();
                             let heard = audio.clone();
                             self.reply = Some(Reply {
                                 n,
@@ -809,7 +834,7 @@ impl<'a> Session<'a> {
                                         return None;
                                     }
                                     worker
-                                        .recognize(&heard, fast, None, &language)
+                                        .recognize(&heard, fast, prompt.as_deref(), &language)
                                         .await
                                         .ok()
                                         .map(|r| r.0)
@@ -907,6 +932,14 @@ impl Waiter<'_, '_> {
         }
     }
 
+    /// The session's terms from the user's notes, as they are now.
+    fn session_terms(&self) -> Vec<String> {
+        match self {
+            Self::Session(session, _) => session.terms.lock().unwrap().clone(),
+            Self::Direct => Vec::new(),
+        }
+    }
+
     /// The conversation so far: the session's, else the request's.
     fn history<'h>(&'h self, options: &'h Options) -> &'h [Turn] {
         match self {
@@ -921,19 +954,20 @@ impl Waiter<'_, '_> {
         &mut self,
         worker: &Worker,
         ask: &respond::Ask,
+        notes: &[crate::notes::Hit],
         n: usize,
     ) -> Result<respond::Answer> {
         match self {
             Self::Session(session, config) => {
                 let (sender, mut receiver) = mpsc::unbounded_channel();
-                let answer = respond::respond(worker, ask, Some(&sender));
+                let answer = respond::respond(worker, ask, notes, Some(&sender));
                 let result = session
                     .wait_events(config, answer, Some((&mut receiver, n)))
                     .await;
                 drop(sender);
                 result
             }
-            Self::Direct => Ok(respond::respond(worker, ask, None).await),
+            Self::Direct => Ok(respond::respond(worker, ask, notes, None).await),
         }
     }
 
@@ -991,12 +1025,31 @@ async fn recognize(
             session.history.drain(..extra);
         }
     }
+    let heard = match &outcome {
+        Ok(result) => result["raw"].as_str().map(str::to_owned),
+        Err(_) => None,
+    };
     let value = match outcome {
         Ok(result) => json!({"type":"final","utterance":n,"result":result}),
         Err(Failure::Recognition(code)) => json!({"type":"error","utterance":n,
             "error":{"code":code,"message":"Recognition failed.","retryable":true}}),
     };
-    event(session.ws, value).await
+    event(session.ws, value).await?;
+    // As Python's learn_terms, in the background: the next utterance must
+    // not wait for the embedding server either.
+    if let (Some(raw), Some(notes)) = (heard, respond::notes())
+        && matches!(
+            config.options.mode,
+            Mode::Polish | Mode::Translate { .. } | Mode::Summarize(_)
+        )
+    {
+        let known = config.options.dictionary.all_terms();
+        let terms = session.terms.clone();
+        let task = tokio::spawn(async move { notes.learn_terms(&raw, &known, &terms).await });
+        session.learning.0.retain(|t| !t.is_finished());
+        session.learning.0.push(task.abort_handle());
+    }
+    Ok(())
 }
 
 /// Recognition, then the mode's processing: a `DictateResult`, or one
@@ -1013,7 +1066,7 @@ pub(crate) async fn process(
     let (raw, language) = if silence {
         (String::new(), options.language.clone())
     } else {
-        let prompt = options.dictionary.prompt();
+        let prompt = options.dictionary.prompt_with(&waiter.session_terms());
         let recognition = worker.recognize(pcm, options.fast, prompt.as_deref(), &options.language);
         match waiter.wait(recognition).await? {
             Ok(pair) => pair,
@@ -1052,6 +1105,8 @@ pub(crate) async fn process(
     };
     let mut timings = json!({"asr":elapsed});
     let mut tool_calls = None;
+    let mut found: Option<Vec<crate::notes::Hit>> = None;
+    let mut looked = 0;
     if !silence && language == "auto" {
         warnings.push("language_uncertain");
     }
@@ -1143,7 +1198,12 @@ pub(crate) async fn process(
             let started = Instant::now();
             models["llm"] = json!(worker.models().llm);
             let ask = options.ask(raw, waiter.history(options));
-            let answer = waiter.respond(worker, &ask, n).await?;
+            // As Python: the notes are looked up first, inside `respond`'s time.
+            found = waiter.wait(respond::notes_for(&ask)).await?;
+            looked = started.elapsed().as_millis();
+            let answer = waiter
+                .respond(worker, &ask, found.as_deref().unwrap_or_default(), n)
+                .await?;
             text = answer.text.unwrap_or_default();
             if text.is_empty() {
                 warnings.push("respond_failed");
@@ -1160,6 +1220,9 @@ pub(crate) async fn process(
         "request_id":options.id,"raw":heard,"text":text,"mode":mode,"language":language,
         "warnings":warnings,"models":models,"timings_ms":timings
     });
+    if tool_calls.is_some() {
+        respond::noted(&mut result, found.as_deref(), looked);
+    }
     if let Some(calls) = tool_calls {
         result["tool_calls"] = json!(calls);
     }

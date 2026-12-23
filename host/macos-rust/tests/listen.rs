@@ -665,7 +665,7 @@ fn configured_discovery_advertises_silero_level_and_off() {
         json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["pcm_s16le"],
         "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},"max_audio_seconds":3,"jobs":{"enabled":false},
         "speeds":["accurate"],"max_dictionary_terms":500,"languages":["auto","en","zh"],
-        "tools":{"enabled":false,"mcp":[]}})
+        "tools":{"enabled":false,"mcp":[]},"notes":{"enabled":false}})
     );
 }
 
@@ -1210,3 +1210,6 @@ fn a_start_with_a_full_dictionary_is_accepted() {
     stop(&mut ws);
     done(&mut ws);
 }
+
+#[path = "listen/notes.rs"]
+mod notes;

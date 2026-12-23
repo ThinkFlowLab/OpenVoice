@@ -67,9 +67,10 @@ with `--silero-pcm` fails before any host starts. Omitting the option runs the
 previous suite and reports a skip for positive Silero speech. The runner never
 fetches or converts audio.
 
-Each run launches six host processes in sequence for anonymous HTTP, authenticated
-HTTP and WebSocket, model-backed API cases, ASR process exit, then jobs before and after a crash.
-Only the last two share a private temporary `OPENVOICE_DATA_DIR`. The runner
+Each run launches eight host processes in sequence for anonymous HTTP, authenticated
+HTTP and WebSocket, model-backed API cases, ASR process exit, jobs before and after a crash,
+then notes on and off. Jobs' two processes share a private temporary `OPENVOICE_DATA_DIR`,
+and so do notes'. The runner
 removes each directory after its last host exits. It clears inherited `OPENVOICE_*`
 settings, sets `OPENVOICE_HOST=127.0.0.1`, chooses ephemeral ports via `OPENVOICE_PORT`,
 disables warm-up and sets `OPENVOICE_TOKEN` only for the authenticated process.
@@ -92,6 +93,7 @@ Both use `OPENVOICE_ASR_URL` and disable fast ASR. Both set
 | Mode results | Speech start/end, transcript then final, matching utterance, English language and raw speech, exact mode, output and warnings, nonempty result ID and object-shaped models and timings. Transcribe matches a shortcut case-insensitively while preserving a longer word. Default polish, French translation and paragraph summary return fixed text. |
 | Warnings | Clean polish and short summary skip chat with polish_not_needed and summary_not_needed. Chat HTTP 500 gives polish_failed or translate_failed with raw text, or summarize_failed with the opening hesitation removed. The runner checks whether the text stub was called. |
 | Jobs | Enabled flag, HTTP 400 unsupported_option for respond without recognition, HTTP 202 transcribe submissions, five-second completed recording and 45-second interrupted recording. Both must survive restart, appear oldest first with matching IDs, mode, raw, text, complete progress and null error, then return bodyless 204 on delete and 404 on lookup. |
+| Notes | With `OPENVOICE_NOTES` and an embedding stub, three notes are indexed (files, passages, skipped and `indexing: "ready"` in capabilities), embedded one request each in path order with the heading leading its passage, and their terms listed with aliases, file counts, exclusions and extra terms. After an edit, reindex answers 202 and only the changed note is embedded again. A typed respond request is searched with the query instruction; the matching passage goes in the prompt under its folder's name, path and heading, and the result names its file, the embedding model and the lookup's time. A follow-up to that answer which matches no note is told so in the prompt. In a polish listen session, an utterance that matches a note is looked up after its final and the next utterance's recognizer prompt gets the note's terms after the user's dictionary; a two-letter utterance looks nothing up. A Chinese note and a one-page PDF are indexed: the PDF's text is embedded and the term list has the Chinese names jieba finds. Without `OPENVOICE_NOTES`, notes are off in capabilities, the index file is deleted, and both notes routes answer 409 notes_off. |
 | Host logs | Each successful host run checks captured stdout and stderr separately for transcript and audio markers. The runner reports byte counts, including empty streams. |
 
 ## Public speech fixture
@@ -241,6 +243,6 @@ Remaining work includes
   backoff, on-disk retention and power-loss durability.
 - Successful dictate and idempotency, compressed uploads, streaming HTTP, typed
   endpoints, full health and capabilities, other options and warnings, respond,
-  tools, notes, speaker labels and speech output.
+  tools, speaker labels and speech output.
 - Migration of remaining host tests, second-host and CI verification, performance
   baselines, real-model quality and release checks. No platform skips are encoded.

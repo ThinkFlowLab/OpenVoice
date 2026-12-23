@@ -108,8 +108,8 @@ are casual and mail formal, which the clean-up model is told. The
 `OPENVOICE_STYLES` file is not read. `history` is only for respond mode,
 which this host does not offer, so it is checked and ignored.
 
-Not yet read: notes, tools and MCP. The app may set them; they are ignored,
-so `/v1/health` reports no `embed` or `tts` stage.
+Not yet: speech output, so `/v1/health` reports no `tts` stage. While notes
+are on it reports the `embed` stage (see [Notes](#notes-openvoice_notes-318)).
 
 ### Opt-in bridge for the shared runner
 
@@ -710,14 +710,85 @@ call the model writes as text, and `tidy` on the answer. A cut-off answer
   answers `{"type":"reset"}` with `{"type":"reset"}` after the utterances
   queued before it.
 
-Unlike Python: no notes, so no passages and no `notes` flag in effect; a
+Unlike Python: a
 `"python"` command is run as written (the app writes an absolute path);
 and a busy
 host refuses `?stream=1` with 429 before the stream starts.
 
+## Notes (`OPENVOICE_NOTES`, #318)
+
+As Python's `host/sessions/notes.py`: the index, answers from it and terms in
+dictation.
+`OPENVOICE_NOTES` names the settings file (`host/notes.example.json`), read as
+pydantic reads it (strict types, no extra keys, the same limits) and again
+whenever it changes; an invalid edit keeps the last valid settings. Unset, notes
+are off and `notes.sqlite` in the data folder (`OPENVOICE_DATA_DIR`, default
+`~/.openvoice`) is deleted.
+
+Each pass walks the folders as `os.walk` does (no hidden files or folders, no
+symbolic links, the size and count limits, Word and PDF files 20 times larger),
+splits each note into passages of at most 800 characters at headings,
+paragraphs and sentence ends, finds its terms, and embeds new and changed notes
+32 passages at a time through the `embed` route (`OPENVOICE_EMBED_URL`,
+`_MODEL`, `_KEY`; default `http://127.0.0.1:8106`,
+`Qwen/Qwen3-Embedding-0.6B`). A pass runs at start-up, every `rescan_minutes`
+and on `POST /v1/notes/reindex` (202). A failing embedding server fails the pass
+(`indexing: "failed"`); the next pass retries what is left.
+
+The index file is Python's: the same tables, terms as Python's JSON, vectors as
+normalized little-endian float32, the file `0600` in a `0700` folder, started
+again when damaged or when the embedding model changes. Either host reads what
+the other indexed without embedding it again. `/v1/capabilities` reports
+`notes` (files, passages, skipped, indexing), `GET /v1/notes/terms` lists the
+terms by how many files use them, and both routes answer 409 `notes_off`
+without valid settings. While notes are on, `/v1/health` lists the `embed`
+stage and warm-up includes it (a respond session warms it too).
+`tests/fixtures/notes_parity.py` writes what Python gives for settings,
+passages, terms (Chinese names jieba-rs finds as Python), aliases, decoding,
+Word and PDF files and the term list.
+
+Chinese names are terms as the `jieba-rs` crate finds them, for Python's
+jieba: the words its dictionary tags as people, places, organisations and
+other proper nouns. Names in the dictionary come out as Python's; a name it
+lacks (a colleague's, say) can be cut or tagged otherwise, since Python's
+jieba cuts and tags such runs in one pass, and jieba-rs's dictionary differs a
+little. So the two hosts can list different terms for the same note, and give
+different spelling hints in dictation; answers, which use the passages'
+vectors, are the same. The dictionary loads at the first Chinese note.
+
+PDF text comes from the `pdf-extract` crate, not pypdf: each page's text, a
+blank line between pages, "" for an encrypted PDF and for one the reader
+can't read. Its layout can differ from pypdf's: a line with no text between
+two lines is a blank line here, which pypdf drops, so such a PDF's passages
+can split at other places, and either host indexes a PDF changed since the
+other did as it reads it. An unchanged PDF the other host indexed is kept.
+
+In respond mode (`/v1/respond` and listen sessions) the request is embedded
+with Python's query instruction (2 s at most, then no notes) and up to four
+passages that score at least `min_score`, about 3,000 characters, go in the
+prompt, labelled with their folder's name and path, unless text is selected or
+`use_for.answers` is off. With notes in the prompt the web lookups are not
+offered and MCP servers only with `"notes": true`. An answer written from notes
+is remembered by its hash (the `noted` table, the newest 10,000), so a
+follow-up that matches no note keeps the same limits and is told to say what it
+does not know. Results gain `timings_ms.notes` and `models.embed`, and `notes`,
+the files used.
+
+In a listen session in polish, translate or summarize mode, each utterance
+of at least three words (or six Han characters) is looked up in the
+background after its final, unless `use_for.dictation` is off: the terms of
+its best three passages, and the `extra_terms` they mention, less
+`exclude_terms` and the user's dictionary, join the session's terms (the
+latest 20). The recognizer gets them after the dictionary's terms, case
+ignored, for the session's next utterances and partials. A yes/no reply to a
+confirmation is recognized with the dictionary's terms, as Python's.
+`tests/fixtures/notes_parity.py` also checks which utterances are looked up
+and the terms they give.
+
 ## Remaining gaps
 
-Notes (`OPENVOICE_NOTES`, `/v1/notes/*`, learned terms), speaker labels,
+Chinese names a dictionary lacks and PDF layout as Python finds them (see
+Notes), speaker labels,
 speech output (`/v1/speak`), utterance backpressure (Python pauses reading
 at four queued utterances; this host refuses the ninth), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,

@@ -404,13 +404,8 @@ below are checked against the Python functions themselves
    German word).
 3. Below both 40 runs of `[A-Za-z0-9']+` and 80 Han characters, the text
    is returned with `summary_not_needed`, without discovery or chat.
-4. For longer text, GET `/v1/models` on the LLM stub, as Python's `room`:
-   the matching model's context caps the 600 output tokens. Missing
-   matches, missing/null lengths and zero cache 600. A failed lookup uses
-   600 and is retried next time. A matching length that is not an unsigned
-   integer declines chat (Python sends it on). The lookup has Python's
-   three-second timeout. Only HTTP 200 bodies up to 16 MiB are parsed, as
-   cloud model lists are large.
+4. For longer text, 600 output tokens capped at the model's context, as
+   Python's `room` (see [Model context](#model-context)).
 5. POST `/v1/chat/completions` on that same stub with Python's request:
    temperature zero, the token cap, the system prompt for the form (with
    the English words of Chinese text that has three or more of them, and
@@ -467,13 +462,28 @@ heard. `result.raw` keeps the transcript either way.
 
 One POST to `/v1/chat/completions` with the MT model, temperature zero and
 Hy-MT2's single user prompt. `max_tokens` is twice the source's Unicode
-scalar count plus 64, capped at the model's `max_model_len`. As Python's
-`room`, the host reads that once from `GET /v1/models` (3 s timeout, up
-to 16 MiB); a
-model missing from the list, or a failed lookup, leaves the limit uncapped,
-and only a successful lookup is remembered. The serialized request limit is
+scalar count plus 64, capped at the model's context as Python's `room`
+(see [Model context](#model-context)). The serialized request limit is
 8 KiB plus twice the source and terms, the response body limit 4 MiB and the
 worker timeout 60 seconds. Disconnect cancels the pending response.
+
+### Model context
+
+Translation, summaries and respond's answers ask for some output tokens
+and, as Python's `room`, cap them at the context the model's server
+reports, which vLLM would otherwise refuse:
+
+- `GET /v1/models` on the model's server, with Python's three-second
+  timeout, reading up to 16 MiB whatever the status. The first row whose
+  `id` is the model gives its `max_model_len`.
+- A lookup that fails (no JSON, no list of rows, a row before the model's
+  that is not an object with an `id`) asks for the tokens uncapped and is
+  tried again next time. One that works is kept for that server and model,
+  even when the model is missing or names no context.
+- The cap is Python's `min(wanted, context or wanted)`: 0, null or empty
+  leaves `wanted`; a smaller number, even negative or fractional, is sent as
+  given and the model may refuse it; a context given as text, a list or an
+  object fails the request, as Python's `min` raises.
 
 As in Python, the reply must be HTTP 200 JSON whose first choice finished
 with `stop` (an absent `finish_reason` counts as `stop`). The content must
@@ -702,7 +712,7 @@ call the model writes as text, and `tidy` on the answer. A cut-off answer
 
 Unlike Python: no notes, so no passages and no `notes` flag in effect; a
 `"python"` command is run as written (the app writes an absolute path);
-the answer's `max_tokens` is not capped at the model's context; and a busy
+and a busy
 host refuses `?stream=1` with 429 before the stream starts.
 
 ## Remaining gaps
@@ -711,8 +721,7 @@ Notes (`OPENVOICE_NOTES`, `/v1/notes/*`, learned terms), speaker labels,
 speech output (`/v1/speak`), utterance backpressure (Python pauses reading
 at four queued utterances; this host refuses the ninth), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,
-`clean_up`), respond's prompt capped
-at the model's context, dictate streaming (`?stream=1`), result caching by
+`clean_up`), dictate streaming (`?stream=1`), result caching by
 `request_id`, compressed audio and browser CORS support. Jobs persist only
 their own folder. Unsupported requests have no success stubs. Passing these
 focused checks and the [shared black-box suite](../../tests/contract/README.md)

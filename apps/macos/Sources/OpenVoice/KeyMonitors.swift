@@ -34,11 +34,14 @@ struct HotkeyOption: Hashable, Identifiable, RawRepresentable {
         ("leftOption", kVK_Option), ("leftCommand", kVK_Command), ("leftControl", kVK_Control), ("leftShift", kVK_Shift),
         ("rightOption", kVK_RightOption), ("rightCommand", kVK_RightCommand), ("rightControl", kVK_RightControl),
         ("rightShift", kVK_RightShift),
+        ("fn", kVK_Function),
     ]
     static let leftOption = HotkeyOption(rawValue: "leftOption")!
     static let leftCommand = HotkeyOption(rawValue: "leftCommand")!
     static let leftControl = HotkeyOption(rawValue: "leftControl")!
     static let rightOption = HotkeyOption(rawValue: "rightOption")!
+    /// The Fn/Globe key's tap (#278).
+    static let fn = HotkeyOption(rawValue: "fn")!
     /// The modifier taps.
     static let allCases = taps.map { HotkeyOption(rawValue: $0.name)! }
 
@@ -64,6 +67,11 @@ struct HotkeyOption: Hashable, Identifiable, RawRepresentable {
     private static let functionKeys: Set<Int> = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9,
                                                  kVK_F10, kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17,
                                                  kVK_F18, kVK_F19, kVK_F20]
+
+    /// Whether the key is one of F1–F20, recordable as a shortcut on its own.
+    static func isFunctionKey(_ keyCode: UInt16) -> Bool {
+        functionKeys.contains(Int(keyCode))
+    }
 
     /// A shortcut, or nil if it would take a key away from typing: it needs
     /// ⌘, ⌥ or ⌃, unless it is an F key.
@@ -101,6 +109,7 @@ struct HotkeyOption: Hashable, Identifiable, RawRepresentable {
         case "rightOption": return tr("Right Option (⌥)", "右 Option (⌥)")
         case "rightCommand": return tr("Right Command (⌘)", "右 Command (⌘)")
         case "rightControl": return tr("Right Control (⌃)", "右 Control (⌃)")
+        case "fn": return tr("Fn (Globe)", "Fn（地球键）")
         default: return tr("Right Shift (⇧)", "右 Shift (⇧)")
         }
     }
@@ -111,6 +120,7 @@ struct HotkeyOption: Hashable, Identifiable, RawRepresentable {
         case "leftOption", "rightOption": return .option
         case "leftCommand", "rightCommand": return .command
         case "leftControl", "rightControl": return .control
+        case "fn": return .function
         default: return .shift
         }
     }
@@ -148,6 +158,70 @@ struct HotkeyOption: Hashable, Identifiable, RawRepresentable {
         let modifiers = NSEvent.ModifierFlags(rawValue: modifierBits)
         return [(NSEvent.ModifierFlags.command, cmdKey), (.option, optionKey), (.control, controlKey), (.shift, shiftKey)]
             .filter { modifiers.contains($0.0) }.reduce(0) { $0 | UInt32($1.1) }
+    }
+}
+
+/// What macOS does with the Fn/Globe key on its own (System Settings →
+/// Keyboard → "Press 🌐 key to"). There is no public API for the setting: it
+/// lives in the global preference `AppleFnUsageType`, which is undocumented,
+/// so the values are mapped conservatively and anything this doesn't know
+/// counts as the key being taken (#278).
+enum GlobeAction: Equatable {
+    case emojiPicker
+    case inputSource
+    case dictationPressTwice
+    case dictationHold
+    case doNothing
+    /// A value from a macOS version this mapping doesn't know.
+    case unknown
+
+    /// The action for a global `AppleFnUsageType` value. One never set is the
+    /// system default, Show Emoji & Symbols.
+    static func of(fnUsageType: Int?) -> GlobeAction {
+        switch fnUsageType {
+        case 0, nil: return .emojiPicker
+        case 1: return .inputSource
+        case 2: return .dictationPressTwice
+        case 3: return .dictationHold
+        case 4: return .doNothing
+        default: return .unknown
+        }
+    }
+
+    /// What this Mac is set to do with the key now.
+    static func system() -> GlobeAction {
+        of(fnUsageType: CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, kCFPreferencesAnyApplication) as? Int)
+    }
+
+    /// Whether macOS acts on the key, so a Fn hotkey would fight it.
+    var conflicts: Bool { self != .doNothing }
+
+    /// What Settings and the recorder say while macOS still acts on the key.
+    @MainActor var conflictText: String {
+        let uses: String
+        switch self {
+        case .emojiPicker: uses = tr("macOS uses Fn (Globe) to show Emoji & Symbols.",
+                                     "macOS 将 Fn（地球键）用于显示表情与符号。")
+        case .inputSource: uses = tr("macOS uses Fn (Globe) to switch the input source.",
+                                     "macOS 将 Fn（地球键）用于切换输入法。")
+        case .dictationPressTwice: uses = tr("macOS uses Fn (Globe) to start Dictation when pressed twice.",
+                                             "macOS 将 Fn（地球键）用于连按两下开始听写。")
+        case .dictationHold: uses = tr("macOS uses Fn (Globe) to start Dictation while held.",
+                                       "macOS 将 Fn（地球键）用于按住开始听写。")
+        case .unknown: uses = tr("macOS may still use the Fn (Globe) key.",
+                                 "macOS 可能仍在使用 Fn（地球键）。")
+        case .doNothing: uses = ""
+        }
+        guard !uses.isEmpty else { return uses }
+        return uses + " " + tr("Set “Press 🌐 key to” to “Do Nothing” in Keyboard settings, or the hotkey won't work.",
+                               "请在键盘设置的“按下 🌐 键时”中选择“无操作”，否则热键无法使用。")
+    }
+
+    /// Opens System Settings → Keyboard, where "Press 🌐 key to" lives.
+    @MainActor static func openKeyboardSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
     }
 }
 
@@ -258,7 +332,7 @@ final class HotkeyMonitor {
             interrupted()  // another modifier: a combination such as ⌥⇧
             return
         }
-        let held = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        let held = event.modifierFlags.intersection([.shift, .control, .option, .command, .function])
         if held.contains(option.modifierFlag) {
             // Down: a tap only if no other modifier is already held.
             pressedAt = held == option.modifierFlag ? event.timestamp : nil

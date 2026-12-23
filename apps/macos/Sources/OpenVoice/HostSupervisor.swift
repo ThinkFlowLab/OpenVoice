@@ -594,7 +594,7 @@ final class HostSupervisor: ObservableObject {
         restartPending = false
         guard processes[.host] != nil, let running = hostSettings else { return applyNotesModel() }
         // The host rereads the notes file by itself; the rest it reads only when it starts.
-        if running.environment != settings.environment || running.servers != settings.servers
+        if !Self.sameEnvironment(running.environment, settings.environment) || running.servers != settings.servers
             || (runningHost != nil && runningHost != wantedHost) {
             if sessionRunning {
                 restartPending = true
@@ -606,6 +606,11 @@ final class HostSupervisor: ObservableObject {
             hostSettings = settings
         }
         applyNotesModel()
+    }
+
+    /// Environment values reach the Host as bytes, including opaque model IDs.
+    nonisolated static func sameEnvironment(_ lhs: [String: String], _ rhs: [String: String]) -> Bool {
+        lhs.mapValues { Data($0.utf8) } == rhs.mapValues { Data($0.utf8) }
     }
 
     /// The Model tab changed where a stage runs: the host restarts with it,

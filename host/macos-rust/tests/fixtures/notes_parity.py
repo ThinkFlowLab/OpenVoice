@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import numpy as np
 from pypdf import PdfWriter
 
-from host.sessions import notes, prompts
+from host.sessions import prompts
 from host.sessions.notes import (Hit, Index, Settings, dictation_terms, noted_key, passages, read_note, spoken, terms,
                                  worth_looking_up)
 

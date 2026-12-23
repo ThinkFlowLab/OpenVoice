@@ -721,6 +721,103 @@ def test_translate_failure_keeps_the_transcript(backend):
     assert body["text"] == "um hi there" and body["warnings"] == ["translate_failed"]
 
 
+@pytest.mark.parametrize("entrypoint", ["dictate", "listen", "typed"])
+@pytest.mark.parametrize("status, body, expected", [
+    pytest.param(200, {"choices": [{"message": {"content": "Envoyez le rapport à sam@example.test."}}]},
+                 "Envoyez le rapport à sam@example.test.", id="valid"),
+    pytest.param(200, {"choices": [{"message": {"content": "Envoyez le rapport"}, "finish_reason": "length"}]}, None, id="truncated"),
+    pytest.param(200, {"choices": [{"message": {"content": " \n"}}]}, None, id="blank"),
+    pytest.param(200, {"choices": [{"message": {"content": None}}]}, None, id="null"),
+    pytest.param(200, {"choices": [{"message": {"content": {"text": "bonjour"}}}]}, None, id="object"),
+    pytest.param(200, {"choices": []}, None, id="missing-choice"),
+    pytest.param(200, b"{invalid", None, id="invalid-json"),
+    pytest.param(503, {"error": "unavailable"}, None, id="unavailable"),
+    pytest.param(None, None, None, id="connection-error"),
+    pytest.param(200, {"choices": [{"message": {"content": "x" * 400}}]}, None, id="runaway"),
+])
+def test_translation_model_results_across_entrypoints(backend, entrypoint, status, body, expected):
+    raw = "Um, send the report to my email."
+    typed = "Send the report to sam@example.test."
+    source = typed if entrypoint == "typed" else "send the report to sam@example.test."
+    opts = {"mode": "translate", "output_language": "fr",
+            "replacements": [{"say": "my email", "write": "sam@example.test"}]}
+    calls = []
+
+    def serve(req):
+        calls.append(req.url.path)
+        if req.url.path == "/v1/audio/transcriptions":
+            return httpx.Response(200, json={"text": raw, "language": "en"})
+        if req.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": []})
+        assert req.url.path == "/v1/chat/completions"
+        sent = json.loads(req.read())
+        prompt = sent["messages"][0]["content"]
+        assert "sam@example.test translates to sam@example.test" in prompt
+        assert "French" in prompt and prompt.endswith("\n\n" + source)
+        assert sent["max_tokens"] == 2 * len(source) + 64
+        if status is None:
+            raise httpx.ConnectError("offline", request=req)
+        return httpx.Response(status, content=body) if isinstance(body, bytes) else httpx.Response(status, json=body)
+
+    with listening(httpx.MockTransport(serve)) as c:
+        if entrypoint == "typed":
+            response = c.post("/v1/translate", json={"text": typed, "output_language": "fr",
+                                                    "dictionary": [{"term": "sam@example.test"}]})
+            result = response.json()
+            assert response.status_code == (200 if expected else 502)
+        elif entrypoint == "dictate":
+            response = post(c, opts)
+            assert response.status_code == 200
+            result = response.json()
+        else:
+            with c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+                ws.send_json({**START, "options": opts, "vad": {"model": "off", "partials": False}})
+                assert ws.receive_json()["type"] == "ready"
+                ws.send_bytes(b"\1\0" * 1600)
+                ws.send_json({"type": "stop"})
+                events = listen_events(ws, "done")
+            assert [e["type"] for e in events] == ["speech_start", "speech_end", "transcript", "final", "done"]
+            assert events[2]["raw"] == raw and events[2]["utterance"] == events[3]["utterance"] == 1
+            result = events[3]["result"]
+
+    if entrypoint == "typed":
+        if expected:
+            assert (result["source"], result["text"], result["output_language"]) == (typed, expected, "fr")
+        else:
+            assert result["error"]["code"] == "mt_failed" and "text" not in result
+        assert calls == ["/v1/models", "/v1/chat/completions"]
+    else:
+        assert (result["raw"], result["text"], result["language"]) == (raw, expected or raw, "en")
+        assert result["warnings"] == ([] if expected else ["translate_failed"])
+        assert calls == ["/v1/audio/transcriptions", "/v1/models", "/v1/chat/completions"]
+
+
+@pytest.mark.parametrize("failure", ["connection-error", "invalid-json", "missing-data"])
+def test_translation_context_lookup_recovers_and_caches(backend, failure):
+    probes, budgets = [], []
+    model = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+
+    def serve(req):
+        if req.url.path == "/v1/models":
+            probes.append(req.url.path)
+            if len(probes) == 1:
+                if failure == "connection-error":
+                    raise httpx.ConnectError("offline", request=req)
+                if failure == "invalid-json":
+                    return httpx.Response(200, content=b"{invalid")
+                return httpx.Response(200, json={})
+            return httpx.Response(200, json={"data": [{"id": model, "max_model_len": 32}]})
+        assert req.url.path == "/v1/chat/completions"
+        budgets.append(json.loads(req.read())["max_tokens"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hello."}}]})
+
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        for _ in range(3):
+            response = c.post("/v1/translate", json={"text": "Bonjour", "output_language": "en"})
+            assert response.status_code == 200 and response.json()["text"] == "Hello."
+    assert len(probes) == 2 and budgets == [78, 32, 32]
+
+
 def test_translate_text_endpoint(backend):
     with connect(backend) as c:
         r = c.post("/v1/translate", json={"text": "你好", "output_language": "en"})

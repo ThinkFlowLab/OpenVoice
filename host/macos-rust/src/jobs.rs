@@ -555,13 +555,6 @@ async fn run(inner: Arc<Inner>, mut job: Job) -> io::Result<()> {
             {
                 Ok(Ok(result)) => break result,
                 Ok(Err(Failure::Recognition(code))) => code,
-                Ok(Err(Failure::Expansion)) => {
-                    return store.end(
-                        &mut job,
-                        "failed",
-                        Some("Replacement output exceeds 32 KiB."),
-                    );
-                }
                 Err(_) => return store.end(&mut job, "failed", Some("Host error.")),
             };
             tries += 1;

@@ -22,6 +22,7 @@ mod noise;
 mod polish;
 mod replacements;
 mod respond;
+mod sre_case;
 mod summary;
 mod text;
 mod tools;

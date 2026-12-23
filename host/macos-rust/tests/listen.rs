@@ -844,7 +844,6 @@ fn malformed_replacements_fail_before_ready_or_upload() {
         json!([{"say":"x","write":false}]),
         json!([{"say":"x","write":"y","extra":1}]),
         json!([{"say":"","write":"x"}]),
-        json!([{"say":" \t","write":"x"}]),
         json!([{"say":"x","write":""}]),
         json!([{"say":"界".repeat(101),"write":"x"}]),
         json!([{"say":"x","write":"y".repeat(2001)}]),
@@ -862,35 +861,27 @@ fn malformed_replacements_fail_before_ready_or_upload() {
     );
 }
 
-fn expansion_error(ws: &mut Socket, n: u64) {
-    assert_eq!(
-        event(ws, "error"),
-        json!({"type":"error","utterance":n,"error":{
-            "code":"unsupported_option","message":"Replacement output exceeds 32 KiB.","retryable":false
-        }})
-    );
+#[test]
+fn long_expansions_are_written_whole_as_python() {
+    // Python has no limit on what replacements write: 40 expansions of
+    // 2,000 characters are about 80 KiB.
+    let host = Host::launch(false, true);
+    let write = format!("{}a", "é".repeat(1999));
+    let entries = json!([{"say":"x","write":write}]);
+    let raw = format!("{}x.", "x ".repeat(39));
+    let expected = format!("{}{write}.", format!("{write} ").repeat(39));
+    assert!(expected.len() > 64 * 1024);
+    let mut ws = shortcuts(&host, entries, &raw);
+    check_result(&mut ws, &raw, &expected);
 }
 
 #[test]
-fn replacement_limit_counts_utf8_bytes_without_truncation() {
+fn a_say_of_only_spaces_is_valid_and_replaces_nothing() {
+    // As Python, whose table skips the empty key.
     let host = Host::launch(false, true);
-    let write = format!("{}a", "é".repeat(1023));
-    let entries = json!([{"say":"x","write":write}]);
-    // The recognizer's text arrives trimmed, as in Python.
-    let raw = format!("{}x.", "x ".repeat(15));
-    let expected = format!("{}{write}.", format!("{write} ").repeat(15));
-    assert_eq!(expected.len(), 32 * 1024);
-    let mut ws = shortcuts(&host, entries.clone(), &raw);
-    check_result(&mut ws, &raw, &expected);
-
-    let over = raw + "!";
-    let mut ws = shortcuts(&host, entries, &over);
-    assert_eq!(
-        event(&mut ws, "transcript"),
-        json!({"type":"transcript","utterance":1,"raw":over,"language":"en"})
-    );
-    expansion_error(&mut ws, 1);
-    done(&mut ws);
+    let entries = json!([{"say":" \t","write":"x"},{"say":"btw","write":"by the way"}]);
+    let mut ws = shortcuts(&host, entries, "btw, see you");
+    check_result(&mut ws, "btw, see you", "by the way, see you");
 }
 
 struct Polish {

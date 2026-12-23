@@ -63,7 +63,7 @@ const TAG_WORDS: &[&str] = &[
 
 /// Python's str.casefold: lowercase, except where Unicode folds otherwise
 /// ("ﬀ" -> "ff", "ẖ" -> "h" and a mark), from Python's own table.
-fn casefold(text: &str) -> String {
+pub(crate) fn casefold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match EXCEPTIONS.binary_search_by_key(&c, |&(from, _)| from) {
@@ -86,7 +86,7 @@ fn noise_only(chunk: &str, tag: bool) -> bool {
 // Letters that gained a capital in Unicode 16, which Rust's std has; the
 // app's Python (3.12, Unicode 15.0) leaves them as they are. Found by
 // `noise_removal_matches_python_everywhere`.
-const UNCASED_IN_PYTHON: &[char] = &['ƛ', 'ɤ', 'ɷ', 'ɼ', 'ꟓ', 'ꟕ', 'ꭋ', 'ꭌ'];
+pub(crate) const UNCASED_IN_PYTHON: &[char] = &['ƛ', 'ɤ', 'ɷ', 'ɼ', 'ꟓ', 'ꟕ', 'ꭋ', 'ꭌ'];
 
 /// `raw` without cough and sneeze clauses or sound tags; empty when that is
 /// all it was, or only hesitation.

@@ -584,12 +584,17 @@ fn unknown_scales_pass_as_in_python() {
 }
 
 #[test]
-fn short_summary_expansion_overflow_is_utterance_scoped() {
+fn short_summary_writes_a_long_expansion_whole() {
     let s = Summary::launch();
     let mut msg = input();
     msg["options"]["replacements"] = json!([{"say":"x","write":"by the way".repeat(200)}]);
     let mut ws = s.session(&"x ".repeat(17), "en", msg);
-    expansion_error(&mut ws, 1);
+    let result = &event(&mut ws, "final")["result"];
+    assert_eq!(
+        result["text"],
+        json!(vec!["by the way".repeat(200); 17].join(" "))
+    );
+    assert_eq!(result["warnings"], json!(["summary_not_needed"]));
     done(&mut ws);
     s.idle();
 }

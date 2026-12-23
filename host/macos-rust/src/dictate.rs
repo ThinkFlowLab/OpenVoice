@@ -75,11 +75,6 @@ impl Dictate {
                 };
                 Err(fail(status, code, "Recognition failed."))
             }
-            Ok(Err(Failure::Expansion)) => Err(fail(
-                StatusCode::BAD_REQUEST,
-                "unsupported_option",
-                "Replacement output exceeds 32 KiB.",
-            )),
             Err(_) => Err(fail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal",

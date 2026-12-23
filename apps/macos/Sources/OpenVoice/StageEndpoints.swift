@@ -174,10 +174,12 @@ final class StageEndpoints: ObservableObject {
 
     /// Sends translation where the text model went, with its model and key;
     /// the user agreed in the Remove dialog, which says what it sends.
-    func moveTranslationToTheTextModel() {
-        guard let llm = endpoints[.llm] else { return }
+    func moveTranslationToTheTextModel() -> String? {
+        guard let llm = endpoints[.llm] else {
+            return tr("The text model server is no longer configured.", "文本模型服务器已取消配置。")
+        }
         let key = Keychain.get(for: .llm) ?? ""
-        _ = set(.mt, url: llm.url, model: llm.model, key: key, consent: true, exactModelID: Data(llm.model.utf8))
+        return set(.mt, url: llm.url, model: llm.model, key: key, consent: true, exactModelID: Data(llm.model.utf8))
     }
 
     nonisolated static func environment(_ endpoints: [Stage: StageEndpoint], keys: (Stage) -> String?,

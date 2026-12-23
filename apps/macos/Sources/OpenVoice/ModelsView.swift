@@ -15,6 +15,7 @@ struct ModelsView: View {
     /// Each downloaded model's size, measured off the main thread.
     @State private var sizes: [URL: Int64] = [:]
     @State private var freed: String?
+    @State private var removalError: String?
     @State private var cloudEditors: Set<Stage> = []
     /// Models Ollama or LM Studio serve on this Mac, checked while the tab is open.
     @State private var localModels: [LocalServers.Model] = []
@@ -97,7 +98,9 @@ struct ModelsView: View {
                          : tr("Downloaded once from Hugging Face, then everything runs on this Mac.", "从 Hugging Face 下载一次，之后全部在本机运行。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if let freed {
+                    if let removalError {
+                        Text(removalError).font(.caption).foregroundStyle(.red)
+                    } else if let freed {
                         Text(freed).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -112,7 +115,11 @@ struct ModelsView: View {
                                     presenting: removing) { model in
                     if let server = translationServer(removing: model) {
                         Button(tr("Remove, and Translate on \(server)", "删除，并在 \(server) 上翻译"), role: .destructive) {
-                            endpoints.moveTranslationToTheTextModel()
+                            if let error = endpoints.moveTranslationToTheTextModel() {
+                                removalError = tr("The local model was kept because Translation couldn't be moved. \(error)",
+                                                  "无法迁移翻译配置，已保留本地模型。\(error)")
+                                return
+                            }
                             remove(model)
                         }
                     }
@@ -280,6 +287,7 @@ struct ModelsView: View {
     }
 
     private func remove(_ model: HostSupervisor.DownloadedModel) {
+        removalError = nil
         Task {
             let bytes = await supervisor.remove(model)
             sizes[model.folder] = nil

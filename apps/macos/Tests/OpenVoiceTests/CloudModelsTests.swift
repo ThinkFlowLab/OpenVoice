@@ -40,6 +40,56 @@ struct CloudModelsTests {
         #expect(ids.map { Array($0.utf8) } == [Array("caf\u{00E9}".utf8), Array("cafe\u{0301}".utf8)])
     }
 
+    @Test func speechUsesTheGenericCatalogWhenItHasModels() async throws {
+        let session = stub(.http(200, #"{"data":[{"id":"speech"}]}"#))
+        defer { session.invalidateAndCancel() }
+        let ids = try await CloudModels.discover(url: "http://127.0.0.1:8100", key: "", stage: .asr, session: session)
+        #expect(ids == ["speech"])
+        let requests = Stub.state.withLock { $0.requests }
+        #expect(requests.map { $0.url?.path } == ["/v1/models"])
+        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
+    }
+
+    @Test(arguments: [200, 404, 405, 501])
+    func speechTriesTheSpeechCatalogAfterAnEmptyOrUnsupportedList(_ status: Int) async throws {
+        let session = stub(.http(status, #"{"data":[]}"#),
+                           speech: .http(200, #"{"data":[{"id":" voice "}]}"#))
+        defer { session.invalidateAndCancel() }
+        let ids = try await CloudModels.discover(url: "https://api.example.com/api/v1", key: "draft", stage: .asr, session: session)
+        #expect(ids == [" voice "])
+        let requests = Stub.state.withLock { $0.requests }
+        #expect(requests.map { $0.url?.path } == ["/api/v1/models", "/api/v1/audio/transcriptions/models"])
+        #expect(requests.allSatisfy {
+            $0.httpMethod == "GET" && $0.httpBody == nil && $0.httpBodyStream == nil
+                && $0.value(forHTTPHeaderField: "Authorization") == "Bearer draft"
+        })
+    }
+
+    @Test func speechPreservesFailureCategoriesAcrossCatalogs() async {
+        await checkCatalogFailure(.asr, .http(200, #"{"data":[]}"#), .http(404, ""), .emptyList, count: 2)
+        await checkCatalogFailure(.asr, .http(404, ""), .http(404, ""), .unsupported, count: 2)
+        await checkCatalogFailure(.asr, .http(404, ""), .http(401, ""), .authentication, count: 2)
+        await checkCatalogFailure(.asr, .http(401, ""), .http(200, #"{"data":[{"id":"unexpected"}]}"#), .authentication, count: 1)
+        await checkCatalogFailure(.asr, .error(.timedOut), .http(404, ""), .network, count: 1)
+        await checkCatalogFailure(.asr, .http(500, ""), .http(404, ""), .server(500), count: 1)
+        await checkCatalogFailure(.asr, .error(.cancelled), .http(404, ""), .cancelled, count: 1)
+    }
+
+    @Test(arguments: [Stage.llm, .mt])
+    func textStagesNeverTryTheSpeechCatalog(_ stage: Stage) async {
+        await checkCatalogFailure(stage, .http(404, ""), .http(200, #"{"data":[{"id":"speech"}]}"#), .unsupported, count: 1)
+    }
+
+    private func checkCatalogFailure(_ stage: Stage, _ generic: Reply, _ speech: Reply,
+                                     _ failure: CloudModels.Failure, count: Int) async {
+        let session = stub(generic, speech: speech)
+        defer { session.invalidateAndCancel() }
+        await #expect(throws: failure) {
+            try await CloudModels.discover(url: "https://api.example.com", key: "", stage: stage, session: session)
+        }
+        #expect(Stub.state.withLock { $0.requests.count } == count)
+    }
+
     @Test(arguments: [
         (302, CloudModels.Failure.redirected), (401, .authentication), (403, .authentication),
         (404, .unsupported), (405, .unsupported), (429, .rateLimited), (500, .server(500)), (501, .unsupported),
@@ -143,9 +193,10 @@ struct CloudModelsTests {
         }
     }
 
-    private func stub(_ reply: Reply, stopped: AsyncStream<Void>.Continuation? = nil) -> URLSession {
+    private func stub(_ reply: Reply, stopped: AsyncStream<Void>.Continuation? = nil,
+                      speech: Reply? = nil) -> URLSession {
         Stub.state.withLock {
-            $0 = (reply, [], stopped)
+            $0 = (reply, [], stopped, speech)
         }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [Stub.self]
@@ -158,8 +209,8 @@ struct CloudModelsTests {
     }
 
     private final class Stub: URLProtocol, @unchecked Sendable {
-        static let state = Mutex<(reply: Reply, requests: [URLRequest], stopped: AsyncStream<Void>.Continuation?)>(
-            (.error(.unknown), [], nil))
+        static let state = Mutex<(reply: Reply, requests: [URLRequest], stopped: AsyncStream<Void>.Continuation?, speech: Reply?)>(
+            (.error(.unknown), [], nil, nil))
         private let stopSignal = Mutex<AsyncStream<Void>.Continuation?>(nil)
 
         override class func canInit(with request: URLRequest) -> Bool { true }
@@ -168,6 +219,9 @@ struct CloudModelsTests {
         override func startLoading() {
             let (reply, stopped) = Self.state.withLock {
                 $0.requests.append(request)
+                if request.url?.path.hasSuffix("/v1/audio/transcriptions/models") == true, let speech = $0.speech {
+                    return (speech, $0.stopped)
+                }
                 return ($0.reply, $0.stopped)
             }
             stopSignal.withLock { $0 = stopped }

@@ -16,13 +16,14 @@ struct ModelDiscoveryStateTests {
 
     @Test func aNewListNeedsARequestAndACompletedListDoesNot() {
         var discovery = ModelDiscoveryState()
-        #expect(discovery.pendingRequest == discovery.id)
+        #expect(discovery.request(connectionReady: false) == nil)
+        #expect(discovery.request(connectionReady: true) == discovery.id)
         discovery.finish(.success(["first"]), for: discovery.id)
-        #expect(discovery.pendingRequest == nil)
+        #expect(discovery.request(connectionReady: true) == nil)
         #expect(discovery.result == .success(["first"]))
 
         discovery = ModelDiscoveryState()
-        #expect(discovery.pendingRequest == discovery.id)
+        #expect(discovery.request(connectionReady: true) == discovery.id)
     }
 
     @Test func aConnectionEditOrRefreshRejectsEarlierResults() {
@@ -62,7 +63,7 @@ struct ModelDiscoveryStateTests {
         var discovery = ModelDiscoveryState()
         discovery.finish(.failure(failure), for: discovery.id)
         #expect(discovery.result == .failure(failure))
-        #expect(discovery.pendingRequest == nil)
+        #expect(discovery.request(connectionReady: true) == nil)
         #expect(StageEndpoints.modelForSave(draft.model, exactID: nil) == "known/model")
     }
 
@@ -82,9 +83,11 @@ struct ModelDiscoveryStateTests {
             let reopened = EndpointDraft(saved: saved, key: "")
             #expect(Data(reopened.model.utf8) == id)
             #expect(Data(StageEndpoints.modelForSave(reopened.model, exactID: Data(saved.model.utf8)).utf8) == id)
-            let environment = StageEndpoints.environment([.llm: saved], keys: { _ in nil })
-            let routedModel = try #require(environment["OPENVOICE_LLM_MODEL"])
-            #expect(Data(routedModel.utf8) == id)
+            for (stage, key) in [(Stage.asr, "ASR"), (.llm, "LLM"), (.mt, "MT")] {
+                let environment = StageEndpoints.environment([stage: saved], keys: { _ in nil })
+                let routedModel = try #require(environment["OPENVOICE_\(key)_MODEL"])
+                #expect(Data(routedModel.utf8) == id)
+            }
         }
         let edited = StageEndpoints.modelForSave(second, exactID: Data(first.utf8))
         #expect(Data(edited.utf8) == Data("vendor/cafe\u{0301}".utf8))

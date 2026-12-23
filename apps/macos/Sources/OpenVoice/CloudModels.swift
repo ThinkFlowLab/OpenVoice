@@ -18,11 +18,30 @@ enum CloudModels {
         return URLSession(configuration: configuration)
     }()
 
-    static func discover(url: String, key: String, session: URLSession = CloudModels.session) async throws(Failure) -> [String] {
+    static let modelsPath = "/v1/models"
+    static let speechModelsPath = "/v1/audio/transcriptions/models"
+
+    static func discover(url: String, key: String, stage: Stage = .llm,
+                         session: URLSession = CloudModels.session) async throws(Failure) -> [String] {
         guard let base = StageEndpoints.baseURL(url, hasKey: !key.isEmpty) else { throw .invalidURL }
         guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw .invalidKey }
+        do throws(Failure) {
+            return try await list(base, path: modelsPath, key: key, session: session)
+        } catch {
+            guard stage == .asr, error == .unsupported || error == .emptyList else { throw error }
+            let firstFailure = error
+            do throws(Failure) {
+                return try await list(base, path: speechModelsPath, key: key, session: session)
+            } catch {
+                throw error == .unsupported ? firstFailure : error
+            }
+        }
+    }
+
+    private static func list(_ base: URL, path: String, key: String,
+                             session: URLSession) async throws(Failure) -> [String] {
         guard !Task.isCancelled else { throw .cancelled }
-        var request = URLRequest(url: base.appending(path: "v1/models"), timeoutInterval: 8)
+        var request = URLRequest(url: base.appending(path: String(path.dropFirst())), timeoutInterval: 8)
         if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
 
         var data = Data()

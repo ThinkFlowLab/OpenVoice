@@ -416,7 +416,7 @@ private struct StageEndpointEditor: View {
     var body: some View {
         let url = draft.url, key = draft.key
         let base = StageEndpoints.baseURL(url, hasKey: !key.isEmpty)
-        let request = stage != .asr && base != nil && focus == nil ? discovery.pendingRequest : nil
+        let request = discovery.request(connectionReady: base != nil && focus == nil)
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 12) {
                 TextField(tr("API base URL", "API 基础 URL"), text: connectionField(\.url), prompt: Text("https://api.example.com"))
@@ -429,29 +429,33 @@ private struct StageEndpointEditor: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let base {
-                    let post = "POST \(base.absoluteString)\(path)"
-                    Text(stage == .asr ? post : "GET \(base.absoluteString)/v1/models\n\(post)")
+                    let catalog = "GET \(base.absoluteString)\(CloudModels.modelsPath)"
+                    let speech = "\nGET \(base.absoluteString)\(CloudModels.speechModelsPath)"
+                    Text(catalog + (stage == .asr ? speech : "") + "\nPOST \(base.absoluteString)\(path)")
                         .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 let modelInput = Binding(get: { query ?? draft.model }, set: { query = $0 })
-                TextField(tr("Model ID", "模型 ID"), text: stage == .asr ? $draft.model : modelInput)
-                if stage != .asr {
-                    Button(query == nil ? tr("Browse models", "浏览模型") : tr("Hide list", "收起列表")) {
-                        query = query == nil ? "" : nil
-                    }
-                    Button(tr("Refresh", "刷新")) {
-                        discovery = ModelDiscoveryState()
-                        focus = nil
-                    }
-                    .disabled(base == nil)
-                    modelList(loading: request != nil)
-                    if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button(tr("Use \(query)", "使用 \(query)")) { select(query, exactID: nil) }
-                    }
-                    Text(tr("Listing uses the draft server and key. A listed model may lack chat support.",
-                            "模型列表使用草稿中的服务器和密钥获取。列出的模型可能不支持聊天补全。"))
+                TextField(tr("Model ID", "模型 ID"), text: modelInput)
+                Button(query == nil ? tr("Browse models", "浏览模型") : tr("Hide list", "收起列表")) {
+                    query = query == nil ? "" : nil
+                }
+                Button(tr("Refresh", "刷新")) {
+                    discovery = ModelDiscoveryState()
+                    focus = nil
+                }
+                .disabled(base == nil)
+                modelList(loading: request != nil)
+                if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(tr("Use \(query)", "使用 \(query)")) { select(query, exactID: nil) }
+                }
+                if stage == .asr {
+                    Text(tr("For speech, an empty or unsupported model list tries the audio transcription list.",
+                            "语音模型列表为空或接口不受支持时，会改查音频转写模型列表。"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Text(tr("Listing uses the draft server and key. It does not verify support for POST \(path).",
+                        "模型列表使用草稿中的服务器和密钥获取，无法验证模型是否支持 POST \(path)。"))
+                    .font(.caption).foregroundStyle(.secondary)
                 if let base,
                    let server = StageEndpoints.check(url: base.absoluteString, hasKey: !draft.key.isEmpty), !server.local {
                     Toggle(isOn: $draft.consent) {
@@ -473,7 +477,7 @@ private struct StageEndpointEditor: View {
                 Button(tr("Save", "保存")) {
                     let endpoints = StageEndpoints.shared
                     error = endpoints.set(stage, url: draft.url, model: draft.model, key: draft.key, consent: draft.consent,
-                                          exactModelID: stage == .asr ? nil : exactModelID)
+                                          exactModelID: exactModelID)
                     if error == nil { dismiss() }
                 }
                 .disabled(ModelDiscoveryState.saveDisabled(stageLocked: saveDisabled, query: query))
@@ -484,7 +488,7 @@ private struct StageEndpointEditor: View {
         .task(id: request) {
             guard let request, request == discovery.id, focus == nil, !Task.isCancelled else { return }
             do throws(CloudModels.Failure) {
-                let ids = try await CloudModels.discover(url: url, key: key)
+                let ids = try await CloudModels.discover(url: url, key: key, stage: stage)
                 discovery.finish(.success(ids), for: request)
             } catch {
                 discovery.finish(.failure(error), for: request)
@@ -558,7 +562,9 @@ struct ModelDiscoveryState {
     let id = UUID()
     private(set) var result: Result<[String], CloudModels.Failure>?
 
-    var pendingRequest: UUID? { result == nil ? id : nil }
+    func request(connectionReady: Bool) -> UUID? {
+        connectionReady && result == nil ? id : nil
+    }
 
     static func saveDisabled(stageLocked: Bool, query: String?) -> Bool {
         stageLocked || query != nil

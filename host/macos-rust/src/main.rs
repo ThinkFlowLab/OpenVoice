@@ -28,6 +28,7 @@ mod sre_case;
 mod summary;
 mod text;
 mod tools;
+mod transcriptions;
 mod translate;
 mod worker;
 
@@ -180,6 +181,7 @@ fn app(
     // As Python's `slot()`: at most four HTTP requests run a model at once.
     let slots = Arc::new(tokio::sync::Semaphore::new(4));
     let dictate = dictate::Dictate::new(worker.clone(), slots.clone());
+    let openai = dictate.clone();
     let (translate_text, summarize_text, respond_text) = (
         text::Text::new(worker.clone(), slots.clone()),
         text::Text::new(worker.clone(), slots.clone()),
@@ -196,6 +198,10 @@ fn app(
                     "Only POST is supported.",
                 )
             }),
+        )
+        .route(
+            "/v1/audio/transcriptions",
+            post(move |req: Request| openai.clone().transcriptions(req)),
         )
         .route(
             "/v1/translate",

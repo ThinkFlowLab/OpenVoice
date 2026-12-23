@@ -48,7 +48,7 @@ fn send(addr: SocketAddr, head: &str, body: &[u8]) -> (u16, String, Value) {
     )
 }
 
-fn post(addr: SocketAddr, body: &[u8]) -> (u16, Value) {
+pub(super) fn post(addr: SocketAddr, body: &[u8]) -> (u16, Value) {
     let head = format!(
         "Content-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {}\r\n",
         body.len()

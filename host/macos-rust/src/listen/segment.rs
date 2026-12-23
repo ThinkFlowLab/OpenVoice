@@ -253,6 +253,60 @@ impl Press {
     }
 }
 
+/// Python's `vad.pieces`: a long recording cut into pieces of up to about
+/// 15 s, in the middle of pauses the detector hears, so nothing is dropped:
+/// the pieces join back into `pcm`. A piece is longer when one utterance is,
+/// up to the segmenter's 30 s, where it is cut mid-speech, and when it holds
+/// up to half of a long pause on each side. The whole recording when the
+/// detector hears no pause.
+pub(super) fn pieces(pcm: &[u8], model: Model) -> Vec<&[u8]> {
+    const LONGEST: usize = 15 * 32000;
+    let mut seg = Segmenter::new(model, 512, 30);
+    let (mut cuts, mut pause) = (Vec::new(), None);
+    for (i, chunk) in pcm.as_chunks::<CHUNK>().0.iter().enumerate() {
+        let at = (i + 1) * CHUNK;
+        for event in seg.feed(chunk) {
+            match event {
+                // Cut short at 30 s: no pause to cut in, unless quiet
+                // follows: then the cut moves to its middle.
+                Boundary::Finish {
+                    pcm: Some(audio), ..
+                } if audio.len() >= seg.max_chunks * CHUNK => {
+                    cuts.push(at);
+                    pause = Some(at);
+                }
+                // Where the quiet that ended it began.
+                Boundary::Finish { pcm: Some(_), .. } => pause = Some(at - seg.end_chunks * CHUNK),
+                Boundary::Finish { pcm: None, .. } => {}
+                Boundary::Start { .. } => {
+                    if let Some(pause) = pause.take() {
+                        // Where the loud run that started it began.
+                        let speech = pause.max(at - ONSET * CHUNK);
+                        // The 30 s cut: both would make a piece of the
+                        // quiet between them.
+                        if cuts.last() == Some(&pause) {
+                            cuts.pop();
+                        }
+                        // Both are whole chunks, so this stays on a sample.
+                        cuts.push((pause + speech) / 2);
+                    }
+                }
+            }
+        }
+    }
+    cuts.push(pcm.len());
+    let (mut out, mut start, mut last) = (Vec::new(), 0, 0);
+    for cut in cuts {
+        if cut - start > LONGEST && last > start {
+            out.push(&pcm[start..last]);
+            start = last;
+        }
+        last = cut;
+    }
+    out.push(&pcm[start..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Boundary::*, *};
@@ -466,5 +520,93 @@ mod tests {
         assert!(press.open().is_none());
         assert!(press.stop().is_empty());
         assert!(Press::new(SECONDS).stop().is_empty());
+    }
+
+    // Python's `talk` and its tests of `pieces` (host/sessions/test_vad.py),
+    // with the level detector: (seconds, loud) stretches of 16 kHz PCM.
+    type Talk = [(f64, bool)];
+
+    fn talk(parts: &Talk) -> Vec<u8> {
+        parts
+            .iter()
+            .flat_map(|&(seconds, loud)| {
+                let sample: i16 = if loud { 7000 } else { 0 };
+                sample.to_le_bytes().repeat((16000.0 * seconds) as usize)
+            })
+            .collect()
+    }
+
+    /// The pieces' lengths in whole seconds, after checking they join back.
+    fn seconds(pcm: &[u8]) -> Vec<usize> {
+        let out = pieces(pcm, Model::Level);
+        assert_eq!(out.concat(), pcm, "nothing is dropped");
+        out.iter()
+            .map(|p| (p.len() as f64 / 32000.0).round() as usize)
+            .collect()
+    }
+
+    #[test]
+    fn pieces_keep_all_the_audio_and_cut_in_the_middle_of_pauses() {
+        let pcm = talk(&[
+            (10.0, true),
+            (1.0, false),
+            (10.0, true),
+            (1.0, false),
+            (10.0, true),
+        ]);
+        let out = pieces(&pcm, Model::Level);
+        assert_eq!(out.concat(), pcm);
+        assert_eq!(out.len(), 3);
+        for piece in &out[..2] {
+            assert!((piece.len() as f64 / 32000.0 - 10.7).abs() < 0.5);
+            assert_eq!(piece.len() % 2, 0, "a cut stays on a sample");
+        }
+    }
+
+    #[test]
+    fn pieces_cut_a_recording_that_ends_mid_speech() {
+        for s in [10.0, 20.0] {
+            let pcm = talk(&[(s, true), (1.0, false), (s, true)]);
+            assert_eq!(seconds(&pcm).len(), 2);
+        }
+    }
+
+    // The quiet is kept, so a long pause makes long pieces (#284, #322).
+    #[test]
+    fn pieces_hold_up_to_half_of_a_long_pause_on_each_side() {
+        let pcm = talk(&[(5.0, true), (120.0, false), (5.0, true)]);
+        assert_eq!(seconds(&pcm), [65, 65]);
+        let pcm = talk(&[
+            (5.0, true),
+            (120.0, false),
+            (5.0, true),
+            (120.0, false),
+            (5.0, true),
+        ]);
+        assert_eq!(seconds(&pcm), [65, 125, 65]);
+    }
+
+    // In the middle of the quiet after it, not at 30 s too: the quiet
+    // between would be a piece of its own (#322).
+    #[test]
+    fn pieces_cut_once_after_a_30_s_utterance() {
+        let cases: [(&Talk, &[usize]); 4] = [
+            (&[(30.0, true), (120.0, false), (5.0, true)], &[90, 65]),
+            (&[(30.0, true), (0.3, false), (20.0, true)], &[30, 20]),
+            // No speech follows: cut at 30 s.
+            (&[(30.0, true), (120.0, false)], &[30, 120]),
+            // Nor any quiet.
+            (&[(50.0, true)], &[30, 20]),
+        ];
+        for (parts, expected) in cases {
+            assert_eq!(seconds(&talk(parts)), expected);
+        }
+    }
+
+    #[test]
+    fn pieces_without_a_pause_is_the_whole_recording() {
+        let pcm = talk(&[(12.0, true)]);
+        assert_eq!(pieces(&pcm, Model::Level), [&pcm[..]]);
+        assert_eq!(pieces(&[], Model::Level), [&[0u8; 0][..]]);
     }
 }

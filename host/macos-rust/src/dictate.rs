@@ -1,7 +1,7 @@
 // POST /v1/dictate: one finished recording, processed like one /v1/listen
 // utterance by `listen::process`. Only WAV PCM16 16 kHz mono is decoded.
 use crate::{
-    listen::{self, Failure, Mode, Waiter},
+    listen::{self, Failure, Mode, Options, Waiter},
     worker::Worker,
 };
 use axum::{
@@ -15,12 +15,12 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, time::timeout};
 
-const UPLOAD: Duration = Duration::from_secs(60);
+pub(crate) const UPLOAD: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct Dictate {
-    worker: Option<Worker>,
-    slots: Arc<Semaphore>,
+    pub(crate) worker: Option<Worker>,
+    pub(crate) slots: Arc<Semaphore>,
 }
 
 impl Dictate {
@@ -32,15 +32,7 @@ impl Dictate {
 
     pub async fn handle(self, req: Request) -> Response {
         let Ok(_permit) = self.slots.try_acquire() else {
-            let mut response = fail(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limited",
-                "Too many requests.",
-            );
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
-            return response;
+            return busy();
         };
         match self.dictate(req).await {
             Ok(result) => Json(result).into_response(),
@@ -53,8 +45,14 @@ impl Dictate {
         let (audio, given) = read_form(req, max_pcm, UPLOAD).await?;
         let options =
             listen::options(given.as_ref(), self.worker.as_ref()).map_err(option_error)?;
-        let worker = self
-            .worker
+        let worker = self.worker_for(&options)?;
+        let pcm = decode(audio.as_deref(), max_pcm)?;
+        processed(worker, pcm, &options).await
+    }
+
+    /// The worker, when this host offers the options' mode.
+    pub(crate) fn worker_for(&self, options: &Options) -> Result<&Worker, Response> {
+        self.worker
             .as_ref()
             .filter(|_| options.mode != Mode::EmptyOnly)
             .ok_or_else(|| {
@@ -63,25 +61,49 @@ impl Dictate {
                     "unsupported_option",
                     "Mode is unavailable on this host.",
                 )
-            })?;
-        let pcm = decode(audio.as_deref(), max_pcm)?;
-        match listen::process(&mut Waiter::Direct, worker, 1, pcm, &options).await {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(Failure::Recognition(code))) => {
-                let status = if code == "backend_unavailable" {
-                    StatusCode::SERVICE_UNAVAILABLE
-                } else {
-                    StatusCode::BAD_GATEWAY
-                };
-                Err(fail(status, code, "Recognition failed."))
-            }
-            Err(_) => Err(fail(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                "Processing failed.",
-            )),
-        }
+            })
     }
+}
+
+/// One recording's `DictateResult`, or the response to its failure.
+pub(crate) async fn processed(
+    worker: &Worker,
+    pcm: &[u8],
+    options: &Options,
+) -> Result<Value, Response> {
+    match listen::process(&mut Waiter::Direct, worker, 1, pcm, options).await {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(Failure::Recognition(code))) => {
+            let status = if code == "backend_unavailable" {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            Err(fail(status, code, "Recognition failed."))
+        }
+        Err(_) => Err(internal()),
+    }
+}
+
+pub(crate) fn internal() -> Response {
+    fail(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal",
+        "Processing failed.",
+    )
+}
+
+/// All four request slots are taken.
+pub(crate) fn busy() -> Response {
+    let mut response = fail(
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+        "Too many requests.",
+    );
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+    response
 }
 
 fn too_long() -> Response {
@@ -92,7 +114,7 @@ fn too_long() -> Response {
     )
 }
 
-fn bad(message: &str) -> Response {
+pub(crate) fn bad(message: &str) -> Response {
     fail(StatusCode::BAD_REQUEST, "bad_request", message)
 }
 
@@ -103,6 +125,16 @@ pub(crate) async fn read_form(
     max_pcm: usize,
     upload: Duration,
 ) -> Result<(Option<Bytes>, Option<Value>), Response> {
+    read_parts(req, max_pcm, upload, split_form).await
+}
+
+/// Reads such an upload and gives `split` its body and boundary.
+pub(crate) async fn read_parts<T: Send + 'static>(
+    req: Request,
+    max_pcm: usize,
+    upload: Duration,
+    split: fn(&Bytes, &str) -> Result<T, Response>,
+) -> Result<T, Response> {
     let limit = max_pcm + 44 + (1 << 20) + 4096;
     let boundary = req
         .headers()
@@ -133,7 +165,7 @@ pub(crate) async fn read_form(
     let boundary = boundary.ok_or_else(|| bad("Expected multipart/form-data."))?;
     // Splitting the form scans the whole body, up to hundreds of MB for a
     // job. The host has one runtime thread, so do it off that thread.
-    tokio::task::spawn_blocking(move || split_form(&body, &boundary))
+    tokio::task::spawn_blocking(move || split(&body, &boundary))
         .await
         .unwrap_or_else(|_| Err(bad("Malformed multipart body.")))
 }
@@ -224,7 +256,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 // Form fields as (name, content). Preamble and epilogue are ignored.
-fn parts<'a>(body: &'a [u8], boundary: &str) -> Option<Vec<(String, &'a [u8])>> {
+pub(crate) fn parts<'a>(body: &'a [u8], boundary: &str) -> Option<Vec<(String, &'a [u8])>> {
     let delimiter = format!("\r\n--{boundary}").into_bytes();
     // The first delimiter may open the body without a preceding CRLF.
     let mut rest = if body.starts_with(&delimiter[2..]) {

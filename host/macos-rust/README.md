@@ -640,6 +640,38 @@ mode (polish) fails with `400 unsupported_option`.
   fifth gets `429 rate_limited` with `Retry-After: 1`. Other methods get
   `405`. Access checks are the same as for every route.
 
+## POST /v1/audio/transcriptions
+
+Dictation in the OpenAI speech-to-text shape, as the Python host's
+[route](../../docs/reference.md#post-v1audiotranscriptions), for apps that
+can only call that. Send `multipart/form-data` with a `file` part and
+`model`. The answer is `{"text": "..."}`, or the bare text as `text/plain`
+with `response_format=text`.
+
+- The text is what `/v1/dictate` gives in polish mode with default options;
+  a `model` of `transcribe` gives the plain transcript. Without a chat stub
+  any other `model` gets `400 unsupported_option`, as dictate's omitted mode.
+- Audio, limits, slots and errors are dictate's: WAV PCM16 16 kHz mono only
+  (there is no ffmpeg, so a compressed recording gets `415 bad_audio`), `413`
+  over `max_audio_seconds`, one of the four request slots, and `502` or `503`
+  when recognition fails. As in Python, an empty file is silence (`200` with
+  empty text), a second `file` or more than eight other fields is `400
+  bad_request`, the last of a repeated field counts and other OpenAI fields
+  are ignored.
+- A recording over 20 s is cut as Python's `vad.pieces` cuts it: in the
+  middle of the pauses Silero hears (512 ms of quiet), into pieces of about
+  15 s, with nothing dropped. A piece runs longer when one utterance does (up
+  to 30 s, where it is cut mid-speech unless quiet follows: then in the
+  middle of that quiet) or when it holds up to half of a long pause on each
+  side. `src/listen/segment.rs` runs Python's tests of it
+  (`host/sessions/test_vad.py`) with the level detector.
+- Three pieces are recognized at a time, inside the request's slot. Fillers
+  go by rule, and a piece goes to the clean-up model only when polish mode
+  would send it: a repeat or a spoken correction. The pieces' text is joined
+  as a job's. When a piece fails, no other piece starts, the running ones
+  are dropped and the request fails; a client that leaves cancels them too.
+  A long plain transcript (`transcribe`) is one request, as in Python.
+
 ## Durable jobs on /v1/jobs
 
 `src/jobs.rs` follows [durable-jobs](../../docs/subsystems/durable-jobs.md)

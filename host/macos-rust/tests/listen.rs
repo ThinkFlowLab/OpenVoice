@@ -892,6 +892,10 @@ struct Polish {
 
 impl Polish {
     fn launch() -> Self {
+        Self::with(|_| {})
+    }
+
+    fn with(extra: impl FnOnce(&mut Command)) -> Self {
         let chat = TcpListener::bind("127.0.0.1:0").unwrap();
         let trap = TcpListener::bind("127.0.0.1:0").unwrap();
         chat.set_nonblocking(true).unwrap();
@@ -905,6 +909,7 @@ impl Polish {
             for key in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
                 cmd.env(key, format!("http://{}", trap.local_addr().unwrap()));
             }
+            extra(cmd);
         });
         Self { host, chat, trap }
     }
@@ -1194,6 +1199,8 @@ mod respond;
 mod speakers;
 #[path = "listen/text.rs"]
 mod text;
+#[path = "listen/transcriptions.rs"]
+mod transcriptions;
 
 // The app sends the whole dictionary in `start`: far over the 4 KiB other
 // controls may use.

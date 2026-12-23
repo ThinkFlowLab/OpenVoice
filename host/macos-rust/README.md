@@ -388,21 +388,16 @@ supported. Dictionary, context, instructions, language overrides and
 `clean_up` are rejected before capture. Standalone summarize and respond
 are unimplemented.
 
-1. The transcript and final raw value keep the trimmed ASR text, including
-   noises. The mode removes recognized sound tags, noise-only clauses
-   and all-noise or all-hesitation utterances and reports `noise_removed`
-   whenever filtering changes the text, including whitespace normalization.
-   Empty recognition and silence skip summary without warnings. A filtered
-   empty utterance has only `noise_removed`. None of these contact the LLM.
+1. The mode works on the transcript after [noise removal](#noise-removal),
+   as every mode does. Empty recognition and silence skip summary without
+   warnings. An utterance that noise removal empties has only
+   `noise_removed`. None of these contact the LLM.
 2. Supported nonempty input is at most 4,096 bytes, tagged `en` with ASCII
    or `zh` with basic Han (U+4E00–9FFF), spaces, clause punctuation
-   (`.!?。！？,，;；、`) and supported tag brackets. No controls, ASR prefix
-   decoding, language inference or mixed scripts. The subset recognizes
-   cough and sneeze variants and simple sound tags such as `[laughs]` or
-   `(clears throat)`. Brackets must match, be unnested and contain only
-   recognized sound words with at most 40 characters inside. Unknown tags,
-   ordinary parentheticals and unsupported inputs preserve heard text
-   with `summarize_failed`, skipping both LLM and replacements.
+   (`.!?。！？,，;；、`) and brackets. No controls, ASR prefix
+   decoding, language inference or mixed scripts. Unsupported inputs
+   preserve heard text with `summarize_failed`, skipping both LLM and
+   replacements.
 3. Remove leading and internal hesitation runs (um, uh, ah, er, hmm, mm,
    呃 and 嗯 variants), adjacent commas and excess spacing. Keep the
    filtered input if this would erase it. Below both 40 runs of
@@ -542,6 +537,30 @@ any change there.
 send them. Text-level approximations of Python: NFKC normalization covers
 full-width forms only, and non-ASCII digits count as word characters.
 
+## Noise removal
+
+As in Python (`host/sessions/noise.py`), every mode and every route
+(`/v1/listen`, `/v1/dictate`, `/v1/jobs`), live partials and a spoken
+answer to a waiting action first remove sounds the recognizer wrote as
+words: clauses made only of coughs and sneezes
+("Cough. Book a room." becomes "Book a room."), sound tags such as
+`(coughs)` or `[laughs]`, and utterances that are only noise or only
+hesitation ("嗯。", "Um, uh."), which become empty. The word inside a
+sentence stays ("I have a cough."). The result reports `noise_removed`
+first whenever this changed the text, including a dropped leading mark or
+collapsed spaces. A partial or a spoken answer that this empties sends
+nothing; a cough alone leaves the action waiting. The transcript event and
+the final `raw` keep what the recognizer wrote; language inference, clean-up, translation, summaries,
+answers and replacements see the filtered text.
+
+`src/noise.rs` is checked against the Python function itself:
+`tests/fixtures/noise_parity.py` writes `noise-parity.json` (about 4,300
+transcripts) and `src/casefold.rs` (Python's case folding where it differs
+from lowercase). With `--full PATH` it also writes every assigned code point,
+alone and beside noise, for the ignored
+`noise_removal_matches_python_everywhere` test. Both follow the app's Python
+3.12 (Unicode 15.0); characters first assigned after Unicode 15.0 may differ.
+
 ## Transcribe replacements
 
 Add `replacements` to the explicit transcribe options, for example
@@ -552,7 +571,7 @@ Add `replacements` to the explicit transcribe options, for example
 
 For `say btw btwx`, the transcript and final raw value stay unchanged.
 Only final text becomes `say by the way btwx`. Matching runs once on the
-original recognition result. Longer normalized keys take precedence at
+recognition result after [noise removal](#noise-removal). Longer normalized keys take precedence at
 the same position, with the first declaration winning ties. Whitespace
 in a key matches runs of whitespace or ASCII hyphens. Other characters
 are literal. Letters, digits and underscores prevent partial word matches.
@@ -703,10 +722,9 @@ host refuses `?stream=1` with 429 before the stream starts.
 ## Remaining gaps
 
 Notes (`OPENVOICE_NOTES`, `/v1/notes/*`, learned terms), speaker labels,
-speech output (`/v1/speak`), noise removal before modes other than
-summarize, utterance backpressure (Python pauses reading at four queued
-utterances; this host refuses the ninth), the `instructions` and `stutter`
-options, dictate streaming (`?stream=1`), result caching by `request_id`,
+speech output (`/v1/speak`), utterance backpressure (Python pauses reading
+at four queued utterances; this host refuses the ninth), the `instructions`
+and `stutter` options, dictate streaming (`?stream=1`), result caching by `request_id`,
 compressed audio and browser CORS support. Jobs persist only their own
 folder. Unsupported requests have no success stubs. Passing these focused
 checks and the [shared black-box suite](../../tests/contract/README.md)

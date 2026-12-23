@@ -373,7 +373,6 @@ fn unsupported_input_and_invalid_bullets_fail_closed() {
     for (heard, lang) in [
         ("we meet today", "auto"),
         ("中文 English", "zh"),
-        ("Budget (revised)", "en"),
         ("café", "en"),
         ("today", "de"),
     ] {
@@ -386,6 +385,16 @@ fn unsupported_input_and_invalid_bullets_fail_closed() {
             false,
         );
     }
+    // A bracket that is not a sound stays, as in Python, and is summarized
+    // like any other text.
+    s.finish(
+        s.session("Budget (revised)", "en", input()),
+        "Budget (revised)",
+        "en",
+        "Budget (revised)",
+        &["summary_not_needed"],
+        false,
+    );
     let too_long = "x".repeat(4097);
     s.finish(
         s.session(&too_long, "en", input()),

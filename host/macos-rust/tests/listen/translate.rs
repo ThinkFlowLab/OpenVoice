@@ -115,13 +115,19 @@ impl Mt {
         reply(stream, 200, &completion(edit, "stop"));
     }
 
-    fn finish(
+    fn finish(&self, ws: Socket, raw: &str, lang: &str, expected: Option<&str>, attempted: bool) {
+        self.finish_with(ws, raw, lang, expected, attempted, false);
+    }
+
+    /// `noisy`: the noise filter changed the transcript first, as Python's.
+    fn finish_with(
         &self,
         mut ws: Socket,
         raw: &str,
         lang: &str,
         expected: Option<&str>,
         attempted: bool,
+        noisy: bool,
     ) {
         let value = event(&mut ws, "final");
         assert_eq!(value["utterance"], 1);
@@ -131,6 +137,9 @@ impl Mt {
         assert_eq!(result["language"], lang);
         assert!(result["raw"] == raw && result["text"] == expected.unwrap_or(raw));
         let mut warnings = Vec::new();
+        if noisy {
+            warnings.push("noise_removed");
+        }
         if lang == "auto" && !raw.is_empty() {
             warnings.push("language_uncertain");
         }
@@ -293,7 +302,6 @@ fn preparation_matches_python() {
         ("um, uh, hi there", "en", "hi there"),
         ("嗯，明天见。", "zh", "明天见。"),
         ("明天呃见", "en", "明天见"),
-        ("um", "en", "um"),
         ("Hallo, äh, morgen.", "de", "Hallo, äh, morgen."),
         (long.as_str(), "en", long.as_str()),
         (escaped.as_str(), "en", escaped.as_str()),
@@ -302,6 +310,9 @@ fn preparation_matches_python() {
         reply(t.pending(source), 200, &completion("ok", "stop"));
         t.finish(ws, raw, lang, Some("ok"), true);
     }
+    // Only hesitation, as Python: noise, so nothing is translated.
+    let ws = t.recognize("um", "en", input());
+    t.finish_with(ws, "um", "en", Some(""), false, true);
     // A language read from neither the recognizer nor the transcript:
     // translated as heard.
     let raw = "um see you";
@@ -480,42 +491,44 @@ fn client_disconnect_cancels_mt() {
 #[test]
 fn normalization_matches_python_unfill() {
     let t = Mt::launch(true);
-    for (raw, cleaned) in [
-        ("Hello,", "Hello"),
-        ("Hello   world.", "Hello world."),
-        ("Well , hello.", "Well, hello."),
-        ("Again. . Can we?", "Again. Can we?"),
-        ("Um, hello,", "hello"),
-        ("um hello  world", "hello world"),
-        ("um  hello", "hello"),
-        ("hello !", "hello!"),
-        ("why ?", "why?"),
-        (".leading", "leading"),
-        (",leading", "leading"),
-        ("tab\tword", "tab\tword"),
-        ("line\nnext", "line\nnext"),
-        ("Hello., world", "Hello., world"),
-        ("Hello.,world", "Hello.,world"),
-        ("Hello!, world", "Hello!, world"),
-        ("Hello?,world", "Hello?,world"),
-        ("Um, hello., world", "hello., world"),
-        ("Hello. , world", "Hello., world"),
-        ("Hello., um, world", "Hello. world"),
-        ("Again. Hmm. Later.", "Again. Later."),
-        ("Again. . Later.", "Again. Later."),
-        ("Again! . Later.", "Again! Later."),
-        ("Again? . Later.", "Again? Later."),
-        ("Again.。Later.", "Again.Later."),
-        ("Again! 。Later.", "Again!Later."),
-        ("Again？。Later.", "Again？Later."),
+    // The source with and without clean-up, from Python: the noise filter
+    // goes first in both (a trailing comma, a leading mark, runs of spaces).
+    for (raw, cleaned, uncleaned) in [
+        ("Hello,", "Hello", "Hello"),
+        ("Hello   world.", "Hello world.", "Hello world."),
+        ("Well , hello.", "Well, hello.", "Well , hello."),
+        ("Again. . Can we?", "Again. Can we?", "Again. . Can we?"),
+        ("Um, hello,", "hello", "Um, hello"),
+        ("um hello  world", "hello world", "um hello world"),
+        ("um  hello", "hello", "um hello"),
+        ("hello !", "hello!", "hello !"),
+        ("why ?", "why?", "why ?"),
+        (".leading", "leading", "leading"),
+        (",leading", "leading", "leading"),
+        ("tab\tword", "tab\tword", "tab\tword"),
+        ("line\nnext", "line\nnext", "line\nnext"),
+        ("Hello., world", "Hello., world", "Hello., world"),
+        ("Hello.,world", "Hello.,world", "Hello.,world"),
+        ("Hello!, world", "Hello!, world", "Hello!, world"),
+        ("Hello?,world", "Hello?,world", "Hello?,world"),
+        ("Um, hello., world", "hello., world", "Um, hello., world"),
+        ("Hello. , world", "Hello., world", "Hello. , world"),
+        ("Hello., um, world", "Hello. world", "Hello., um, world"),
+        ("Again. Hmm. Later.", "Again. Later.", "Again. Hmm. Later."),
+        ("Again. . Later.", "Again. Later.", "Again. . Later."),
+        ("Again! . Later.", "Again! Later.", "Again! . Later."),
+        ("Again? . Later.", "Again? Later.", "Again? . Later."),
+        ("Again.。Later.", "Again.Later.", "Again.。Later."),
+        ("Again! 。Later.", "Again!Later.", "Again! 。Later."),
+        ("Again？。Later.", "Again？Later.", "Again？。Later."),
     ] {
         for cleanup in [true, false] {
             let mut value = input();
             value["options"]["clean_up"] = json!(cleanup);
             let ws = t.recognize(raw, "en", value);
-            let expected = if cleanup { cleaned } else { raw };
+            let expected = if cleanup { cleaned } else { uncleaned };
             reply(t.pending(expected), 200, &completion("Bonjour.", "stop"));
-            t.finish(ws, raw, "en", Some("Bonjour."), true);
+            t.finish_with(ws, raw, "en", Some("Bonjour."), true, uncleaned != raw);
         }
     }
     // Python strips the recognizer's surrounding whitespace first.

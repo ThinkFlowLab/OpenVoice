@@ -515,3 +515,59 @@ fn mcp_servers_get_only_safe_variables_and_their_own() {
     assert!(!dir.join("bad.json").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// As Python: a spoken answer is read as a transcription, so a cough alone
+// leaves the action waiting rather than declining it; "Yes." then approves.
+#[test]
+fn a_cough_while_an_action_waits_keeps_it_waiting() {
+    let a = Agent::launch(true);
+    let mut ws = a.host.connect("", &[]);
+    let mut input = start();
+    input["vad"]["model"] = json!("level");
+    input["options"] = json!({"mode": "respond", "request_id": "case"});
+    ready(&mut ws, input);
+    let say = |ws: &mut Socket, n: u64, text: &str| {
+        let audio = [(-6000i16).to_le_bytes().repeat(16 * 300), vec![0; 32 * 600]].concat();
+        for part in audio.chunks(64000) {
+            ws.send(Message::binary(part.to_vec())).unwrap();
+        }
+        assert_eq!(event(ws, "speech_start")["utterance"], n);
+        assert_eq!(event(ws, "speech_end")["utterance"], n);
+        let (asr, _) = request(&a.host.stub, "/v1/audio/transcriptions", 1 << 22);
+        reply(
+            asr,
+            200,
+            &json!({"text": text, "language": "en"}).to_string(),
+        );
+    };
+    say(&mut ws, 1, "Ring Sam.");
+    assert_eq!(event(&mut ws, "transcript")["raw"], "Ring Sam.");
+    let (chat, _) = a.chat();
+    reply(
+        chat,
+        200,
+        &streamed(&[], Some(("ring", r#"{"who":"Sam"}"#)), "tool_calls"),
+    );
+    assert_eq!(event(&mut ws, "confirm")["utterance"], 1);
+    say(&mut ws, 2, "Cough.");
+    say(&mut ws, 3, "Yes.");
+    assert_eq!(
+        event(&mut ws, "transcript"),
+        json!({"type": "transcript", "utterance": 3, "raw": "Yes.", "answer": "yes"})
+    );
+    assert_eq!(event(&mut ws, "tool")["name"], "ring");
+    let (chat, payload) = a.chat();
+    assert!(
+        payload["messages"][3]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("Done. called ring")
+    );
+    reply(chat, 200, &streamed(&["Ringing Sam."], None, "stop"));
+    event(&mut ws, "delta");
+    let value = event(&mut ws, "final");
+    assert_eq!(value["utterance"], 1);
+    assert_eq!(value["result"]["tool_calls"][0]["approved"], true);
+    stop(&mut ws);
+    done(&mut ws);
+}

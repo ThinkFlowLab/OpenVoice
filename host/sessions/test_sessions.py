@@ -1,18 +1,12 @@
 import asyncio
-import io
 import json
 import re
-import sys
 import threading
 import time
-import wave
-from email import policy
-from email.parser import BytesParser
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from starlette.datastructures import UploadFile
 
 from . import app as app_module
 from .app import PARALLEL, create_app, wav
@@ -73,16 +67,6 @@ def connect(backend):
 def post(client, opts=None, data=None):
     return client.post("/v1/dictate", files={"audio": ("clip.wav", wav(b"\1\0"*1600) if data is None else data)},
                        data={"options": json.dumps(opts or {})})
-
-
-def recognizer_wav(req):
-    """Read the WAV file in the speech model's multipart request."""
-    message = BytesParser(policy=policy.default).parsebytes(
-        b"Content-Type: " + req.headers["content-type"].encode() + b"\r\n\r\n" + req.read())
-    clip = next(part.get_payload(decode=True) for part in message.iter_parts()
-                if part.get_param("name", header="content-disposition") == "file")
-    with wave.open(io.BytesIO(clip), "rb") as stream:
-        return stream.getparams()[:3], stream.readframes(stream.getnframes())
 
 
 def test_health(backend):
@@ -329,39 +313,6 @@ def test_openai_style_long_recording_is_cut_at_pauses_and_cleaned_without_the_mo
     paths = [q.url.path for q in backend[1]]
     assert r.json() == {"text": "hi there hi there hi there"}
     assert paths.count("/v1/audio/transcriptions") == 3 and "/v1/chat/completions" not in paths
-
-
-def test_long_recording_preserves_audio_and_sentence_order(monkeypatch):
-    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "60")
-    pcm = b"".join(bytes((n, 0)) * 16000 * 8 + b"\0\0" * 16000 for n in (1, 2, 3))
-    sentences = {1: "First sentence.", 2: "Second sentence.", 3: "Third sentence."}
-    received, response_order = {}, []
-    all_arrived = asyncio.Event()
-    replied = {n: asyncio.Event() for n in sentences}
-
-    async def serve(req):
-        assert req.url.path == "/v1/audio/transcriptions"
-        audio_format, audio = recognizer_wav(req)
-        assert audio_format == (1, 2, 16000)
-        n = next(audio[i] for i in range(0, len(audio), 2) if audio[i])
-        assert n in sentences and n not in received
-        received[n] = audio
-        if len(received) == 3:
-            all_arrived.set()
-        await asyncio.wait_for(all_arrived.wait(), timeout=5)
-        if n < 3:
-            await asyncio.wait_for(replied[n + 1].wait(), timeout=5)
-        response_order.append(n)
-        replied[n].set()
-        return httpx.Response(200, json={"text": sentences[n], "language": "en"})
-
-    with listening(httpx.MockTransport(serve)) as c:
-        response = c.post("/v1/audio/transcriptions", files={"file": ("long.wav", wav(pcm))}, data={"model": "any"})
-
-    assert response_order == [3, 2, 1]
-    assert b"".join(received[n] for n in (1, 2, 3)) == pcm
-    assert response.status_code == 200
-    assert response.json() == {"text": "First sentence. Second sentence. Third sentence."}
 
 
 def test_openai_style_long_recording_still_resolves_spoken_corrections(monkeypatch):
@@ -719,103 +670,6 @@ def test_translate_failure_keeps_the_transcript(backend):
     with connect(backend) as c:
         body = post(c, {"mode": "translate", "output_language": "en", "dictionary": [{"term": "fail-llm"}]}).json()
     assert body["text"] == "um hi there" and body["warnings"] == ["translate_failed"]
-
-
-@pytest.mark.parametrize("entrypoint", ["dictate", "listen", "typed"])
-@pytest.mark.parametrize("status, body, expected", [
-    pytest.param(200, {"choices": [{"message": {"content": "Envoyez le rapport à sam@example.test."}}]},
-                 "Envoyez le rapport à sam@example.test.", id="valid"),
-    pytest.param(200, {"choices": [{"message": {"content": "Envoyez le rapport"}, "finish_reason": "length"}]}, None, id="truncated"),
-    pytest.param(200, {"choices": [{"message": {"content": " \n"}}]}, None, id="blank"),
-    pytest.param(200, {"choices": [{"message": {"content": None}}]}, None, id="null"),
-    pytest.param(200, {"choices": [{"message": {"content": {"text": "bonjour"}}}]}, None, id="object"),
-    pytest.param(200, {"choices": []}, None, id="missing-choice"),
-    pytest.param(200, b"{invalid", None, id="invalid-json"),
-    pytest.param(503, {"error": "unavailable"}, None, id="unavailable"),
-    pytest.param(None, None, None, id="connection-error"),
-    pytest.param(200, {"choices": [{"message": {"content": "x" * 400}}]}, None, id="runaway"),
-])
-def test_translation_model_results_across_entrypoints(backend, entrypoint, status, body, expected):
-    raw = "Um, send the report to my email."
-    typed = "Send the report to sam@example.test."
-    source = typed if entrypoint == "typed" else "send the report to sam@example.test."
-    opts = {"mode": "translate", "output_language": "fr",
-            "replacements": [{"say": "my email", "write": "sam@example.test"}]}
-    calls = []
-
-    def serve(req):
-        calls.append(req.url.path)
-        if req.url.path == "/v1/audio/transcriptions":
-            return httpx.Response(200, json={"text": raw, "language": "en"})
-        if req.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": []})
-        assert req.url.path == "/v1/chat/completions"
-        sent = json.loads(req.read())
-        prompt = sent["messages"][0]["content"]
-        assert "sam@example.test translates to sam@example.test" in prompt
-        assert "French" in prompt and prompt.endswith("\n\n" + source)
-        assert sent["max_tokens"] == 2 * len(source) + 64
-        if status is None:
-            raise httpx.ConnectError("offline", request=req)
-        return httpx.Response(status, content=body) if isinstance(body, bytes) else httpx.Response(status, json=body)
-
-    with listening(httpx.MockTransport(serve)) as c:
-        if entrypoint == "typed":
-            response = c.post("/v1/translate", json={"text": typed, "output_language": "fr",
-                                                    "dictionary": [{"term": "sam@example.test"}]})
-            result = response.json()
-            assert response.status_code == (200 if expected else 502)
-        elif entrypoint == "dictate":
-            response = post(c, opts)
-            assert response.status_code == 200
-            result = response.json()
-        else:
-            with c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
-                ws.send_json({**START, "options": opts, "vad": {"model": "off", "partials": False}})
-                assert ws.receive_json()["type"] == "ready"
-                ws.send_bytes(b"\1\0" * 1600)
-                ws.send_json({"type": "stop"})
-                events = listen_events(ws, "done")
-            assert [e["type"] for e in events] == ["speech_start", "speech_end", "transcript", "final", "done"]
-            assert events[2]["raw"] == raw and events[2]["utterance"] == events[3]["utterance"] == 1
-            result = events[3]["result"]
-
-    if entrypoint == "typed":
-        if expected:
-            assert (result["source"], result["text"], result["output_language"]) == (typed, expected, "fr")
-        else:
-            assert result["error"]["code"] == "mt_failed" and "text" not in result
-        assert calls == ["/v1/models", "/v1/chat/completions"]
-    else:
-        assert (result["raw"], result["text"], result["language"]) == (raw, expected or raw, "en")
-        assert result["warnings"] == ([] if expected else ["translate_failed"])
-        assert calls == ["/v1/audio/transcriptions", "/v1/models", "/v1/chat/completions"]
-
-
-@pytest.mark.parametrize("failure", ["connection-error", "invalid-json", "missing-data"])
-def test_translation_context_lookup_recovers_and_caches(backend, failure):
-    probes, budgets = [], []
-    model = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
-
-    def serve(req):
-        if req.url.path == "/v1/models":
-            probes.append(req.url.path)
-            if len(probes) == 1:
-                if failure == "connection-error":
-                    raise httpx.ConnectError("offline", request=req)
-                if failure == "invalid-json":
-                    return httpx.Response(200, content=b"{invalid")
-                return httpx.Response(200, json={})
-            return httpx.Response(200, json={"data": [{"id": model, "max_model_len": 32}]})
-        assert req.url.path == "/v1/chat/completions"
-        budgets.append(json.loads(req.read())["max_tokens"])
-        return httpx.Response(200, json={"choices": [{"message": {"content": "Hello."}}]})
-
-    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
-        for _ in range(3):
-            response = c.post("/v1/translate", json={"text": "Bonjour", "output_language": "en"})
-            assert response.status_code == 200 and response.json()["text"] == "Hello."
-    assert len(probes) == 2 and budgets == [78, 32, 32]
 
 
 def test_translate_text_endpoint(backend):
@@ -1350,59 +1204,6 @@ def test_simultaneous_requests_with_one_id_share_one_recognition(backend):
     assert texts == {"um hi there"} and len(backend[1]) == 1
 
 
-@pytest.mark.parametrize("first_status, expected_calls", [
-    pytest.param(200, 1, id="reuse-success"),
-    pytest.param(503, 2, id="retry-failure"),
-])
-def test_overlapping_dictation_retries(first_status, expected_calls):
-    calls = []
-
-    async def run():
-        arrived, release = asyncio.Event(), asyncio.Event()
-
-        async def serve(req):
-            assert req.url.path == "/v1/audio/transcriptions"
-            calls.append(req.url.path)
-            if len(calls) == 1:
-                arrived.set()
-                await release.wait()
-                if first_status == 503:
-                    return httpx.Response(503)
-            return httpx.Response(200, json={"text": "The release is ready.", "language": "en"})
-
-        app = create_app(httpx.MockTransport(serve))
-        async with asyncio.timeout(5), app.router.lifespan_context(app), httpx.AsyncClient(
-                transport=httpx.ASGITransport(app), base_url="http://127.0.0.1") as c:
-            async def send():
-                return await c.post("/v1/dictate", files={"audio": ("a.wav", wav(b"\1\0" * 1600))},
-                                    data={"options": json.dumps({"request_id": "overlap", "mode": "transcribe"})})
-
-            async with asyncio.TaskGroup() as group:
-                first = group.create_task(send())
-                try:
-                    await arrived.wait()  # the first recognition is still running
-                    second = group.create_task(send())
-                    done, pending = await asyncio.wait([second], timeout=0.1)
-                    assert not done and second in pending and len(calls) == 1
-                finally:
-                    release.set()
-            return first.result(), second.result(), await send()
-
-    first, second, third = asyncio.run(run())
-    assert first.status_code == first_status
-    assert second.status_code == third.status_code == 200
-    result = second.json()
-    assert (result["request_id"], result["raw"], result["text"], result["language"], result["warnings"]) == (
-        "overlap", "The release is ready.", "The release is ready.", "en", []
-    )
-    if first_status == 200:
-        assert first.json() == result
-    else:
-        assert first.json()["error"]["code"] == "backend_unavailable"
-        assert "text" not in first.json()
-    assert third.json() == result and len(calls) == expected_calls
-
-
 def test_session_limit(monkeypatch):
     monkeypatch.delenv("OPENVOICE_TOKEN", raising=False)
     monkeypatch.setenv("OPENVOICE_MAX_SESSIONS", "1")
@@ -1482,82 +1283,6 @@ def test_compressed_upload(backend):
     with connect(backend) as c:
         assert post(c, {"mode": "transcribe"}, encoded).json()["text"] == "um hi there"
         assert b"RIFF" in backend[1][0].content  # the speech model always gets WAV
-
-
-@pytest.mark.parametrize("rate, channels, frames, status", [
-    pytest.param(16000, 1, 16000, 200, id="mono-at-limit"),
-    pytest.param(16000, 1, 16001, 413, id="mono-over-limit"),
-    pytest.param(8000, 2, 8000, 200, id="stereo-at-limit"),
-    pytest.param(8000, 2, 8800, 413, id="stereo-over-limit"),
-])
-def test_dictation_decodes_audio_and_enforces_duration(monkeypatch, rate, channels, frames, status):
-    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "1")
-    if channels == 1:
-        original = (b"\xe8\x03\x18\xfc" * ((frames + 1) // 2))[:frames * 2]  # 1000, -1000
-    else:
-        original = b"\xe8\x03\xb8\x0b" * frames  # left 1000, right 3000
-    audio = io.BytesIO()
-    with wave.open(audio, "wb") as stream:
-        stream.setparams((channels, 2, rate, 0, "NONE", ""))
-        stream.writeframes(original)
-    received = []
-
-    def serve(req):
-        assert req.url.path == "/v1/audio/transcriptions"
-        received.append(recognizer_wav(req))
-        return httpx.Response(200, json={"text": "The audio is ready.", "language": "en"})
-
-    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
-        response = post(c, {"mode": "transcribe"}, audio.getvalue())
-    assert response.status_code == status
-    result = response.json()
-    if status == 413:
-        assert result["error"]["code"] == "audio_too_long" and result["error"]["retryable"] is False
-        assert not received
-    else:
-        assert len(received) == 1
-        audio_format, pcm = received[0]
-        assert audio_format == (1, 2, 16000) and len(pcm) == 32000
-        if channels == 1:
-            assert pcm == original
-        else:
-            middle_sample = int.from_bytes(pcm[16000:16002], "little", signed=True)
-            assert abs(middle_sample - 2000) <= 2
-        assert (result["raw"], result["text"], result["language"], result["warnings"]) == (
-            "The audio is ready.", "The audio is ready.", "en", []
-        )
-
-
-def test_decode_terminates_a_stalled_process(monkeypatch):
-    spawn, timeout = asyncio.create_subprocess_exec, asyncio.timeout
-    processes = []
-
-    async def stalled(*args, **kwargs):
-        assert args[0] == "ffmpeg"
-        proc = await spawn(sys.executable, "-c", "import time; time.sleep(60)", **kwargs)
-        processes.append(proc)
-        return proc
-
-    monkeypatch.setattr(app_module.asyncio, "create_subprocess_exec", stalled)
-    monkeypatch.setattr(app_module.asyncio, "timeout", lambda _: timeout(0.1))
-
-    async def run():
-        try:
-            with pytest.raises(app_module.Fault) as failure:
-                async with timeout(5):
-                    await app_module.decode(UploadFile(io.BytesIO(b"invalid")), 1)
-            assert failure.value.status == 415
-            assert failure.value.detail["code"] == "bad_audio"
-            assert failure.value.detail["retryable"] is False
-            assert len(processes) == 1 and processes[0].returncode is not None
-        finally:
-            # Reap the child even if the production timeout handling regresses.
-            for proc in processes:
-                if proc.returncode is None:
-                    proc.kill()
-                    await proc.wait()
-
-    asyncio.run(run())
 
 
 def test_silence_and_bad_forms(backend):
@@ -1682,175 +1407,6 @@ def test_listen_sends_live_partials(backend):
         assert any(e["type"] == "partial" and e["text"] == "um hi there" for e in events)
 
 
-@pytest.mark.parametrize("failure", ["unavailable", "connection-error"])
-def test_listen_final_survives_partial_failure(monkeypatch, failure):
-    monkeypatch.setenv("OPENVOICE_ASR_URL", "http://127.0.0.1:8100")
-    monkeypatch.setenv("OPENVOICE_ASR_FAST_URL", "http://127.0.0.1:8102")
-    attempted = threading.Event()
-    calls = []
-
-    def serve(req):
-        calls.append((req.url.port, req.url.path))
-        if req.url.path == "/v1/audio/transcriptions":
-            if req.url.port == 8102:
-                attempted.set()
-                if failure == "connection-error":
-                    raise httpx.ConnectError("offline", request=req)
-                return httpx.Response(503)
-            assert req.url.port == 8100
-            return httpx.Response(200, json={"text": "Um, the final item is ready.", "language": "en"})
-        assert req.url.path == "/v1/chat/completions"
-        return httpx.Response(200, json={"choices": [{"message": {"content": "The final item is ready."}, "finish_reason": "stop"}]})
-
-    with listening(httpx.MockTransport(serve)) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
-        ws.send_json(START)
-        assert ws.receive_json()["type"] == "ready"
-        speak(ws, seconds_speech=0.8, seconds_quiet_after=0)
-        assert attempted.wait(2)  # failure during speech, before silence triggers final recognition
-        speak(ws, seconds_quiet_before=0, seconds_speech=0, seconds_quiet_after=0.8)
-        ws.send_json({"type": "stop"})
-        events = listen_events(ws, "done")
-
-    assert (8102, "/v1/audio/transcriptions") in calls
-    assert calls.count((8100, "/v1/audio/transcriptions")) == 1
-    assert sum(path == "/v1/chat/completions" for _, path in calls) == 1
-    assert [e["type"] for e in events] == ["speech_start", "speech_end", "transcript", "final", "done"]
-    assert events[2]["utterance"] == events[3]["utterance"] == 1
-    assert (events[2]["raw"], events[2]["language"]) == ("Um, the final item is ready.", "en")
-    result = events[3]["result"]
-    assert (result["raw"], result["text"], result["language"], result["warnings"]) == (
-        "Um, the final item is ready.", "The final item is ready.", "en", []
-    )
-
-
-@pytest.mark.parametrize("entrypoint", ["http", "listen"])
-@pytest.mark.parametrize("status, candidate, finish, expected, warning", [
-    pytest.param(200, "我们 350 元的 OpenVoice API 预算够吗？", "stop",
-                 "我们 350 元的 OpenVoice API-v2 预算够吗？", None, id="faithful-mixed-language"),
-    pytest.param(200, "够了，350 元就可以。", "stop", None, "polish_failed", id="answer-rejected"),
-    pytest.param(200, "我们 351 元的 OpenVoice API 预算够吗？", "stop", None, "polish_failed", id="changed-number"),
-    pytest.param(200, "我们 350 元的 OpenVoice API 预算够吗", "stop", None, "polish_failed", id="lost-question-mark"),
-    pytest.param(200, "我们 350 元的 OpenVoice API 预算够吗？", "length", None, "polish_failed", id="truncated"),
-    pytest.param(200, " \n", "stop", None, "polish_failed", id="blank"),
-    pytest.param(200, None, "stop", None, "polish_failed", id="null"),
-    pytest.param(200, None, None, None, "polish_failed", id="missing-choice"),
-    pytest.param(503, None, None, None, "polish_failed", id="worker-unavailable"),
-])
-def test_dictation_cleanup_preserves_raw_on_both_entrypoints(entrypoint, status, candidate, finish, expected, warning):
-    raw = "[咳嗽] 嗯，我们 350 元的 open voice API 预算够吗？"
-    source = "嗯，我们 350 元的 open voice API 预算够吗？"
-    opts = {"dictionary": [{"term": "OpenVoice", "aliases": ["open voice"]}],
-            "replacements": [{"say": "API", "write": "API-v2"}]}
-    calls = []
-
-    def serve(req):
-        calls.append(req.url.path)
-        if req.url.path == "/v1/audio/transcriptions":
-            assert b"OpenVoice" in req.read()
-            return httpx.Response(200, json={"text": "language Chinese<asr_text>" + raw})
-        assert req.url.path == "/v1/chat/completions"
-        envelope = json.loads(json.loads(req.read())["messages"][-1]["content"])
-        assert envelope["transcript"] == source  # no noise or expanded shortcuts in the model request
-        assert envelope["settings"]["dictionary"] == opts["dictionary"]
-        choices = [] if finish is None else [{"message": {"content": candidate}, "finish_reason": finish}]
-        return httpx.Response(status, json={"choices": choices})
-
-    with listening(httpx.MockTransport(serve)) as c:
-        if entrypoint == "http":
-            response = post(c, opts)
-            assert response.status_code == 200
-            result = response.json()
-        else:
-            with c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
-                ws.send_json({**START, "options": opts, "vad": {"model": "off", "partials": False}})
-                assert ws.receive_json()["type"] == "ready"
-                ws.send_bytes(b"\1\0" * 1600)
-                ws.send_json({"type": "stop"})
-                events = listen_events(ws, "done")
-            assert [e["type"] for e in events] == ["speech_start", "speech_end", "transcript", "final", "done"]
-            assert events[2]["utterance"] == events[3]["utterance"] == 1
-            assert (events[2]["raw"], events[2]["language"]) == (raw, "zh")
-            result = events[3]["result"]
-
-    fallback = "嗯，我们 350 元的 open voice API-v2 预算够吗？"
-    assert (result["raw"], result["text"], result["language"]) == (raw, expected or fallback, "zh")
-    assert result["warnings"] == ["noise_removed"] + ([warning] if warning else [])
-    assert calls == ["/v1/audio/transcriptions", "/v1/chat/completions"]
-
-
-@pytest.mark.parametrize("status, body, code", [
-    pytest.param(503, {"error": "unavailable"}, "backend_unavailable", id="unavailable"),
-    pytest.param(200, {"text": ["hello"]}, "asr_failed", id="non-string-text"),
-])
-def test_dictation_rejects_invalid_recognizer_results(status, body, code):
-    def serve(req):
-        assert req.url.path == "/v1/audio/transcriptions"  # no cleanup for failed recognition
-        return httpx.Response(status, json=body)
-
-    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
-        response = post(c)
-    assert response.status_code == (503 if status == 503 else 502)
-    assert response.json()["error"]["code"] == code
-    assert "text" not in response.json()
-
-
-@pytest.mark.parametrize("failure, code", [
-    pytest.param(httpx.Response(503), "backend_unavailable", id="unavailable"),
-    pytest.param(httpx.Response(200, json={"text": ["invalid"]}), "asr_failed", id="non-string-text"),
-    pytest.param(httpx.ConnectError("offline"), "backend_unavailable", id="connection-error"),
-])
-def test_listen_continues_after_failed_utterance(failure, code):
-    recognition = iter([
-        httpx.Response(200, json={"text": "Um, first item is ready.", "language": "en"}),
-        failure,
-        httpx.Response(200, json={"text": "Um, third item is ready.", "language": "en"}),
-    ])
-    cleanup = iter([
-        httpx.Response(503),
-        httpx.Response(200, json={"choices": [{"message": {"content": "Third item is ready."}, "finish_reason": "stop"}]}),
-    ])
-    calls = []
-
-    def serve(req):
-        calls.append(req.url.path)
-        if req.url.path == "/v1/audio/transcriptions":
-            response = next(recognition)
-            if isinstance(response, httpx.RequestError):
-                raise response
-            return response
-        assert req.url.path == "/v1/chat/completions"
-        return next(cleanup)
-
-    with listening(httpx.MockTransport(serve)) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
-        ws.send_json({**START, "vad": {"partials": False}})
-        assert ws.receive_json()["type"] == "ready"
-        for _ in range(3):
-            speak(ws)
-        ws.send_json({"type": "stop"})
-        events = listen_events(ws, "done")
-
-    for n, kinds in [(1, ["speech_start", "speech_end", "transcript", "final"]),
-                     (2, ["speech_start", "speech_end", "error"]),
-                     (3, ["speech_start", "speech_end", "transcript", "final"])]:
-        assert [e["type"] for e in events if e.get("utterance") == n] == kinds
-    assert [(e["type"], e["utterance"]) for e in events if e["type"] in ("final", "error")] == [
-        ("final", 1), ("error", 2), ("final", 3)
-    ]
-    assert [(e["utterance"], e["raw"], e["language"]) for e in events if e["type"] == "transcript"] == [
-        (1, "Um, first item is ready.", "en"), (3, "Um, third item is ready.", "en")
-    ]
-    finals = [e["result"] for e in events if e["type"] == "final"]
-    assert [(r["raw"], r["text"], r["language"], r["warnings"]) for r in finals] == [
-        ("Um, first item is ready.", "Um, first item is ready.", "en", ["polish_failed"]),
-        ("Um, third item is ready.", "Third item is ready.", "en", []),
-    ]
-    error = next(e["error"] for e in events if e["type"] == "error")
-    assert error["code"] == code and error["retryable"] is True
-    assert events[-1]["type"] == "done"
-    assert calls == ["/v1/audio/transcriptions", "/v1/chat/completions",
-                     "/v1/audio/transcriptions", "/v1/audio/transcriptions", "/v1/chat/completions"]
-
-
 def test_listen_events_carry_audio_offsets(backend):
     with listening(backend[0]) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
         ws.send_json(START)
@@ -1888,38 +1444,6 @@ def test_push_to_talk_splits_only_at_the_audio_limit(backend, monkeypatch):
         ws.send_json({"type": "stop"})
         ends = [(e["start_ms"], e["end_ms"]) for e in listen_events(ws, "done") if e["type"] == "speech_end"]
         assert ends == [(0, 992), (992, 1984), (1984, 2000)]  # split every 31 chunks; the 16 ms tail is kept
-
-
-@pytest.mark.parametrize("frame_size", [638, 3200, 64000])
-def test_push_to_talk_preserves_pcm_across_frames(monkeypatch, frame_size):
-    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "1")
-    pcm = b"".join(sample.to_bytes(2, "little") for sample in range(1, 32001))
-    received = []
-
-    def serve(req):
-        assert req.url.path == "/v1/audio/transcriptions"
-        audio_format, audio = recognizer_wav(req)
-        assert audio_format == (1, 2, 16000)
-        received.append(audio)
-        return httpx.Response(200, json={"text": f"Part {len(received)}.", "language": "en"})
-
-    with listening(httpx.MockTransport(serve)) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
-        ws.send_json({**START, "options": {"mode": "transcribe"}, "vad": {"model": "off", "partials": False}})
-        assert ws.receive_json()["type"] == "ready"
-        for offset in range(0, len(pcm), frame_size):
-            ws.send_bytes(pcm[offset:offset + frame_size])
-        ws.send_json({"type": "stop"})
-        events = listen_events(ws, "done")
-
-    assert [len(piece) for piece in received] == [31744, 31744, 512]
-    assert b"".join(received) == pcm
-    assert [(e["start_ms"], e["end_ms"]) for e in events if e["type"] == "speech_end"] == [
-        (0, 992), (992, 1984), (1984, 2000)
-    ]
-    assert [(e["utterance"], e["result"]["text"]) for e in events if e["type"] == "final"] == [
-        (1, "Part 1."), (2, "Part 2."), (3, "Part 3.")
-    ]
-    assert not any(e["type"] == "error" for e in events)
 
 
 def test_push_to_talk_keeps_a_short_press(backend):

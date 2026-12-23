@@ -410,6 +410,125 @@ fn invalid_replies_keep_original_instead_of_prepared_source() {
 }
 
 #[test]
+fn translation_response_matrix_for_dictation_listen_and_typed_text() {
+    let t = Mt::launch(true);
+    let raw = "Um, send the report to my email.";
+    let typed = "Send the report to sam@example.test.";
+    let translated = "Envoyez le rapport à sam@example.test.";
+    let options = json!({"mode":"translate","request_id":"case","output_language":"fr",
+        "replacements":[{"say":"my email","write":"sam@example.test"}]});
+    for (status, response, expected) in [
+        (200, completion(translated, "stop"), Some(translated)),
+        (200, completion("Envoyez le rapport", "length"), None),
+        (200, completion(" \n", "stop"), None),
+        (
+            200,
+            r#"{"choices":[{"message":{"content":null}}]}"#.into(),
+            None,
+        ),
+        (
+            200,
+            r#"{"choices":[{"message":{"content":{"text":"bonjour"}}}]}"#.into(),
+            None,
+        ),
+        (200, r#"{"choices":[]}"#.into(), None),
+        (200, "{invalid".into(), None),
+        (503, "{}".into(), None),
+        (0, String::new(), None), // connection closed without a response
+        (200, completion(&"x".repeat(400), "stop"), None),
+    ] {
+        for entrypoint in ["dictate", "listen", "typed"] {
+            let (client, ws) = match entrypoint {
+                "dictate" => {
+                    let addr = t.host.addr;
+                    let body = dictate::form(
+                        Some(&dictate::wav(&[1; 640], 1)),
+                        Some(&options.to_string()),
+                    );
+                    let client = std::thread::spawn(move || dictate::post(addr, &body));
+                    reply(
+                        t.host.upload(&[1; 640]),
+                        200,
+                        &json!({"text":raw,"language":"en"}).to_string(),
+                    );
+                    (Some(client), None)
+                }
+                "listen" => {
+                    let mut value = input();
+                    value["options"] = options.clone();
+                    (None, Some(t.recognize(raw, "en", value)))
+                }
+                "typed" => (
+                    Some(text::post(
+                        &t.host,
+                        "/v1/translate",
+                        &json!({"text":typed,"output_language":"fr",
+                    "dictionary":[{"term":"sam@example.test"}]})
+                        .to_string(),
+                    )),
+                    None,
+                ),
+                _ => unreachable!(),
+            };
+            t.discover();
+            let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            let source = if entrypoint == "typed" {
+                typed
+            } else {
+                "send the report to sam@example.test."
+            };
+            let prompt = payload["messages"][0]["content"].as_str().unwrap();
+            assert!(prompt.starts_with("Reference the following translations:\nsam@example.test translates to sam@example.test\n\n"));
+            assert!(prompt.contains("into French."));
+            assert!(prompt.ends_with(&format!("\n\n{source}")));
+            assert_eq!(payload["max_tokens"], 2 * source.chars().count() + 64);
+            if status == 0 {
+                drop(stream);
+            } else {
+                reply(stream, status, &response);
+            }
+            if let Some(ws) = ws {
+                t.finish(ws, raw, "en", expected, true);
+            } else {
+                let (status, result) = client.unwrap().join().unwrap();
+                if entrypoint == "typed" {
+                    if let Some(text) = expected {
+                        assert_eq!(
+                            (
+                                status,
+                                &result["source"],
+                                &result["text"],
+                                &result["output_language"]
+                            ),
+                            (200, &json!(typed), &json!(text), &json!("fr"))
+                        );
+                    } else {
+                        assert_eq!(status, 502);
+                        assert_eq!(result["error"]["code"], "mt_failed");
+                        assert!(result.get("text").is_none());
+                    }
+                } else {
+                    assert_eq!(status, 200, "{result}");
+                    assert_eq!(result["raw"], raw);
+                    assert_eq!(result["text"], expected.unwrap_or(raw));
+                    assert_eq!(result["language"], "en");
+                    assert_eq!(
+                        result["warnings"],
+                        if expected.is_some() {
+                            json!([])
+                        } else {
+                            json!(["translate_failed"])
+                        }
+                    );
+                }
+                t.idle();
+            }
+        }
+    }
+}
+
+#[test]
 fn max_tokens_is_capped_at_the_models_context() {
     let t = Mt::launch(false);
     t.discovered.set(true);

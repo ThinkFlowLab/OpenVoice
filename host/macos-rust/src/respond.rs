@@ -115,6 +115,11 @@ fn new_id() -> String {
     format!("{:016x}{:016x}", random(nanos), random(!nanos))
 }
 
+/// The user's notes, while on.
+pub fn notes() -> Option<&'static Notes> {
+    installed().notes.as_ref()
+}
+
 /// Python's `notes_for` where the host has notes (`index`): the passages
 /// for a request; `None` without notes.
 pub async fn notes_for(request: &Ask) -> Option<Vec<Hit>> {

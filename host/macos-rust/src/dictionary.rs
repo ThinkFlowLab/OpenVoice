@@ -50,13 +50,32 @@ impl Dictionary {
     /// The recognizer's `prompt`: every term, comma-separated, as Python
     /// sends it. `None` for an empty dictionary.
     pub fn prompt(&self) -> Option<String> {
-        (!self.0.is_empty()).then(|| {
-            self.0
-                .iter()
-                .map(|e| e.term.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
+        self.prompt_with(&[])
+    }
+
+    /// Python's recognizer prompt in a listen session: the user's own
+    /// terms, then the session's terms from their notes that are not
+    /// among them (case-folded).
+    pub fn prompt_with(&self, session: &[String]) -> Option<String> {
+        let own: Vec<&str> = self.0.iter().map(|e| e.term.as_str()).collect();
+        let mine: std::collections::HashSet<String> =
+            own.iter().map(|t| crate::noise::casefold(t)).collect();
+        let words: Vec<&str> = own
+            .iter()
+            .copied()
+            .chain(
+                session
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|t| !mine.contains(&crate::noise::casefold(t))),
+            )
+            .collect();
+        (!words.is_empty()).then(|| words.join(", "))
+    }
+
+    /// The terms as Python's `{item.term for item in opts.dictionary}`.
+    pub fn all_terms(&self) -> Vec<String> {
+        self.0.iter().map(|e| e.term.clone()).collect()
     }
 
     /// The non-empty terms, for the translation and summary prompts.
@@ -153,6 +172,25 @@ mod tests {
 
     fn parse(v: Value) -> Option<Dictionary> {
         Dictionary::parse(Some(&v))
+    }
+
+    // As Python's process: the user's own terms first, then the session's
+    // from their notes, case-folded against the own ones.
+    #[test]
+    fn session_terms_follow_the_users_own() {
+        let d = parse(json!([{"term":"Qwen3"},{"term":"Straße"}])).unwrap();
+        let session = ["qwen3", "STRASSE", "MCP", "Late"].map(String::from);
+        assert_eq!(
+            d.prompt_with(&session).as_deref(),
+            Some("Qwen3, Straße, MCP, Late")
+        );
+        assert_eq!(d.all_terms(), ["Qwen3", "Straße"]);
+        let empty = Dictionary::parse(None).unwrap();
+        assert_eq!(
+            empty.prompt_with(&session[2..]).as_deref(),
+            Some("MCP, Late")
+        );
+        assert!(empty.prompt_with(&[]).is_none());
     }
 
     #[test]

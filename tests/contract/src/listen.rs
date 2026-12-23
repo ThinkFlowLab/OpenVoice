@@ -8,7 +8,7 @@ use crate::{
 use serde_json::{json, Value};
 use tungstenite::{Message, WebSocket};
 
-type Socket = WebSocket<http::Wire>;
+pub(crate) type Socket = WebSocket<http::Wire>;
 type Check = Result<(), String>;
 
 fn send(ws: &mut Socket, msg: Message) -> Check {
@@ -26,7 +26,7 @@ fn start(ws: &mut Socket, model: &str, options: Value, partials: bool) -> Check 
     Ok(())
 }
 
-fn session(host: &Host, model: &str, options: Value) -> Result<Socket, String> {
+pub(crate) fn session(host: &Host, model: &str, options: Value) -> Result<Socket, String> {
     let mut ws = connect_ws(host, None)?;
     start(&mut ws, model, options, false)?;
     Ok(ws)
@@ -46,11 +46,11 @@ fn close(ws: &mut Socket, code: u16) -> Check {
     }
 }
 
-fn stop(ws: &mut Socket) -> Check {
+pub(crate) fn stop(ws: &mut Socket) -> Check {
     send(ws, Message::text(r#"{"type":"stop"}"#))
 }
 
-fn done(ws: &mut Socket) -> Check {
+pub(crate) fn done(ws: &mut Socket) -> Check {
     expect_event(ws, "done")?;
     close(ws, 1000)
 }
@@ -97,7 +97,7 @@ fn pcm(ms: usize) -> Vec<u8> {
     data
 }
 
-fn event(ws: &mut Socket, kind: &str, n: u64) -> Result<Value, String> {
+pub(crate) fn event(ws: &mut Socket, kind: &str, n: u64) -> Result<Value, String> {
     let v = expect_event(ws, kind)?;
     if v["utterance"] != n {
         return Err(format!("expected utterance {n}, got {v}"));
@@ -367,7 +367,7 @@ fn empty_recognition(host: &Host, asr: &Stub, chat: &Stub) -> Check {
     Ok(())
 }
 
-fn level_utterance(ws: &mut Socket, n: u64) -> Result<(Value, Value), String> {
+pub(crate) fn level_utterance(ws: &mut Socket, n: u64) -> Result<(Value, Value), String> {
     send(ws, Message::binary(pcm(640)))?;
     send(ws, Message::binary(vec![0; 32 * 960]))?;
     Ok((event(ws, "speech_start", n)?, event(ws, "speech_end", n)?))

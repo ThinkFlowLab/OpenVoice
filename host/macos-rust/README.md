@@ -717,8 +717,8 @@ host refuses `?stream=1` with 429 before the stream starts.
 
 ## Notes (`OPENVOICE_NOTES`, #318)
 
-As Python's `host/sessions/notes.py`, steps 1 and 2 of 4: the index, and
-answers from it.
+As Python's `host/sessions/notes.py`, steps 1 to 3 of 4: the index, answers
+from it and terms in dictation.
 `OPENVOICE_NOTES` names the settings file (`host/notes.example.json`), read as
 pydantic reads it (strict types, no extra keys, the same limits) and again
 whenever it changes; an invalid edit keeps the last valid settings. Unset, notes
@@ -757,12 +757,23 @@ follow-up that matches no note keeps the same limits and is told to say what it
 does not know. Results gain `timings_ms.notes` and `models.embed`, and `notes`,
 the files used.
 
-Not yet: PDF text (a PDF already in the index is kept, a new one waits),
-Chinese names as terms (jieba), and terms in dictation.
+In a listen session in polish, translate or summarize mode, each utterance
+of at least three words (or six Han characters) is looked up in the
+background after its final, unless `use_for.dictation` is off: the terms of
+its best three passages, and the `extra_terms` they mention, less
+`exclude_terms` and the user's dictionary, join the session's terms (the
+latest 20). The recognizer gets them after the dictionary's terms, case
+ignored, for the session's next utterances and partials. A yes/no reply to a
+confirmation is recognized with the dictionary's terms, as Python's.
+`tests/fixtures/notes_parity.py` also checks which utterances are looked up
+and the terms they give.
+
+Not yet: PDF text (a PDF already in the index is kept, a new one waits) and
+Chinese names as terms (jieba).
 
 ## Remaining gaps
 
-Notes in dictation, PDF text and Chinese names as terms, speaker labels,
+Notes' PDF text and Chinese names as terms, speaker labels,
 speech output (`/v1/speak`), utterance backpressure (Python pauses reading
 at four queued utterances; this host refuses the ninth), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,

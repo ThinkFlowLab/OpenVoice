@@ -563,3 +563,94 @@ fn respond_answers_from_the_notes() {
     drop(host);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The recognizer request's `prompt` field, if any.
+fn asr_prompt(body: &[u8]) -> Option<String> {
+    let body = String::from_utf8_lossy(body);
+    let (_, rest) = body.split_once("name=\"prompt\"\r\n\r\n")?;
+    Some(rest.split_once("\r\n--")?.0.to_owned())
+}
+
+// As Python's learn_terms (#318, notes step 3): in a dictation session,
+// the terms of the notes an utterance matches go to the recognizer for the
+// utterances after it, after the user's own.
+#[test]
+fn a_dictation_session_spells_the_next_utterance_from_the_notes() {
+    let dir = folder("dictation");
+    let notes = dir.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::write(
+        notes.join("launch.md"),
+        "# Launch\n\nWe ship the launch with openJiuwen and WorkSwarm.",
+    )
+    .unwrap();
+    std::fs::write(
+        notes.join("cat.txt"),
+        "My cat likes fish and sleeps all day.",
+    )
+    .unwrap();
+    let settings = dir.join("notes.json");
+    std::fs::write(
+        &settings,
+        json!({"folders": [notes], "min_score": 0.3, "extra_terms": ["WorkSwarm", "Nowhere"]})
+            .to_string(),
+    )
+    .unwrap();
+    let embed = embedder_with(words);
+    let (host, _) = agent(&dir, &settings, &embed);
+
+    let mut ws = host.connect("", &[]);
+    let mut input = start();
+    input["vad"] = json!({"model":"level","partials":false,"end_silence_ms":200});
+    input["options"] = json!({"mode": "polish", "request_id": "case",
+        "dictionary": [{"term": "Qwen3"}, {"term": "workswarm"}]});
+    ready(&mut ws, input);
+    let one = |sample: i16| [sample.to_le_bytes().repeat(16 * 192), vec![0; 2 * 16 * 192]].concat();
+    let mut utterance = |n: u64, sample: i16, raw: &str| {
+        ws.send(Message::binary(one(sample))).unwrap();
+        event(&mut ws, "speech_start");
+        event(&mut ws, "speech_end");
+        let (stream, body) = request(&host.stub, "/v1/audio/transcriptions", 99_999);
+        reply(
+            stream,
+            200,
+            &json!({"text": raw, "language": "en"}).to_string(),
+        );
+        event(&mut ws, "transcript");
+        assert_eq!(event(&mut ws, "final")["utterance"], n);
+        asr_prompt(&body)
+    };
+
+    // The user's own terms only, until an utterance matches a note.
+    assert_eq!(
+        utterance(1, 7000, "when do we ship the launch").as_deref(),
+        Some("Qwen3, workswarm")
+    );
+    let query = "Instruct: Given a request or a dictated sentence, retrieve passages from the user's notes about the same subject\nQuery: when do we ship the launch";
+    let end = Instant::now() + WAIT;
+    while !embed.seen.lock().unwrap().iter().any(|t| t == &[query]) {
+        assert!(Instant::now() < end, "no query");
+        sleep(Duration::from_millis(10));
+    }
+    sleep(Duration::from_millis(200));
+    // Its terms and the extra terms it mentions, without the user's own.
+    assert_eq!(
+        utterance(2, 7001, "ok").as_deref(),
+        Some("Qwen3, workswarm, openJiuwen")
+    );
+    stop(&mut ws);
+    done(&mut ws);
+    // "ok" is too short to look up.
+    assert_eq!(
+        embed
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|t| t[0].contains("Query: "))
+            .count(),
+        1
+    );
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}

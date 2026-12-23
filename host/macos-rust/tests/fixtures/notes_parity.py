@@ -21,7 +21,8 @@ from types import SimpleNamespace
 import numpy as np
 
 from host.sessions import notes, prompts
-from host.sessions.notes import Index, Settings, noted_key, passages, read_note, spoken, terms
+from host.sessions.notes import (Hit, Index, Settings, dictation_terms, noted_key, passages, read_note, spoken, terms,
+                                 worth_looking_up)
 
 notes.chinese_names = lambda text: []  # not ported yet
 
@@ -239,6 +240,21 @@ for raw, selected, language, history, shown, unmatched in [
                          "history": [[t.role, t.content] for t in history], "notes": [list(n) for n in shown],
                          "unmatched": unmatched, "messages": messages})
 
+# Dictation: which utterances look up notes, and the spelling hints they give.
+looked_up = ["", "a b", "a b c", "one two", "one two 3", "a_b c d", "a1b2 c", "x-y z", "ⅷ ½ ²", "٣ ٤ ٥", "³⁴ ab",
+             "汉字五个字", "汉字六个字了", "汉字 a b", "汉a汉b汉c", "ㄅ ㄆ ㄇ", "가 나 다", "日本語です", "é è ê",
+             "e\u0301 a b", "\U0001d400 b c", "Ⅻ Ⅳ", "一二三四五六", "〇 a b", "  ...  ", "I'm on it"]
+H = [Hit("a", "", "Sam ran Qwen3 for WorkSwarm.", ["Sam", "Qwen3"], 0.9),
+     Hit("b", "", "Priya met the MCP people.", ["Priya", "MCP", "qwen3"], 0.8),
+     Hit("c", "", "x", ["GB10"], 0.7),
+     Hit("d", "", "x", ["Late"], 0.6)]
+hint_cases = [
+    (H, [], ["priya"], ["WorkSwarm", "Nowhere"], ["sam"]),
+    ([Hit("a", "", "", [f"Name{i}" for i in range(30)], 0.9)], [], [], [], []),
+    ([], [], [], ["A"], []),
+    ([Hit("a", "", "STRASSE in Groß", ["ß", "SS", "İstanbul"], 0.9)], [], ["i̇stanbul"], ["straße", "groß"], ["ss"]),
+    ([Hit("a", "", "汉字笔记 OpenVoice", ["汉字"], 0.9)], [], [], ["openvoice", "笔记"], ["汉字"]),
+]
 cases = {
     "settings": [{"json": s, "settings": dump(parse(s))} for s in settings],
     "passages": [{"text": t, "passages": [list(p) for p in passages(t)]} for t in texts],
@@ -255,6 +271,10 @@ cases = {
     "label": [{"folders": f, "path": p,
                "label": Index.label(SimpleNamespace(folders=[Path(x) for x in f]), p)} for f, p in labels],
     "respond_prompt": prompt_cases,
+    "worth_looking_up": [{"text": t, "worth": worth_looking_up(t)} for t in looked_up],
+    "dictation_terms": [{"hits": [[h.text, h.terms] for h in hits], "exclude": ex, "extra": extra, "known": known,
+                         "terms": dictation_terms(hits, Settings(folders=["~/n"], exclude_terms=ex, extra_terms=extra),
+                                                  set(known))} for hits, _, ex, extra, known in hint_cases],
 }
 
 with OUT.open("w", encoding="utf-8") as f:

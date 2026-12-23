@@ -1515,6 +1515,30 @@ impl Notes {
         self.0.worker.models().embed.clone()
     }
 
+    /// Python's `learn_terms`: after an utterance's final in a dictation
+    /// mode, terms from notes that match it join the session's (the latest
+    /// 20), for the recognizer's next utterances.
+    pub async fn learn_terms(&self, raw: &str, known: &[String], session: &Mutex<Vec<String>>) {
+        let Some(settings) = self.settings() else {
+            return;
+        };
+        if raw.is_empty() || !settings.dictation || !worth_looking_up(raw) {
+            return;
+        }
+        let hits = self
+            .0
+            .index
+            .query(&self.0.worker, raw, 3, settings.min_score)
+            .await;
+        let new = dictation_terms(&hits, &settings, known);
+        let mut terms = session.lock().unwrap();
+        let mut all: Vec<String> = terms.iter().filter(|t| !new.contains(t)).cloned().collect();
+        all.extend(new);
+        let extra = all.len().saturating_sub(DICTATION_TERMS);
+        all.drain(..extra);
+        *terms = all;
+    }
+
     /// POST /v1/notes/reindex: a pass now, or right after the one running.
     pub fn reindex(&self) {
         self.0.rescan.notify_one();
@@ -1533,6 +1557,54 @@ impl Notes {
             _ => json!({"enabled": false}),
         }
     }
+}
+
+/// At most this many spelling hints from notes per dictation.
+pub const DICTATION_TERMS: usize = 20;
+
+/// Python's `dictation_terms`: spelling hints for a dictation from its best
+/// 3 matching passages: their terms, plus extra_terms a passage mentions,
+/// without exclude_terms or terms already in `known` (case-folded), at
+/// most 20.
+pub fn dictation_terms(hits: &[Hit], settings: &Settings, known: &[String]) -> Vec<String> {
+    let mut skip: HashSet<String> = settings
+        .exclude_terms
+        .iter()
+        .chain(known)
+        .map(|t| casefold(t))
+        .collect();
+    let best = &hits[..hits.len().min(3)];
+    let mentioned = casefold(
+        &best
+            .iter()
+            .map(|h| h.row.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    let found = best.iter().flat_map(|h| h.row.terms.iter()).chain(
+        settings
+            .extra_terms
+            .iter()
+            .filter(|t| mentioned.contains(&casefold(t))),
+    );
+    let mut out = Vec::new();
+    for t in found {
+        if skip.insert(casefold(t)) {
+            out.push(t.clone());
+        }
+    }
+    out.truncate(DICTATION_TERMS);
+    out
+}
+
+/// Python's `worth_looking_up`: a dictation long enough to say what it is
+/// about, 3 words or 6 Han characters.
+pub fn worth_looking_up(text: &str) -> bool {
+    static WORD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\p{L}\p{N}&&[^\p{Nd}]]+|\p{Nd}+").unwrap());
+    let han = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
+    let spaced: String = text.chars().map(|c| if han(c) { ' ' } else { c }).collect();
+    WORD.find_iter(&spaced).count() >= 3 || text.chars().filter(|&c| han(c)).count() >= 6
 }
 
 /// Python's exception names for the errors a data folder gives.
@@ -1773,6 +1845,47 @@ mod tests {
                 .carries(["Monday."])
         );
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn worth_looking_up_matches_python() {
+        for case in cases("worth_looking_up") {
+            let text = case["text"].as_str().unwrap();
+            assert_eq!(
+                worth_looking_up(text),
+                case["worth"].as_bool().unwrap(),
+                "{text:?}"
+            );
+        }
+    }
+
+    // Python's test_dictation_terms_rules, and more cases from Python.
+    #[test]
+    fn dictation_terms_match_python() {
+        for case in cases("dictation_terms") {
+            let hits: Vec<Hit> = case["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| Hit {
+                    row: Row {
+                        path: String::new(),
+                        heading: String::new(),
+                        text: h[0].as_str().unwrap().to_owned(),
+                        terms: strings(&h[1]),
+                    },
+                    score: 0.9,
+                })
+                .collect();
+            let settings = parse_settings(
+                json!({"folders": ["~/n"], "exclude_terms": case["exclude"], "extra_terms": case["extra"]})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap();
+            let got = dictation_terms(&hits, &settings, &strings(&case["known"]));
+            assert_eq!(got, strings(&case["terms"]), "{case}");
+        }
     }
 
     /// A new, empty folder of this test's own.

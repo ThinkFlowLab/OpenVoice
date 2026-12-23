@@ -1,12 +1,9 @@
 //! The user's notes folders (OPENVOICE_NOTES): off without a settings file,
 //! and its index deleted; on, the notes are embedded by the `embed` route,
 //! counted in /v1/capabilities, their terms listed and indexed again on
-//! request.
-use crate::{
-    http::request,
-    models::{Stub, ASR},
-    Host, TempDir,
-};
+//! request. In a dictation session, the terms of the notes an utterance
+//! matches spell the next utterances.
+use crate::{http::request, Host, TempDir};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -20,11 +17,16 @@ const MODEL: &str = "contract-embed";
 /// The embedding and text models' server. Each embedding request's texts
 /// are answered with a bag of words per text (of what follows "Query: "),
 /// listed in reverse order with its `index`. Each chat request's body is
-/// answered "Monday." as a stream; the model list is empty.
+/// answered "Monday." as a stream; the model list is empty. Each speech
+/// upload but a warm-up is answered with the next of `heard`, and its
+/// `prompt` field kept in `prompts` (served on a port of its own: the Rust
+/// host takes no speech model on the text model's port).
 struct Embedder {
     url: String,
     seen: Arc<Mutex<Vec<Vec<String>>>>,
     chats: Arc<Mutex<Vec<Value>>>,
+    heard: Arc<Mutex<Vec<&'static str>>>,
+    prompts: Arc<Mutex<Vec<Option<String>>>>,
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<Result<(), String>>>,
 }
@@ -39,12 +41,18 @@ impl Embedder {
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let seen = Arc::new(Mutex::new(Vec::new()));
         let chats = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let prompts = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (log, chat_log, done) = (seen.clone(), chats.clone(), stop.clone());
+        let speech = Speech {
+            heard: heard.clone(),
+            prompts: prompts.clone(),
+        };
         let thread = thread::spawn(move || {
             while !done.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((stream, _)) => serve(stream, &log, &chat_log)?,
+                    Ok((stream, _)) => serve(stream, &log, &chat_log, &speech)?,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(10))
                     }
@@ -57,6 +65,8 @@ impl Embedder {
             url,
             seen,
             chats,
+            heard,
+            prompts,
             stop,
             thread: Some(thread),
         })
@@ -102,10 +112,24 @@ fn respond_with(stream: &mut std::net::TcpStream, kind: &str, body: &str) -> Res
     .map_err(|e| e.to_string())
 }
 
+struct Speech {
+    heard: Arc<Mutex<Vec<&'static str>>>,
+    prompts: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+/// A multipart upload's `prompt` field, if any.
+fn prompt_field(body: &[u8]) -> Option<String> {
+    let body = String::from_utf8_lossy(body);
+    let (_, rest) = body.split_once("name=\"prompt\"")?;
+    let (_, value) = rest.split_once("\r\n\r\n")?;
+    Some(value.split_once("\r\n--")?.0.to_owned())
+}
+
 fn serve(
     stream: std::net::TcpStream,
     seen: &Mutex<Vec<Vec<String>>>,
     chats: &Mutex<Vec<Value>>,
+    speech: &Speech,
 ) -> Result<(), String> {
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
     stream
@@ -130,6 +154,21 @@ fn serve(
     let mut stream = reader.into_inner();
     if line.starts_with("GET /v1/models ") {
         return respond_with(&mut stream, "application/json", r#"{"data":[]}"#);
+    }
+    if line.trim() == "POST /v1/audio/transcriptions HTTP/1.1" {
+        let warm = body.windows(10).any(|w| w == b"\"warm.wav\"");
+        let text = if warm {
+            ""
+        } else {
+            speech.prompts.lock().unwrap().push(prompt_field(&body));
+            let mut heard = speech.heard.lock().unwrap();
+            if heard.is_empty() {
+                return Err("unexpected speech upload".into());
+            }
+            heard.remove(0)
+        };
+        let reply = json!({"text": text, "language": "en"}).to_string();
+        return respond_with(&mut stream, "application/json", &reply);
     }
     if line.trim() == "POST /v1/chat/completions HTTP/1.1" {
         chats
@@ -201,8 +240,9 @@ fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
 }
 
 pub fn run(command: &str) -> Result<(), String> {
-    let asr = Stub::start(ASR)?;
     let embed = Embedder::start()?;
+    // The speech model: the same stub on a port of its own.
+    let speech = Embedder::start()?;
     let folder = TempDir::new()?;
     let notes = folder.0.join("notes");
     std::fs::create_dir(&notes).map_err(|e| e.to_string())?;
@@ -226,7 +266,7 @@ pub fn run(command: &str) -> Result<(), String> {
     )?;
     let settings_path = settings.to_str().ok_or("temporary path is not UTF-8")?;
     let models = [
-        ("OPENVOICE_ASR_URL", asr.url.as_str()),
+        ("OPENVOICE_ASR_URL", speech.url.as_str()),
         ("OPENVOICE_ASR_FAST_URL", "none"),
         ("OPENVOICE_LLM_URL", embed.url.as_str()),
         ("OPENVOICE_MT_URL", embed.url.as_str()),
@@ -287,6 +327,7 @@ pub fn run(command: &str) -> Result<(), String> {
         format!("{:?} {again}", embed.seen()),
     )?;
     respond_from_notes(&host, &embed, &notes)?;
+    dictation_from_notes(&host, &embed, &speech)?;
     host.finish(false)?;
     check(
         "notes index kept in the data folder",
@@ -313,7 +354,7 @@ pub fn run(command: &str) -> Result<(), String> {
     }
     host.finish(false)?;
     embed.finish()?;
-    asr.finish()
+    speech.finish()
 }
 
 /// Respond with notes on: the matching passage goes in the prompt, the
@@ -391,5 +432,53 @@ fn respond_from_notes(
                  plans, answer only from what this conversation already says, or say you don't know.)",
             )),
         format!("{result} {user}"),
+    )
+}
+
+/// As Python's learn_terms: in a polish session, the terms of the notes an
+/// utterance matches go to the recognizer for the utterances after it,
+/// after the user's own; a short utterance looks nothing up.
+fn dictation_from_notes(host: &Host, embed: &Embedder, speech: &Embedder) -> Result<(), String> {
+    use crate::listen::{done, event, level_utterance, session, stop};
+    *speech.heard.lock().unwrap() = vec!["when do we ship the launch", "ok"];
+    let before = embed.seen().len();
+    let options = json!({"mode": "polish", "dictionary": [{"term": "Qwen3"}, {"term": "sam"}]});
+    let mut ws = session(host, "level", options)?;
+    level_utterance(&mut ws, 1)?;
+    event(&mut ws, "transcript", 1)?;
+    event(&mut ws, "final", 1)?;
+    let query =
+        "Instruct: Given a request or a dictated sentence, retrieve passages from the user's \
+                 notes about the same subject\nQuery: when do we ship the launch";
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !embed.seen()[before..].iter().any(|t| t == &[query]) {
+        if Instant::now() > deadline {
+            return Err("the dictation never looked in the notes".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let looked = embed.seen().len();
+    // The lookup's reply, then the terms it found.
+    thread::sleep(Duration::from_millis(300));
+    level_utterance(&mut ws, 2)?;
+    event(&mut ws, "transcript", 2)?;
+    event(&mut ws, "final", 2)?;
+    stop(&mut ws)?;
+    done(&mut ws)?;
+    let prompts = speech.prompts.lock().unwrap().clone();
+    check(
+        "a dictation spells the next utterance from the notes it matches",
+        prompts
+            == [
+                Some("Qwen3, sam".into()),
+                Some("Qwen3, sam, openJiuwen".into()),
+            ],
+        format!("{prompts:?}"),
+    )?;
+    thread::sleep(Duration::from_millis(300));
+    check(
+        "a short utterance looks nothing up",
+        embed.seen().len() == looked,
+        format!("{:?}", &embed.seen()[looked..]),
     )
 }

@@ -1,12 +1,18 @@
 import asyncio
+import io
 import json
 import re
+import sys
 import threading
 import time
+import wave
+from email import policy
+from email.parser import BytesParser
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.datastructures import UploadFile
 
 from . import app as app_module
 from .app import PARALLEL, create_app, wav
@@ -67,6 +73,16 @@ def connect(backend):
 def post(client, opts=None, data=None):
     return client.post("/v1/dictate", files={"audio": ("clip.wav", wav(b"\1\0"*1600) if data is None else data)},
                        data={"options": json.dumps(opts or {})})
+
+
+def recognizer_wav(req):
+    """Read the WAV file in the speech model's multipart request."""
+    message = BytesParser(policy=policy.default).parsebytes(
+        b"Content-Type: " + req.headers["content-type"].encode() + b"\r\n\r\n" + req.read())
+    clip = next(part.get_payload(decode=True) for part in message.iter_parts()
+                if part.get_param("name", header="content-disposition") == "file")
+    with wave.open(io.BytesIO(clip), "rb") as stream:
+        return stream.getparams()[:3], stream.readframes(stream.getnframes())
 
 
 def test_health(backend):
@@ -313,6 +329,39 @@ def test_openai_style_long_recording_is_cut_at_pauses_and_cleaned_without_the_mo
     paths = [q.url.path for q in backend[1]]
     assert r.json() == {"text": "hi there hi there hi there"}
     assert paths.count("/v1/audio/transcriptions") == 3 and "/v1/chat/completions" not in paths
+
+
+def test_long_recording_preserves_audio_and_sentence_order(monkeypatch):
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "60")
+    pcm = b"".join(bytes((n, 0)) * 16000 * 8 + b"\0\0" * 16000 for n in (1, 2, 3))
+    sentences = {1: "First sentence.", 2: "Second sentence.", 3: "Third sentence."}
+    received, response_order = {}, []
+    all_arrived = asyncio.Event()
+    replied = {n: asyncio.Event() for n in sentences}
+
+    async def serve(req):
+        assert req.url.path == "/v1/audio/transcriptions"
+        audio_format, audio = recognizer_wav(req)
+        assert audio_format == (1, 2, 16000)
+        n = next(audio[i] for i in range(0, len(audio), 2) if audio[i])
+        assert n in sentences and n not in received
+        received[n] = audio
+        if len(received) == 3:
+            all_arrived.set()
+        await asyncio.wait_for(all_arrived.wait(), timeout=5)
+        if n < 3:
+            await asyncio.wait_for(replied[n + 1].wait(), timeout=5)
+        response_order.append(n)
+        replied[n].set()
+        return httpx.Response(200, json={"text": sentences[n], "language": "en"})
+
+    with listening(httpx.MockTransport(serve)) as c:
+        response = c.post("/v1/audio/transcriptions", files={"file": ("long.wav", wav(pcm))}, data={"model": "any"})
+
+    assert response_order == [3, 2, 1]
+    assert b"".join(received[n] for n in (1, 2, 3)) == pcm
+    assert response.status_code == 200
+    assert response.json() == {"text": "First sentence. Second sentence. Third sentence."}
 
 
 def test_openai_style_long_recording_still_resolves_spoken_corrections(monkeypatch):
@@ -1338,6 +1387,82 @@ def test_compressed_upload(backend):
         assert b"RIFF" in backend[1][0].content  # the speech model always gets WAV
 
 
+@pytest.mark.parametrize("rate, channels, frames, status", [
+    pytest.param(16000, 1, 16000, 200, id="mono-at-limit"),
+    pytest.param(16000, 1, 16001, 413, id="mono-over-limit"),
+    pytest.param(8000, 2, 8000, 200, id="stereo-at-limit"),
+    pytest.param(8000, 2, 8800, 413, id="stereo-over-limit"),
+])
+def test_dictation_decodes_audio_and_enforces_duration(monkeypatch, rate, channels, frames, status):
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "1")
+    if channels == 1:
+        original = (b"\xe8\x03\x18\xfc" * ((frames + 1) // 2))[:frames * 2]  # 1000, -1000
+    else:
+        original = b"\xe8\x03\xb8\x0b" * frames  # left 1000, right 3000
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as stream:
+        stream.setparams((channels, 2, rate, 0, "NONE", ""))
+        stream.writeframes(original)
+    received = []
+
+    def serve(req):
+        assert req.url.path == "/v1/audio/transcriptions"
+        received.append(recognizer_wav(req))
+        return httpx.Response(200, json={"text": "The audio is ready.", "language": "en"})
+
+    with TestClient(create_app(httpx.MockTransport(serve)), base_url="http://127.0.0.1") as c:
+        response = post(c, {"mode": "transcribe"}, audio.getvalue())
+    assert response.status_code == status
+    result = response.json()
+    if status == 413:
+        assert result["error"]["code"] == "audio_too_long" and result["error"]["retryable"] is False
+        assert not received
+    else:
+        assert len(received) == 1
+        audio_format, pcm = received[0]
+        assert audio_format == (1, 2, 16000) and len(pcm) == 32000
+        if channels == 1:
+            assert pcm == original
+        else:
+            middle_sample = int.from_bytes(pcm[16000:16002], "little", signed=True)
+            assert abs(middle_sample - 2000) <= 2
+        assert (result["raw"], result["text"], result["language"], result["warnings"]) == (
+            "The audio is ready.", "The audio is ready.", "en", []
+        )
+
+
+def test_decode_terminates_a_stalled_process(monkeypatch):
+    spawn, timeout = asyncio.create_subprocess_exec, asyncio.timeout
+    processes = []
+
+    async def stalled(*args, **kwargs):
+        assert args[0] == "ffmpeg"
+        proc = await spawn(sys.executable, "-c", "import time; time.sleep(60)", **kwargs)
+        processes.append(proc)
+        return proc
+
+    monkeypatch.setattr(app_module.asyncio, "create_subprocess_exec", stalled)
+    monkeypatch.setattr(app_module.asyncio, "timeout", lambda _: timeout(0.1))
+
+    async def run():
+        try:
+            with pytest.raises(app_module.Fault) as failure:
+                async with timeout(5):
+                    await app_module.decode(UploadFile(io.BytesIO(b"invalid")), 1)
+            assert failure.value.status == 415
+            assert failure.value.detail["code"] == "bad_audio"
+            assert failure.value.detail["retryable"] is False
+            assert len(processes) == 1 and processes[0].returncode is not None
+        finally:
+            # Reap the child even if the production timeout handling regresses.
+            for proc in processes:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+
+    asyncio.run(run())
+
+
 def test_silence_and_bad_forms(backend):
     with connect(backend) as c:
         for audio in (b"", wav(b""), wav(bytes(640))):
@@ -1666,6 +1791,38 @@ def test_push_to_talk_splits_only_at_the_audio_limit(backend, monkeypatch):
         ws.send_json({"type": "stop"})
         ends = [(e["start_ms"], e["end_ms"]) for e in listen_events(ws, "done") if e["type"] == "speech_end"]
         assert ends == [(0, 992), (992, 1984), (1984, 2000)]  # split every 31 chunks; the 16 ms tail is kept
+
+
+@pytest.mark.parametrize("frame_size", [638, 3200, 64000])
+def test_push_to_talk_preserves_pcm_across_frames(monkeypatch, frame_size):
+    monkeypatch.setenv("OPENVOICE_MAX_AUDIO_SECONDS", "1")
+    pcm = b"".join(sample.to_bytes(2, "little") for sample in range(1, 32001))
+    received = []
+
+    def serve(req):
+        assert req.url.path == "/v1/audio/transcriptions"
+        audio_format, audio = recognizer_wav(req)
+        assert audio_format == (1, 2, 16000)
+        received.append(audio)
+        return httpx.Response(200, json={"text": f"Part {len(received)}.", "language": "en"})
+
+    with listening(httpx.MockTransport(serve)) as c, c.websocket_connect("ws://127.0.0.1/v1/listen") as ws:
+        ws.send_json({**START, "options": {"mode": "transcribe"}, "vad": {"model": "off", "partials": False}})
+        assert ws.receive_json()["type"] == "ready"
+        for offset in range(0, len(pcm), frame_size):
+            ws.send_bytes(pcm[offset:offset + frame_size])
+        ws.send_json({"type": "stop"})
+        events = listen_events(ws, "done")
+
+    assert [len(piece) for piece in received] == [31744, 31744, 512]
+    assert b"".join(received) == pcm
+    assert [(e["start_ms"], e["end_ms"]) for e in events if e["type"] == "speech_end"] == [
+        (0, 992), (992, 1984), (1984, 2000)
+    ]
+    assert [(e["utterance"], e["result"]["text"]) for e in events if e["type"] == "final"] == [
+        (1, "Part 1."), (2, "Part 2."), (3, "Part 3.")
+    ]
+    assert not any(e["type"] == "error" for e in events)
 
 
 def test_push_to_talk_keeps_a_short_press(backend):

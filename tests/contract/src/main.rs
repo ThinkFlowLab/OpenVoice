@@ -5,6 +5,7 @@ mod http;
 mod jobs;
 mod listen;
 mod models;
+mod notes;
 mod privacy;
 mod process;
 
@@ -248,7 +249,9 @@ fn run(command: &str, fixture: Option<&str>) -> Result<(), String> {
     host.finish(false)?;
     listen::run(command, speech.as_deref())?;
     listen::model_exit(command).map_err(|e| format!("ASR process exit: {e}"))?;
+    listen::backpressure::run(command)?;
     jobs::run(command)?;
+    notes::run(command)?;
     Ok(())
 }
 

@@ -53,6 +53,35 @@ def test_pieces_cut_a_recording_that_ends_mid_speech():
         assert b"".join(out) == pcm and len(out) == 2
 
 
+def test_pieces_keep_a_long_pause_split_between_them():
+    """The quiet is kept, so a long pause makes long pieces (the example on #284)."""
+    pcm = talk((5, True), (120, False), (5, True))
+    out = pieces(pcm, level)
+    assert b"".join(out) == pcm and len(out) == 2
+    assert all(abs(len(p) / 32000 - 65) < 1 for p in out)
+
+
+def test_pieces_between_two_long_pauses_hold_half_of_each():
+    pcm = talk((5, True), (120, False), (5, True), (120, False), (5, True))
+    out = pieces(pcm, level)
+    assert b"".join(out) == pcm
+    assert [round(len(p) / 32000) for p in out] == [65, 125, 65]
+
+
+def test_pieces_cut_once_after_a_30_s_utterance():
+    """In the middle of the quiet after it, not at 30 s too: the quiet between would be a piece of its own."""
+    for parts, seconds in (
+        (((30, True), (120, False), (5, True)), [90, 65]),
+        (((30, True), (0.3, False), (20, True)), [30, 20]),
+        (((30, True), (120, False)), [30, 120]),  # no speech follows: cut at 30 s
+        (((50, True),), [30, 20]),  # nor any quiet
+    ):
+        pcm = talk(*parts)
+        out = pieces(pcm, level)
+        assert b"".join(out) == pcm
+        assert [round(len(p) / 32000) for p in out] == seconds
+
+
 def test_pieces_without_a_pause_is_the_whole_recording():
     pcm = talk((12, True))
     assert pieces(pcm, level) == [pcm]

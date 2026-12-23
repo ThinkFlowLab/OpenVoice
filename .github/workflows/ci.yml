@@ -49,10 +49,11 @@ jobs:
         if: hashFiles('host/requirements.txt') != ''
         run: python -m pytest -q host .github/release/test_gate.py
 
+  # The Python host against the shared contract runner. Like the Rust host's job below, a failure fails the
+  # workflow (#318): both hosts must pass the same checks.
   experimental-python-contract:
     name: Experimental Python host contract (partial)
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 20
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -79,11 +80,41 @@ jobs:
         run: |
           echo "::notice::Skipping positive Silero speech only. The optional recording is outside the repository."
           cargo run --locked --manifest-path tests/contract/Cargo.toml -- --host-cmd 'python -m host.sessions'
-      - name: Report experimental contract failure
-        if: failure()
+
+  # The experimental Rust macOS host (#265) against the same contract runner; a failure fails the workflow. The
+  # host is portable Rust, so Ubuntu runs it; macOS minutes cost more. The app job below runs the release build
+  # on macOS with real speech.
+  rust-host-contract:
+    name: Experimental Rust host contract (partial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up stable Rust with rustfmt and Clippy
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Check the Rust host
+        timeout-minutes: 12
         run: |
-          echo "::warning::Experimental Python host contract setup or checks failed. The workflow may still pass."
-          echo "**Experimental Python host contract (partial) failed.** See the failed step in this job. The workflow may still pass." >> "$GITHUB_STEP_SUMMARY"
+          manifest=host/macos-rust/Cargo.toml
+          cargo fmt --manifest-path "$manifest" --check
+          cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+          cargo test --locked --manifest-path "$manifest"
+      - name: Build the host and the contract runner
+        timeout-minutes: 8
+        run: |
+          cargo build --locked --manifest-path host/macos-rust/Cargo.toml
+          cargo build --locked --manifest-path tests/contract/Cargo.toml
+      - name: Rust host black-box checks (partial coverage, loopback stubs)
+        timeout-minutes: 5
+        run: |
+          echo "::notice::Skipping positive Silero speech only. The optional recording is outside the repository."
+          tests/contract/target/debug/contract --host-cmd \
+            'host/macos-rust/target/debug/openvoice-macos-experiment --contract-asr --contract-polish --contract-mt --contract-summarize'
 
   repo-rules:
     runs-on: ubuntu-latest
@@ -179,8 +210,9 @@ jobs:
             echo "factory=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The app's sources, tests and package, and this workflow; not its README.
-          changed="$(git diff --name-only "$base" HEAD -- apps/macos .github/workflows/ci.yml ':(exclude,glob)apps/macos/**/*.md')"
+          # The app's sources, tests and package, the Rust host it bundles (#318), the contract runner the app job
+          # runs against that host with real speech, and this workflow; not their READMEs.
+          changed="$(git diff --name-only "$base" HEAD -- apps/macos host/macos-rust tests/contract .github/workflows/ci.yml ':(exclude,glob)apps/macos/**/*.md' ':(exclude,glob)host/macos-rust/**/*.md' ':(exclude,glob)tests/contract/**/*.md')"
           if [[ -n "$changed" ]]; then
             echo "$changed"
             echo "app=true" >> "$GITHUB_OUTPUT"
@@ -241,3 +273,53 @@ jobs:
         run: swift build
       - name: Test
         run: swift test
+      - name: Set up stable Rust
+        run: |
+          # The runner image has rustup on PATH, outside ~/.cargo/bin; install it only where it is missing.
+          rustup=$(command -v rustup || true)
+          if [ -z "$rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            rustup="$HOME/.cargo/bin/rustup"
+          fi
+          "$rustup" toolchain install stable --profile minimal --no-self-update
+      - name: Bundle the Rust host as the release build does (#318)
+        run: |
+          mkdir -p "$RUNNER_TEMP/OpenVoice.app/Contents/Resources"
+          ./scripts/bundle-rust-host.sh "$RUNNER_TEMP/OpenVoice.app"
+      # Real speech through Silero on this Mac (#318): the public-domain "hello" in tests/contract/README.md. No
+      # recording may be committed. The cache holds the converted PCM, so a hit needs neither the download nor
+      # FFmpeg. On a miss the original is fetched from Wikimedia Commons, checked against its documented
+      # SHA-256 and converted; the PCM must then match its own documented SHA-256 before it is cached. The
+      # runner checks the PCM's length and SHA-1 as usual.
+      - name: Restore the speech fixture
+        id: fixture
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/openvoice-contract/hello.pcm
+          key: contract-hello-pcm-c0185858e75d5d8076d03ef390cd210a78a54657ef04870af3d213f0156781bd
+      - name: Make the speech fixture
+        if: steps.fixture.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/openvoice-contract
+          # Wikimedia's robot policy asks for a User-Agent naming the project.
+          curl --proto '=https' --tlsv1.2 -sSfL --retry 3 \
+            -A 'OpenVoice-CI/1.0 (https://github.com/ThinkFlowLab/OpenVoice)' \
+            -o "$RUNNER_TEMP/hello.ogg" \
+            https://upload.wikimedia.org/wikipedia/commons/5/52/En-us-hello.ogg
+          echo "ade8485f1cfd454e27ec1bb93cc0234d3187b2507230f72e96f46ac686e82972  $RUNNER_TEMP/hello.ogg" | shasum -a 256 -c -
+          if ! command -v ffmpeg >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ffmpeg
+          fi
+          ffmpeg -nostdin -v error -i "$RUNNER_TEMP/hello.ogg" -ac 1 -ar 16000 -f s16le "$RUNNER_TEMP/hello.pcm"
+          # A different PCM is never cached: the key names this hash.
+          echo "c0185858e75d5d8076d03ef390cd210a78a54657ef04870af3d213f0156781bd  $RUNNER_TEMP/hello.pcm" | shasum -a 256 -c -
+          mv "$RUNNER_TEMP/hello.pcm" ~/.cache/openvoice-contract/hello.pcm
+      - name: Release Rust host contract with real speech (#318)
+        timeout-minutes: 10
+        working-directory: .
+        run: |
+          cargo build --locked --manifest-path tests/contract/Cargo.toml
+          tests/contract/target/debug/contract --host-cmd \
+            "'$RUNNER_TEMP/OpenVoice.app/Contents/Resources/rust-host/openvoice-host' --contract-asr --contract-polish --contract-mt --contract-summarize" \
+            --silero-pcm "$HOME/.cache/openvoice-contract/hello.pcm"

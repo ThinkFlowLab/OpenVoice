@@ -77,18 +77,22 @@ final class HostSupervisor: ObservableObject {
     /// The model servers a session in `mode` needs. Transcribe needs only
     /// speech: if clean-up can't run, the host pastes the words as recognized.
     /// Translate and Agent need the text model too, or nothing is pasted.
-    /// A stage the user sent to another server (`elsewhere`) needs no model here.
-    nonisolated static func needed(for mode: DictationMode, fast: Bool, elsewhere: Set<Stage> = []) -> [Service] {
-        let speech: [Service] = elsewhere.contains(.asr) ? [] : [fast ? .asrFast : .asr]
+    /// A stage the user sent to another server (`elsewhere`) needs no model here. With only the fast
+    /// model running (`fastOnly`), it answers either speed.
+    nonisolated static func needed(for mode: DictationMode, fast: Bool, fastOnly: Bool = false,
+                                   elsewhere: Set<Stage> = []) -> [Service] {
+        let speech: [Service] = elsewhere.contains(.asr) ? [] : [fast || fastOnly ? .asrFast : .asr]
         let text = mode != .transcribe && !elsewhere.contains(mode == .translate ? .mt : .llm)
         return speech + (text ? [.llm] : [])
     }
 
     /// The first of `needed` that isn't ready in `states`, and why; nil when
     /// all are. A model the app doesn't run (`off`: no runtime inside, or one
-    /// already running, `external`) is the host's to report.
-    nonisolated static func wait(for needed: [Service], in states: [Service: State]) -> Wait? {
+    /// already running, `external`) is the host's to report. While the speed is
+    /// `switching`, the speech server may be stopped under a session.
+    nonisolated static func wait(for needed: [Service], in states: [Service: State], switching: Bool = false) -> Wait? {
         for service in needed {
+            if switching, service == .asr || service == .asrFast { return .loading(service) }
             switch states[service] {
             case .starting?: return .loading(service)
             case .notDownloaded?, .downloading?, .installing?: return .notDownloaded(service)
@@ -101,7 +105,9 @@ final class HostSupervisor: ObservableObject {
 
     /// Whether a session in `mode` must wait, and why.
     func wait(for mode: DictationMode, fast: Bool) -> Wait? {
-        Self.wait(for: Self.needed(for: mode, fast: fast, elsewhere: Set(StageEndpoints.shared.endpoints.keys)), in: states)
+        Self.wait(for: Self.needed(for: mode, fast: fast, fastOnly: Self.fastOnly(),
+                                   elsewhere: Set(StageEndpoints.shared.endpoints.keys)),
+                  in: states, switching: switchingSpeed)
     }
 
     /// Whether any model server is loading its model, for the menu bar.
@@ -118,6 +124,15 @@ final class HostSupervisor: ObservableObject {
               FileManager.default.isExecutableFile(atPath: dir.appending(path: "python/bin/python3").path)
         else { return nil }
         return dir
+    }
+
+    /// The bundled Rust host (#318), if this build carries one, beside the
+    /// Python host or on its own (OPENVOICE_WITH_RUST_HOST=1).
+    nonisolated static var bundledRustHost: URL? {
+        guard let file = Bundle.main.resourceURL?.appending(path: "rust-host/openvoice-host"),
+              FileManager.default.isExecutableFile(atPath: file.path)
+        else { return nil }
+        return file
     }
 
     /// The bundled model runtime's packages, if this build has them.
@@ -144,12 +159,50 @@ final class HostSupervisor: ObservableObject {
     @Published private(set) var sessionRunning = false
     /// A Notes & tools change waits for the session to end.
     @Published private(set) var restartPending = false
+    /// Which host runs now, when the app started it.
+    @Published private(set) var runningHost: HostImplementation?
+    /// The Rust host kept stopping, so this launch runs the Python host
+    /// instead; cleared when the user picks a host again.
+    @Published private(set) var rustHostFellBack = false
+
+    /// Some host is bundled: the Python one, the Rust one or both.
+    nonisolated static var hasBundledHost: Bool { bundledHost != nil || bundledRustHost != nil }
+
+    /// Both hosts are bundled, so Settings offers the choice and the Python
+    /// host can take over from the Rust one.
+    nonisolated static var canChooseHost: Bool { bundledHost != nil && bundledRustHost != nil }
+
+    /// The host to start: Rust when chosen and bundled, unless it kept
+    /// stopping; in a build with only the Rust host, always Rust.
+    var wantedHost: HostImplementation {
+        Self.host(chosen: HostImplementation.chosen, rustBundled: Self.bundledRustHost != nil,
+                  pythonBundled: Self.bundledHost != nil, fellBack: rustHostFellBack)
+    }
+
+    /// Whether a pick in Settings restarts the host: a change, or Rust
+    /// picked again after it fell back to Python, which retries it (#327).
+    nonisolated static func appliesChoice(_ chosen: HostImplementation, was old: HostImplementation,
+                                          fellBack: Bool) -> Bool {
+        chosen != old || (fellBack && chosen == .rust)
+    }
+
+    nonisolated static func host(chosen: HostImplementation, rustBundled: Bool, pythonBundled: Bool = true,
+                                 fellBack: Bool) -> HostImplementation {
+        if rustBundled && !pythonBundled { return .rust }
+        return chosen == .rust && rustBundled && !fellBack ? .rust : .python
+    }
+    /// A speed change (or the fast model's install) waits for the session to end: it stops a speech server.
+    private var speedPending = false
+    /// Speed and speech-model switches, run one at a time: two at once could start 8100 twice (#321 review).
+    private let switches = SerialTasks()
+    /// One speech server is stopping and the other starting: no session starts (`wait`).
+    var switchingSpeed: Bool { switches.busy }
 
     func sessionStarted() { sessionRunning = true }
 
     func sessionEnded() {
         sessionRunning = false
-        if restartPending { applyNotesAndTools() }
+        if speedPending { applySpeed() } else if restartPending { applyNotesAndTools() }
     }
 
     private init() {
@@ -169,14 +222,12 @@ final class HostSupervisor: ObservableObject {
         }), ours: Set(Self.ourPythons()))
         Self.stopLeftovers(sparing: Set(kept.values))
         exits = [:]
-        // As after a download: on MLX the fast model loads after the accurate one, not at the same moment.
-        let waiting = Array(Self.servers(from: .asr).dropFirst())
-        waiting.forEach { states[$0] = .starting }
-        for service in Service.allCases where !waiting.contains(service) {
-            Task {
-                await start(service)
-                if service == .asr { for next in waiting { await start(next) } }
-            }
+        // One after the other: a server the last quit kept for the other speed stops before this one's model loads.
+        let speech = speechOrder
+        speech.forEach { states[$0] = .starting }
+        Task { for service in speech { await start(service) } }
+        for service in Service.allCases where !speech.contains(service) {
+            Task { await start(service) }
         }
     }
 
@@ -213,25 +264,35 @@ final class HostSupervisor: ObservableObject {
 
     private enum Launch: Equatable {
         case notBundled, notDownloaded, notNeeded
-        case run(arguments: [String], environment: [String: String])
+        case run(executable: URL, arguments: [String], environment: [String: String])
     }
 
     /// How to start `service`, as start_local.sh does.
     private func launch(_ service: Service) -> Launch {
-        guard let host = Self.bundledHost else { return .notBundled }
         var environment = ProcessInfo.processInfo.environment
-        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         if service == .host {
-            environment["PYTHONPATH"] = host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path
+            guard Self.hasBundledHost else { return .notBundled }
             environment["OPENVOICE_PORT"] = String(service.port)
             environment["OPENVOICE_APP_VERSION"] = AppSettings.appVersion
-            let settings = notesAndToolsSettings(host)
+            let settings = notesAndToolsSettings()
             NotesAndTools.shared.write(settings)
             environment.merge(settings.environment) { _, new in new }
             hostSettings = settings
-            return .run(arguments: ["-s", "-m", "host.sessions"], environment: environment)
+            // The Rust host reads the same environment (#318); --app takes the model servers from it. It
+            // needs no Python, so a build with only the Rust host runs it too.
+            if wantedHost == .rust, let rust = Self.bundledRustHost {
+                return .run(executable: rust, arguments: ["--app"], environment: environment)
+            }
+            guard let host = Self.bundledHost else { return .notBundled }
+            environment["PYTHONDONTWRITEBYTECODE"] = "1"
+            environment["PYTHONPATH"] = host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path
+            return .run(executable: host.appending(path: "python/bin/python3"), arguments: ["-s", "-m", "host.sessions"],
+                        environment: environment)
         }
-        guard let runtime = Self.bundledRuntime else { return .notBundled }
+        // The model servers run on the bundled Python, so a build with only the Rust host has none.
+        guard let host = Self.bundledHost, let runtime = Self.bundledRuntime else { return .notBundled }
+        let python = host.appending(path: "python/bin/python3")
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         var paths = [runtime.path]
         // Models download only when the user asks, with a progress bar (download(_:)), never a silent 7 GB.
         environment["HF_HUB_OFFLINE"] = "1"
@@ -254,22 +315,24 @@ final class HostSupervisor: ObservableObject {
             if service == .asr {
                 let speech = SpeechModel.chosen
                 guard let snapshot = Self.snapshot(speech.repo) else { return .notDownloaded }
+                guard !Self.fastOnly() else { return .notNeeded }  // the fast model answers for both speeds
                 environment["PYTHONPATH"] = paths.joined(separator: ":")
-                return .run(arguments: Self.speechArguments(speech, snapshot: snapshot.path, host: host.path),
+                return .run(executable: python, arguments: Self.speechArguments(speech, snapshot: snapshot.path, host: host.path),
                             environment: environment)
             } else {
                 // A Cohere model is faster than the fast model already; the host is told there is none.
-                guard !SpeechModel.chosen.isCohere else { return .notNeeded }
+                // With Accurate chosen it doesn't run either: one speech model in memory, not two.
+                guard !SpeechModel.chosen.isCohere, SpeechSpeed.chosen == .fast else { return .notNeeded }
                 if SpeechRuntime.chosen == .mlx {
                     guard let snapshot = Self.snapshot(SpeechModel.qwen.repo) else { return .notDownloaded }
                     environment["PYTHONPATH"] = paths.joined(separator: ":")
-                    return .run(arguments: Self.fastSpeechArguments(snapshot: snapshot.path, host: host.path),
+                    return .run(executable: python, arguments: Self.fastSpeechArguments(snapshot: snapshot.path, host: host.path),
                                 environment: environment)
                 }
                 guard FileManager.default.fileExists(atPath: Self.fastModel.appending(path: "model.safetensors").path)
                 else { return .notDownloaded }
                 model = Self.fastModel.path
-                extra = ["--served-model-name", "Qwen3-ASR-1.7B-4bit"]
+                extra = ["--served-model-name", Self.fastName]
             }
         case .llm:
             model = Self.textModel
@@ -278,7 +341,7 @@ final class HostSupervisor: ObservableObject {
                      "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
         }
         environment["PYTHONPATH"] = paths.joined(separator: ":")
-        return .run(arguments: ["-s", "-m", "vllm.entrypoints.cli.main", "serve", model,
+        return .run(executable: python, arguments: ["-s", "-m", "vllm.entrypoints.cli.main", "serve", model,
                                 "--host", "127.0.0.1", "--port", String(service.port)] + extra,
                     environment: environment)
     }
@@ -286,6 +349,8 @@ final class HostSupervisor: ObservableObject {
     private func start(_ service: Service) async {
         guard processes[service] == nil else { return }
         states[service] = .starting
+        // Kept by the last quit for the other speed (or by a version that ran both): stopped, not adopted.
+        if service != .host, launch(service) == .notNeeded, let pid = kept.removeValue(forKey: service) { await Self.end(pid) }
         let found = await Self.probe(service)
         // Kept by the last quit but not answering: stopped, and started anew.
         if found != .ours, let pid = kept.removeValue(forKey: service) { await Self.end(pid) }
@@ -308,12 +373,12 @@ final class HostSupervisor: ObservableObject {
             break
         }
         let how = launch(service)
-        guard let host = Self.bundledHost, case .run(let arguments, let environment) = how else {
+        guard case .run(let executable, let arguments, let environment) = how else {
             states[service] = how == .notDownloaded ? .notDownloaded : .off
             return
         }
         let process = Process()
-        process.executableURL = host.appending(path: "python/bin/python3")
+        process.executableURL = executable
         process.arguments = arguments
         process.environment = environment
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
@@ -330,6 +395,7 @@ final class HostSupervisor: ObservableObject {
             return
         }
         processes[service] = process
+        if service == .host { runningHost = executable == Self.bundledRustHost ? .rust : .python }
         let deadline = ContinuousClock.now + service.readyTimeout
         while processes[service] === process && ContinuousClock.now < deadline {
             if await Self.probe(service) == .ours {
@@ -376,7 +442,15 @@ final class HostSupervisor: ObservableObject {
         let now = Date()
         let recent = (exits[service] ?? []).filter { now.timeIntervalSince($0) < 60 } + [now]
         exits[service] = recent
+        if service == .host { runningHost = nil }
         guard recent.count < 3 else {
+            // The Rust host is experimental: when it keeps stopping, the Python host takes over (#318).
+            if service == .host, wantedHost == .rust, Self.bundledHost != nil {
+                rustHostFellBack = true
+                exits[service] = []
+                Task { await start(service) }
+                return
+            }
             states[service] = .failed(tr("It keeps stopping.", "它反复退出。"))
             return
         }
@@ -388,18 +462,41 @@ final class HostSupervisor: ObservableObject {
 
     /// What the host gets from NotesAndTools, and the stages the user sent to
     /// another server (Model tab, with their keys from the keychain). Writes nothing.
-    private func notesAndToolsSettings(_ host: URL) -> NotesAndTools.HostFiles {
+    /// The Mac actions server runs on the bundled Python: a build with only
+    /// the Rust host leaves it out.
+    private func notesAndToolsSettings() -> NotesAndTools.HostFiles {
+        let host = Self.bundledHost
         var files = NotesAndTools.shared.hostFiles(
-            python: host.appending(path: "python/bin/python3").path,
-            pythonPath: host.appending(path: "site-packages").path + ":" + host.appending(path: "src").path)
-        files.environment.merge(Self.hostEnvironment(speech: .chosen, endpoints: StageEndpoints.shared.environment())) { $1 }
+            python: host?.appending(path: "python/bin/python3").path,
+            pythonPath: host.map { $0.appending(path: "site-packages").path + ":" + $0.appending(path: "src").path } ?? "")
+        files.environment.merge(Self.hostEnvironment(speech: .chosen, fastOnly: Self.fastOnly(),
+                                                     endpoints: StageEndpoints.shared.environment())) { $1 }
         return files
     }
 
     /// The host's speech settings: the chosen local model's, unless the user
     /// sent speech to another server, whose settings win.
-    nonisolated static func hostEnvironment(speech: SpeechModel, endpoints: [String: String]) -> [String: String] {
-        speech.hostEnvironment.merging(endpoints) { $1 }
+    /// Only one speech server runs: with Accurate the host is told there is no fast one; with Fast both its speech
+    /// routes go to the fast one.
+    nonisolated static func hostEnvironment(speech: SpeechModel, fastOnly: Bool = false,
+                                            endpoints: [String: String]) -> [String: String] {
+        let speed: [String: String] = speech.isCohere ? [:]
+            : fastOnly ? ["OPENVOICE_ASR_URL": "http://127.0.0.1:\(Service.asrFast.port)", "OPENVOICE_ASR_MODEL": fastName]
+            : ["OPENVOICE_ASR_FAST_URL": "none"]
+        return speech.hostEnvironment.merging(speed) { $1 }.merging(endpoints) { $1 }
+    }
+
+    nonisolated static let fastName = "Qwen3-ASR-1.7B-4bit"
+
+    /// Whether the fast speech model runs instead of the accurate one: Fast chosen for Qwen3-ASR, and it can run
+    /// here (on MLX it's built as it loads; on vLLM once installed).
+    nonisolated static func fastOnly(speech: SpeechModel = .chosen, speed: SpeechSpeed = .chosen,
+                                     runtime: SpeechRuntime = .chosen, installed: Bool = fastInstalled) -> Bool {
+        speech == .qwen && speed == .fast && (runtime == .mlx || installed)
+    }
+
+    nonisolated static var fastInstalled: Bool {
+        FileManager.default.fileExists(atPath: fastModel.appending(path: "model.safetensors").path)
     }
 
     /// How the speech server on port 8100 runs `model`, from its downloaded files:
@@ -414,7 +511,7 @@ final class HostSupervisor: ObservableObject {
 
     /// The fast model on mlx-audio: Qwen3-ASR's own files, its decoder quantized to 4 bits on load.
     nonisolated static func fastSpeechArguments(snapshot: String, host: String) -> [String] {
-        ["-s", host + "/src/host/workers/mlx_asr.py", snapshot, "--name", "Qwen3-ASR-1.7B-4bit", "--bits", "4",
+        ["-s", host + "/src/host/workers/mlx_asr.py", snapshot, "--name", fastName, "--bits", "4",
          "--port", String(Service.asrFast.port)]
     }
 
@@ -425,10 +522,29 @@ final class HostSupervisor: ObservableObject {
         service == .asr && speech == .qwen && runtime == .mlx ? [.asr, .asrFast] : [service]
     }
 
-    /// Fast was chosen in the Model tab: its server starts if it isn't running or on its way.
-    func startFastModel() {
-        guard Self.needsStart(states[.asrFast], hasProcess: processes[.asrFast] != nil) else { return }
-        Task { await start(.asrFast) }
+    /// The speed was chosen in the Model tab, or the fast model was installed: the server for it starts and the
+    /// other stops, so one speech model is in memory, and the host restarts to use it. Waits for a running
+    /// session to end, and no session starts until the switch is done.
+    func applySpeed() {
+        guard !sessionRunning else { speedPending = true; return }
+        speedPending = false
+        switches.run { [self] in
+            let speech: [Service] = [.asr, .asrFast]
+            let steps = Self.speedSteps(running: Set(speech.filter { processes[$0] != nil || adopted[$0] != nil }),
+                                        needed: Set(speech.filter { launch($0) != .notNeeded }), states: states)
+            for service in steps.stop { await restart(service) }  // stops it: nothing starts in its place
+            for service in steps.start { await start(service) }
+            applyNotesAndTools()
+        }
+    }
+
+    /// What a speed switch does: the speech servers running for the other speed stop, then those that should
+    /// run start, so two speech models are never loaded at once.
+    nonisolated static func speedSteps(running: Set<Service>, needed: Set<Service>,
+                                       states: [Service: State]) -> (stop: [Service], start: [Service]) {
+        let speech: [Service] = [.asr, .asrFast]
+        return (speech.filter { running.contains($0) && !needed.contains($0) },
+                speech.filter { !running.contains($0) && needsStart(states[$0], hasProcess: false) })
     }
 
     /// Whether a server should be started: the app runs none for it, and it isn't on its way or answering.
@@ -445,8 +561,8 @@ final class HostSupervisor: ObservableObject {
     /// Model tab offers this only while no session runs.
     func applySpeechModel() {
         cancelDownload(.asr)
-        Task {
-            for service in [Service.asr, .asrFast] {
+        switches.run { [self] in
+            for service in speechOrder {
                 if processes[service] != nil || adopted[service] != nil {
                     await restart(service)
                 } else if states[service] != .external, states[service] != .installing {
@@ -457,17 +573,29 @@ final class HostSupervisor: ObservableObject {
         applyNotesAndTools()
     }
 
+    private var speechOrder: [Service] {
+        Self.switchOrder(runs: Set([Service.asr, .asrFast].filter { if case .run = launch($0) { true } else { false } }))
+    }
+
+    /// The speech servers in the order launch, or a model or runtime switch, goes through them: those that won't
+    /// run come first, so they have stopped before another model loads.
+    nonisolated static func switchOrder(runs: Set<Service>) -> [Service] {
+        let speech: [Service] = [.asr, .asrFast]
+        return speech.filter { !runs.contains($0) } + speech.filter { runs.contains($0) }
+    }
+
     /// Brings what runs in line with the Notes & tools settings: the host
     /// restarts if it was started with other ones (a few seconds; the models
     /// keep running), once no session is running; and the notes model starts
     /// or stops. A host the app didn't start is left as it is.
     func applyNotesAndTools() {
-        guard let host = Self.bundledHost else { return }
-        let settings = notesAndToolsSettings(host)
+        guard Self.hasBundledHost else { return }
+        let settings = notesAndToolsSettings()
         restartPending = false
         guard processes[.host] != nil, let running = hostSettings else { return applyNotesModel() }
         // The host rereads the notes file by itself; the rest it reads only when it starts.
-        if running.environment != settings.environment || running.servers != settings.servers {
+        if running.environment != settings.environment || running.servers != settings.servers
+            || (runningHost != nil && runningHost != wantedHost) {
             if sessionRunning {
                 restartPending = true
             } else {
@@ -484,6 +612,26 @@ final class HostSupervisor: ObservableObject {
     /// as for Notes & tools, once no session is running.
     func applyEndpoints() {
         applyNotesAndTools()
+    }
+
+    /// The user picked a host in Settings: it replaces the running one, as
+    /// for Notes & tools, once no session is running.
+    func applyHostImplementation() {
+        rustHostFellBack = false
+        // A host that failed to start, or kept stopping, has no process to
+        // replace: the picked one starts now (#337 review).
+        if Self.startsPickedHost(state: states[.host], running: processes[.host] != nil || adopted[.host] != nil) {
+            exits[.host] = []
+            Task { await start(.host) }
+        }
+        applyNotesAndTools()
+    }
+
+    /// Whether picking a host starts it at once: none of ours runs and the
+    /// last one failed. One starting, running elsewhere or off is left alone.
+    nonisolated static func startsPickedHost(state: State?, running: Bool) -> Bool {
+        guard !running, case .failed = state else { return false }
+        return true
     }
 
     private func applyNotesModel() {
@@ -628,6 +776,8 @@ final class HostSupervisor: ObservableObject {
         }
         // Without the local text model, translation may follow the text model (StageEndpoints.environment).
         if model.service == .llm { applyEndpoints() }
+        // Without the fast model, the accurate one answers (`fastOnly`).
+        if servers.contains(.asrFast) { applySpeed() }
         await HostStatus.shared.refresh()
         return removed ? freed : 0
     }
@@ -673,11 +823,8 @@ final class HostSupervisor: ObservableObject {
             Task { @MainActor in
                 let supervisor = HostSupervisor.shared
                 supervisor.installer = nil
-                if done.terminationStatus == 0 {
-                    await supervisor.start(.asrFast)
-                } else {
-                    supervisor.states[.asrFast] = .failed(tr("Couldn't install it; see the log.", "安装失败，请查看日志。"))
-                }
+                supervisor.states[.asrFast] = Self.installEnded(done.terminationStatus)
+                if done.terminationStatus == 0 { supervisor.applySpeed() }
             }
         }
         do {
@@ -688,6 +835,11 @@ final class HostSupervisor: ObservableObject {
         }
         installer = process
         states[.asrFast] = .installing
+    }
+
+    /// The fast model's state once its install ends: `off` when it worked, so `applySpeed` starts it.
+    static func installEnded(_ status: Int32) -> State {
+        status == 0 ? .off : .failed(tr("Couldn't install it; see the log.", "安装失败，请查看日志。"))
     }
 
     /// The Hugging Face model behind a service the user downloads: the
@@ -873,11 +1025,12 @@ final class HostSupervisor: ObservableObject {
         ours.forEach { kill($0, SIGKILL) }
     }
 
-    /// The processes running this app's Python: the host, the model servers
-    /// and vLLM's engine processes, a download or an install.
+    /// The processes running this app's Python or its Rust host: the host,
+    /// the model servers and vLLM's engine processes, a download or an install.
     private static func ourPythons() -> [pid_t] {
-        guard let host = bundledHost else { return [] }
-        let prefix = host.appending(path: "python").resolvingSymlinksInPath().path + "/"
+        let prefix = bundledHost.map { $0.appending(path: "python").resolvingSymlinksInPath().path + "/" }
+        let rust = bundledRustHost?.resolvingSymlinksInPath().path
+        guard prefix != nil || rust != nil else { return [] }
         let me = getpid()
         var pids = [pid_t](repeating: 0, count: 8192)
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
@@ -885,7 +1038,8 @@ final class HostSupervisor: ObservableObject {
             guard pid > 0, pid != me else { return false }
             var path = [UInt8](repeating: 0, count: 4096)
             let length = proc_pidpath(pid, &path, UInt32(path.count))
-            return length > 0 && isPython(String(decoding: path.prefix(Int(length)), as: UTF8.self), under: prefix)
+            guard length > 0 else { return false }
+            return isOurs(String(decoding: path.prefix(Int(length)), as: UTF8.self), python: prefix, rustHost: rust)
         }
     }
 
@@ -897,5 +1051,32 @@ final class HostSupervisor: ObservableObject {
 
     nonisolated static func isPython(_ path: String, under prefix: String) -> Bool {
         path.hasPrefix(prefix)
+    }
+
+    /// A process of this app: on its Python, or exactly its Rust host. Never
+    /// another copy of OpenVoice's, or a host someone started elsewhere.
+    nonisolated static func isOurs(_ path: String, python prefix: String?, rustHost: String?) -> Bool {
+        prefix.map { isPython(path, under: $0) } == true || path == rustHost
+    }
+}
+
+/// Runs async work one piece at a time, in the order it was asked for.
+@MainActor final class SerialTasks {
+    private var last: Task<Void, Never>?
+    private var waiting = 0
+    /// Some work is running or waiting to.
+    var busy: Bool { waiting > 0 }
+
+    @discardableResult
+    func run(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        waiting += 1
+        let previous = last
+        let task = Task { @MainActor in
+            await previous?.value
+            await work()
+            waiting -= 1
+        }
+        last = task
+        return task
     }
 }

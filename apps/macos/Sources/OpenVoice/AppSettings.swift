@@ -21,6 +21,11 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 enum SpeechSpeed: String {
     case accurate
     case fast
+
+    /// The user's choice, readable off the main actor like SpeechModel.chosen.
+    nonisolated static var chosen: SpeechSpeed {
+        SpeechSpeed(rawValue: UserDefaults.standard.string(forKey: "speechSpeed") ?? "") ?? .accurate
+    }
 }
 
 /// What Summary pastes (`options.form`).
@@ -176,7 +181,7 @@ final class AppSettings: ObservableObject {
     @Published var speechSpeed: SpeechSpeed {
         didSet {
             UserDefaults.standard.set(speechSpeed.rawValue, forKey: Keys.speechSpeed)
-            if speechSpeed == .fast, oldValue != .fast { HostSupervisor.shared.startFastModel() }
+            if speechSpeed != oldValue { HostSupervisor.shared.applySpeed() }
         }
     }
 
@@ -195,6 +200,17 @@ final class AppSettings: ObservableObject {
             guard speechRuntime != oldValue else { return }
             UserDefaults.standard.set(speechRuntime.rawValue, forKey: SpeechRuntime.defaultsKey)
             HostSupervisor.shared.applySpeechModel()
+        }
+    }
+
+    /// Which host the app runs (Settings, #318); changing it restarts the
+    /// host once no session is running.
+    @Published var hostImplementation: HostImplementation {
+        didSet {
+            guard HostSupervisor.appliesChoice(hostImplementation, was: oldValue,
+                                               fellBack: HostSupervisor.shared.rustHostFellBack) else { return }
+            UserDefaults.standard.set(hostImplementation.rawValue, forKey: HostImplementation.defaultsKey)
+            HostSupervisor.shared.applyHostImplementation()
         }
     }
 
@@ -254,6 +270,7 @@ final class AppSettings: ObservableObject {
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
         speechModel = SpeechModel.chosen
         speechRuntime = SpeechRuntime.chosen
+        hostImplementation = HostImplementation.chosen
     }
 
     /// `wanted`, unless another hotkey has it: then the first key no other

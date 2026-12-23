@@ -193,7 +193,11 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   MLX (the default: `host/workers/mlx_asr.py` on mlx-audio, ready about
   5 s after launch, its fast model quantized on load with nothing to
   install) or vLLM (20–35 s to start; its fast model is built once,
-  2.1 GB). Text and Translation: the
+  2.1 GB). Only the chosen speed's model runs, so Fast and Accurate never
+  both sit in memory: with Fast, the host sends Accurate requests and live
+  partials to it too; with Accurate, live partials come from it. Switching
+  stops one and starts the other, and the host restarts once no session
+  runs. Text and Translation: the
   built-in Qwen3 4B or a model Ollama or LM Studio serves on this Mac
   (`LocalServers.swift`). Every stage can also go to another server,
   after the user agrees to what it sends. Below: every downloaded model,
@@ -267,6 +271,17 @@ small window in front of System Settings or from beside the button. macOS
 asks for your password and adds OpenVoice a few seconds later; the small
 window closes once the permission is granted (for Input Monitoring, after
 reopening, so close it yourself).
+On macOS 27.3 and later the lists take no dragged app, so the icon isn't
+offered: the steps say to click **+** under the list and choose OpenVoice in
+Applications. For Accessibility that list is called **System & App Protection
+Override**, and adding OpenVoice asks which apps it may control: the steps say
+to click **Choose Apps** and add the apps you want OpenVoice to paste into,
+each set to **At Any Time**. Choosing one app is enough for the step's
+checkmark. macOS then doesn't let OpenVoice send ⌘V, so it uses the chosen
+app's own Paste menu item. In other apps it copies what you said and offers to
+add the app, once per app until OpenVoice is reopened, or never again with
+**Don't show again**. The small window sits just below System Settings and
+follows it when it moves; you can drag it aside.
 
 Permissions granted later, even after **Continue without granting**, work
 without a relaunch, except Input Monitoring: macOS applies it only once
@@ -279,7 +294,7 @@ window of its own, without the walkthrough.
 | --- | --- |
 | Microphone | Streaming your voice to the host |
 | Input Monitoring | Seeing the hotkey while another app is focused |
-| Accessibility | Pasting at the cursor (posting ⌘V) |
+| Accessibility | Pasting at the cursor (posting ⌘V, or the app's Paste menu item) |
 
 ## Build and run
 
@@ -318,8 +333,8 @@ cd apps/macos
 builds a release into `.build/OpenVoice-0.1.N-arm64.dmg`, N the number of
 commits up to HEAD (a candidate built from `main` gets the same number), and checks it
 with `scripts/release-verify.sh`: the app and an Applications link, the
-version, Apple silicon, a valid signature, a host inside that starts and
-a runtime that finds vllm-metal.
+version, Apple silicon, a valid signature, a host inside that starts, a Rust host that starts,
+and a runtime that finds vllm-metal.
 
 A release carries the host (`scripts/bundle-host.sh`, needs
 [uv](https://docs.astral.sh/uv/)): a standalone Python with
@@ -338,8 +353,20 @@ about 7 minutes (lzma, for the smallest download); signing the runtime's
 binaries takes under a minute. Downloaded once into
 `.build/runtime-cache`.
 
+Beside the Python host it carries the Rust host (`scripts/bundle-rust-host.sh`,
+needs [Rust](https://rustup.rs), #318): a release build of `host/macos-rust`
+for Apple silicon in `Contents/Resources/rust-host/openvoice-host`, about
+7 MB. The Python host stays the default, and the way back; the app starts
+the Rust host only when Settings asks for it.
+
 For a development build with the host: `OPENVOICE_WITH_HOST=1
 ./scripts/build-app.sh`; with the runtime too: `OPENVOICE_WITH_RUNTIME=1`.
+Either also bundles the Rust host; `OPENVOICE_WITH_RUST_HOST=0` leaves it
+out, and `OPENVOICE_WITH_RUST_HOST=1` bundles only it. Such a build always
+runs the Rust host, with no choice in Settings and no Python to fall back
+to. It has no model servers or Mac actions either, since both run on the
+bundled Python: start the models yourself, or point the stages at other
+servers in the Model tab.
 
 A release is signed with `OPENVOICE_SIGN_IDENTITY` (below), ad hoc without
 one. With a Developer ID and `OPENVOICE_NOTARY_PROFILE`, a `notarytool`

@@ -44,6 +44,18 @@ jobs:
       - name: Tests
         run: swift test
 
+      # The app bundles the Rust host beside the Python one (#318).
+      - name: Set up stable Rust
+        run: |
+          # The runner image has rustup on PATH, outside ~/.cargo/bin; install it only where it is missing.
+          rustup=$(command -v rustup || true)
+          if [ -z "$rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            rustup="$HOME/.cargo/bin/rustup"
+          fi
+          "$rustup" toolchain install stable --profile minimal --no-self-update
+
       - name: Version
         id: version
         run: |

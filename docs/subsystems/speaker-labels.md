@@ -1,6 +1,6 @@
 # Speaker Labels
 
-Status: Meetings milestone. An early version is on `main` behind Labs (`OPENVOICE_LABS=1`, off by default). Code: `host/sessions/diarizer.py`. API: the speaker fields of `/v1/listen` in [reference.md](../reference.md). Setup: "Labs: speaker labels" in [host/README.md](../../host/README.md).
+Status: Meetings milestone. An early version is on `main` behind Labs (`OPENVOICE_LABS=1`, off by default). Code: `host/sessions/diarizer.py`, and `host/macos-rust/src/diarizer.rs` in the Rust host. API: the speaker fields of `/v1/listen` in [reference.md](../reference.md). Setup: "Labs: speaker labels" in [host/README.md](../../host/README.md).
 
 **Owns:** telling speakers apart in a listening session. **Depends on:** [voice-sessions](voice-sessions.md), which feeds it the session's audio and attaches each label to its utterance.
 

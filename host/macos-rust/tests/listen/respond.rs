@@ -585,6 +585,63 @@ fn a_cough_while_an_action_waits_keeps_it_waiting() {
     done(&mut ws);
 }
 
+// As Python, whose reply tasks run side by side: an answer spoken while
+// another is still being recognised is a reply too, not a new request
+// that waits behind the action.
+#[test]
+fn answers_to_an_action_are_recognised_side_by_side() {
+    let a = Agent::launch(true);
+    let mut ws = a.host.connect("", &[]);
+    let mut input = start();
+    input["vad"]["model"] = json!("level");
+    input["options"] = json!({"mode": "respond", "request_id": "case"});
+    ready(&mut ws, input);
+    // An utterance up to its upload, which is left unanswered.
+    let speak = |ws: &mut Socket, n: u64| {
+        let audio = [(-6000i16).to_le_bytes().repeat(16 * 300), vec![0; 32 * 600]].concat();
+        for part in audio.chunks(64000) {
+            ws.send(Message::binary(part.to_vec())).unwrap();
+        }
+        assert_eq!(event(ws, "speech_start")["utterance"], n);
+        assert_eq!(event(ws, "speech_end")["utterance"], n);
+        request(&a.host.stub, "/v1/audio/transcriptions", 1 << 22).0
+    };
+    let heard = |stream: TcpStream, text: &str| {
+        reply(
+            stream,
+            200,
+            &json!({"text": text, "language": "en"}).to_string(),
+        )
+    };
+    heard(speak(&mut ws, 1), "Ring Sam.");
+    assert_eq!(event(&mut ws, "transcript")["raw"], "Ring Sam.");
+    let (chat, _) = a.chat();
+    reply(
+        chat,
+        200,
+        &streamed(&[], Some(("ring", r#"{"who":"Sam"}"#)), "tool_calls"),
+    );
+    assert_eq!(event(&mut ws, "confirm")["utterance"], 1);
+    let cough = speak(&mut ws, 2);
+    // Still recognising the cough: the yes is uploaded all the same.
+    let yes = speak(&mut ws, 3);
+    heard(yes, "Yes.");
+    assert_eq!(
+        event(&mut ws, "transcript"),
+        json!({"type": "transcript", "utterance": 3, "raw": "Yes.", "answer": "yes"})
+    );
+    assert_eq!(event(&mut ws, "tool")["name"], "ring");
+    heard(cough, "Cough.");
+    let (chat, _) = a.chat();
+    reply(chat, 200, &streamed(&["Ringing Sam."], None, "stop"));
+    event(&mut ws, "delta");
+    let value = event(&mut ws, "final");
+    assert_eq!(value["utterance"], 1);
+    assert_eq!(value["result"]["tool_calls"][0]["approved"], true);
+    stop(&mut ws);
+    done(&mut ws);
+}
+
 /// As Python's `room`: the answer's `max_tokens` is capped at the context
 /// the model's server reports. A lookup that fails is tried again; one
 /// that works is kept.

@@ -524,7 +524,7 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         partial_from: 0,
         history: config.options.history.clone(),
         asking: None,
-        reply: None,
+        replies: Vec::new(),
         terms: Arc::default(),
         learning: Learning::default(),
     };
@@ -573,11 +573,19 @@ struct Reply<'a> {
     request: Request<'a>,
 }
 
-async fn reply_done(slot: &mut Option<Reply<'_>>) -> Option<String> {
-    match slot {
-        Some(reply) => (&mut reply.request).await,
-        None => std::future::pending().await,
-    }
+/// The first spoken answer recognised, taken from `replies`, and what was
+/// heard. Pends forever while none is done, so a select can always include
+/// it.
+async fn reply_done<'a>(replies: &mut Vec<Reply<'a>>) -> (Reply<'a>, Option<String>) {
+    std::future::poll_fn(|cx| {
+        for i in 0..replies.len() {
+            if let std::task::Poll::Ready(heard) = replies[i].request.as_mut().poll(cx) {
+                return std::task::Poll::Ready((replies.remove(i), heard));
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await
 }
 
 async fn next_event(
@@ -612,7 +620,9 @@ pub(crate) struct Session<'a> {
     history: Vec<Turn>,
     /// The action this session was last asked to confirm.
     asking: Option<String>,
-    reply: Option<Reply<'a>>,
+    /// Spoken answers to a waiting action, each recognised on its own, as
+    /// Python's reply tasks.
+    replies: Vec<Reply<'a>>,
     /// Python's `session_terms`: spelling hints from the user's notes,
     /// for the recognizer's next utterances, and the lookups that find
     /// them, ended with the session.
@@ -704,17 +714,19 @@ impl<'a> Session<'a> {
                 self.partial = None;
                 self.deliver(n, text, config).await
             }
-            heard = reply_done(&mut self.reply) => self.answered(heard, config).await,
+            (reply, heard) = reply_done(&mut self.replies) => self.answered(reply, heard, config).await,
         }
     }
 
     /// A spoken answer to the waiting action: a yes or no answers it;
     /// anything else declines it and is processed as a new request. Nothing
     /// recognised (a cough) leaves the action waiting.
-    async fn answered(&mut self, heard: Option<String>, config: &Start) -> Result<()> {
-        let Some(Reply { n, pcm, id, .. }) = self.reply.take() else {
-            return Ok(());
-        };
+    async fn answered(
+        &mut self,
+        Reply { n, pcm, id, .. }: Reply<'_>,
+        heard: Option<String>,
+        config: &Start,
+    ) -> Result<()> {
         // As Python, which reads the answer as a transcription: without
         // coughs, then with the shortcuts.
         let heard = noise::without_noise(&heard.unwrap_or_default());
@@ -817,10 +829,7 @@ impl<'a> Session<'a> {
                     // Cancel a partial still running: none may follow speech_end.
                     self.partial = None;
                     let kind = if let Some(audio) = pcm {
-                        let asked = self
-                            .asking
-                            .clone()
-                            .filter(|id| respond::waiting(id) && self.reply.is_none());
+                        let asked = self.asking.clone().filter(|id| respond::waiting(id));
                         if let (Some(id), Some(worker)) = (asked, self.worker) {
                             // The action asked about now, not whichever waits
                             // once the reply is recognised.
@@ -829,7 +838,7 @@ impl<'a> Session<'a> {
                             // As Python, with the dictionary's terms.
                             let prompt = config.options.dictionary.prompt();
                             let heard = audio.clone();
-                            self.reply = Some(Reply {
+                            self.replies.push(Reply {
                                 n,
                                 pcm: audio,
                                 id,
@@ -890,12 +899,14 @@ impl<'a> Session<'a> {
                         return Err(BAD);
                     }
                     (n, e) = next_event(&mut events) => self.forward(n, e).await?,
-                    heard = reply_done(&mut self.reply) => self.answered(heard, config).await?,
+                    (reply, heard) = reply_done(&mut self.replies) => self.answered(reply, heard, config).await?,
                     result = &mut request => break result,
                 }
                 continue;
             }
-            let reading = self.pending.len() < QUEUED;
+            // Spoken answers being recognised count too, so their audio
+            // stays bounded; Python's reply tasks are not counted.
+            let reading = self.pending.len() + self.replies.len() < QUEUED;
             tokio::select! {
                 incoming = receive(self.ws), if reading => self.input(incoming?,config).await?,
                 (n, text) = partial_done(&mut self.partial) => {
@@ -903,7 +914,7 @@ impl<'a> Session<'a> {
                     self.deliver(n, text, config).await?;
                 }
                 (n, e) = next_event(&mut events) => self.forward(n, e).await?,
-                heard = reply_done(&mut self.reply) => self.answered(heard, config).await?,
+                (reply, heard) = reply_done(&mut self.replies) => self.answered(reply, heard, config).await?,
                 result = &mut request => break result,
             }
         };

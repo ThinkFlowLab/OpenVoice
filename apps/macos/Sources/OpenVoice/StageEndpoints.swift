@@ -127,6 +127,10 @@ final class StageEndpoints: ObservableObject {
         return !trimmed.isEmpty && exactID == Data(model.utf8) ? model : trimmed
     }
 
+    nonisolated static func validKey(_ key: String) -> Bool {
+        key.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
     /// Saves `stage`'s server; the host restarts with it. A server off this
     /// Mac needs `consent`. An empty key removes the stored one.
     func set(_ stage: Stage, url: String, model: String, key: String, consent: Bool, exactModelID: Data? = nil) -> String? {
@@ -137,6 +141,7 @@ final class StageEndpoints: ObservableObject {
                       "请输入有效的 HTTP 或 HTTPS 基础 URL。远程服务器使用 API 密钥时必须使用 HTTPS。")
         }
         guard !model.isEmpty else { return tr("Enter the model's name, as the server lists it.", "请输入服务器上的模型名称。") }
+        guard Self.validKey(key) else { return tr("Check the API key format.", "请检查 API 密钥的格式。") }
         guard server.local || consent else {
             return tr("Tick the box to agree to send this to \(server.host).", "请勾选同意发送到 \(server.host)。")
         }

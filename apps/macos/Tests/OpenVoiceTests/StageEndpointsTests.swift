@@ -46,6 +46,14 @@ struct StageEndpointsTests {
         #expect(StageEndpoints.baseURL(url)?.absoluteString == "http://192.168.1.20:8000")
     }
 
+    @Test func savedKeysUseTheDiscoveryFormat() {
+        #expect(StageEndpoints.validKey(""))
+        #expect(StageEndpoints.validKey("fixture-key_+/="))
+        #expect(!StageEndpoints.validKey("fixture key"))
+        #expect(!StageEndpoints.validKey("fixture\nkey"))
+        #expect(!StageEndpoints.validKey("fixture-密钥"))
+    }
+
     @Test func equivalentEditsKeepTheDraftKeyAndConsent() {
         let saved = StageEndpoint(url: "https://api.example.com/team", model: "text", consentedHost: "api.example.com")
         var draft = EndpointDraft(saved: saved, key: "test-key")

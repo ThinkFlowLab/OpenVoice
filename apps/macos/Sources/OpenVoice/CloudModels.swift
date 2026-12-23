@@ -29,7 +29,7 @@ enum CloudModels {
     static func discover(url: String, key: String, stage: Stage = .llm,
                          session: URLSession = CloudModels.session) async throws(Failure) -> Catalog {
         guard let base = StageEndpoints.baseURL(url, hasKey: !key.isEmpty) else { throw .invalidURL }
-        guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw .invalidKey }
+        guard StageEndpoints.validKey(key) else { throw .invalidKey }
         let generic = await listResult(base, path: modelsPath, key: key, session: session)
         if case .failure(.cancelled) = generic { throw .cancelled }
         guard !Task.isCancelled else { throw .cancelled }

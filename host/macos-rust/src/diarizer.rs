@@ -9,6 +9,7 @@
 // about when the end-of-sentence pause is over; a sentence waits for it at
 // most WAIT. Speakers are S1..S8 in order of appearance. Labels are advisory
 // and never authorise anything.
+use crate::listen::INTERNAL;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -37,6 +38,11 @@ const ALSO_SHARE: f64 = 0.15;
 // session limit.
 const JOBS: usize = 4;
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+// At most 30 s of a session's audio waits for its diarizer. Unlike Python,
+// whose queue has no bound: past it the session goes on without labels.
+// Audio is never dropped mid-stream, since a label's span assumes every
+// byte before it was heard.
+const MAX_QUEUED: usize = 30 * 32000;
 
 enum Source {
     Library {
@@ -44,10 +50,19 @@ enum Source {
         model: PathBuf,
     },
     /// Tests: each 32 ms is one voice, its first sample's sign: positive
-    /// for S1, negative for S2, zero for silence. `stuck` never answers.
-    Fake {
-        stuck: bool,
-    },
+    /// for S1, negative for S2, zero for silence.
+    Fake(Fake),
+    /// Tests: the library cannot be opened.
+    Broken,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fake {
+    Quick,
+    /// Never answers.
+    Stuck,
+    /// Takes 0.2 s for each piece of audio.
+    Slow,
 }
 
 static SOURCE: OnceLock<Option<Source>> = OnceLock::new();
@@ -62,8 +77,10 @@ pub fn configure() {
             .filter(|p| p.is_file())
     };
     let source = match std::env::var("OPENVOICE_EXPERIMENTAL_SPEAKERS").as_deref() {
-        Ok("fake") => Some(Source::Fake { stuck: false }),
-        Ok("stuck") => Some(Source::Fake { stuck: true }),
+        Ok("fake") => Some(Source::Fake(Fake::Quick)),
+        Ok("stuck") => Some(Source::Fake(Fake::Stuck)),
+        Ok("slow") => Some(Source::Fake(Fake::Slow)),
+        Ok("broken") => Some(Source::Broken),
         _ => file("OPENVOICE_DIAR_LIB")
             .zip(file("OPENVOICE_DIAR_MODEL"))
             .map(|(lib, model)| Source::Library { lib, model }),
@@ -315,28 +332,38 @@ impl Drop for Slot {
 /// single-threaded by contract. It closes when the session drops this.
 pub struct Labeller {
     jobs: mpsc::Sender<Job>,
-    dead: Arc<AtomicBool>,
+    state: Arc<State>,
+}
+
+/// Shared by a session and its diarizer thread.
+#[derive(Default)]
+struct State {
+    /// The thread has stopped, or the session gave up on it.
+    dead: AtomicBool,
+    /// Bytes of audio sent and not yet heard.
+    queued: AtomicUsize,
 }
 
 impl Labeller {
     /// Python's speaker_factory. `Err`: the session's error code.
     pub async fn open() -> Result<Self, &'static str> {
         let (jobs, receive) = mpsc::channel();
-        let dead = Arc::new(AtomicBool::new(false));
-        let flag = dead.clone();
+        let state = Arc::new(State::default());
+        let shared = state.clone();
         match SOURCE.get().and_then(Option::as_ref) {
             None => return Err("unsupported_option"),
-            Some(Source::Fake { stuck }) => {
-                let stuck = *stuck;
+            Some(Source::Broken) => return Err(INTERNAL),
+            Some(Source::Fake(fake)) => {
+                let fake = *fake;
                 std::thread::spawn(move || {
                     run(
                         Backend::Fake {
-                            stuck,
+                            fake,
                             voices: Vec::new(),
                             tail: Vec::new(),
                         },
                         receive,
-                        flag,
+                        shared,
                     )
                 });
             }
@@ -356,34 +383,41 @@ impl Labeller {
                     })
                 })
                 .await
-                .map_err(|_| "internal")?;
+                .map_err(|_| INTERNAL)?;
                 let backend = opened.map_err(|e| {
                     eprintln!("Speaker labels unavailable: {e}");
                     // As Python, which reads a ValueError as an invalid request.
                     if e == MISMATCH {
                         "bad_request"
                     } else {
-                        "internal"
+                        INTERNAL
                     }
                 })?;
-                std::thread::spawn(move || run(backend, receive, flag));
+                std::thread::spawn(move || run(backend, receive, shared));
             }
         }
-        Ok(Self { jobs, dead })
+        Ok(Self { jobs, state })
     }
 
-    /// Every piece of the session's audio, silence included.
+    /// Every piece of the session's audio, silence included. Past
+    /// MAX_QUEUED waiting, the labeller stops for the rest of the session.
     pub fn feed(&self, pcm: &[u8]) {
         // Nobody reads the queue once the thread has died.
-        if !self.dead.load(Ordering::Acquire) {
-            let _ = self.jobs.send(Job::Audio(pcm.to_vec()));
+        if self.state.dead.load(Ordering::Acquire) {
+            return;
         }
+        let queued = self.state.queued.fetch_add(pcm.len(), Ordering::AcqRel) + pcm.len();
+        if queued > MAX_QUEUED {
+            self.state.dead.store(true, Ordering::Release);
+            return;
+        }
+        let _ = self.jobs.send(Job::Audio(pcm.to_vec()));
     }
 
     /// Labels the sentence spoken over `span` (session seconds), while it is
     /// transcribed. `None` when the labeller has stopped or is busy.
     pub fn label(&self, span: (f64, f64)) -> Option<Pending> {
-        if self.dead.load(Ordering::Acquire) {
+        if self.state.dead.load(Ordering::Acquire) {
             return None;
         }
         let slot = Slot::take()?;
@@ -443,7 +477,7 @@ enum Backend {
         stream: Opened,
     },
     Fake {
-        stuck: bool,
+        fake: Fake,
         voices: Vec<i16>,
         tail: Vec<u8>,
     },
@@ -464,7 +498,10 @@ impl Backend {
                     (model.push)(stream.0, samples.as_ptr(), samples.len(), 16000)
                 })
             }
-            Backend::Fake { voices, tail, .. } => {
+            Backend::Fake { fake, voices, tail } => {
+                if *fake == Fake::Slow {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
                 tail.extend_from_slice(pcm);
                 let whole = tail.len() / 1024 * 1024;
                 voices.extend(
@@ -485,7 +522,9 @@ impl Backend {
             Backend::Library { model, stream } => {
                 (unsafe { (model.frames)(stream.0) }) as f64 * model.seconds_per_frame
             }
-            Backend::Fake { stuck: true, .. } => 0.0,
+            Backend::Fake {
+                fake: Fake::Stuck, ..
+            } => 0.0,
             Backend::Fake { voices, .. } => voices.len() as f64 * 0.032,
         }
     }
@@ -521,15 +560,28 @@ impl Drop for Backend {
 /// Python's `DiarSession._run`: audio in, labels out once the stream has
 /// labelled a sentence's end or it has waited WAIT. A library error stops
 /// it; the session's sentences then go without labels.
-fn run(mut backend: Backend, jobs: mpsc::Receiver<Job>, dead: Arc<AtomicBool>) {
+fn run(mut backend: Backend, jobs: mpsc::Receiver<Job>, state: Arc<State>) {
     // (span, asked, where the label goes, its slot)
     type Waiting = ((f64, f64), Instant, oneshot::Sender<Option<Value>>, Slot);
     let mut pending: Vec<Waiting> = Vec::new();
-    let stuck = matches!(backend, Backend::Fake { stuck: true, .. });
+    let stuck = matches!(
+        backend,
+        Backend::Fake {
+            fake: Fake::Stuck,
+            ..
+        }
+    );
     let result = (|| -> Result<(), String> {
         loop {
+            // The session gave up on it (too much audio waiting).
+            if state.dead.load(Ordering::Acquire) {
+                return Ok(());
+            }
             match jobs.recv_timeout(Duration::from_millis(50)) {
-                Ok(Job::Audio(pcm)) => backend.push(&pcm)?,
+                Ok(Job::Audio(pcm)) => {
+                    backend.push(&pcm)?;
+                    state.queued.fetch_sub(pcm.len(), Ordering::AcqRel);
+                }
                 Ok(Job::Label {
                     span,
                     asked,
@@ -565,7 +617,7 @@ fn run(mut backend: Backend, jobs: mpsc::Receiver<Job>, dead: Arc<AtomicBool>) {
         eprintln!("Speaker labels stopped: {e}");
     }
     // Frees the audio queued and every sentence still waiting.
-    dead.store(true, Ordering::Release);
+    state.dead.store(true, Ordering::Release);
     drop(pending);
     while jobs.try_recv().is_ok() {}
 }

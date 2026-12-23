@@ -807,7 +807,12 @@ Each labelled session streams all of its audio into its own diarizer stream,
 on its own thread. A sentence is labelled by its speech's time span, without
 the pause that ended it, and waits for its label at most 1.5 s; a late or
 failed label is left out. Labelling jobs across sessions are capped at the
-session limit. In respond mode the model sees `[Speaker S1] ...` and its own
+session limit. A spoken yes or no to an action acts as soon as it is
+recognised; only its transcript waits for the label. Unlike Python, whose
+queue has no bound, at most 30 s of a session's audio waits for its
+diarizer: past that the session goes on without labels. A library that
+cannot be opened is a host error (`internal`, retryable, close 1011), as in
+Python. In respond mode the model sees `[Speaker S1] ...` and its own
 earlier replies as `[To S1] ...`; the client gets the deltas and the answer
 without the tag. `tests/fixtures/speakers_parity.py` checks the label a
 sentence gets from the segments, the tag removal and the prompt against

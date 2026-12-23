@@ -145,3 +145,38 @@ fn listen_slow_labeller_still_sends_final() {
     stop(&mut ws);
     done(&mut ws);
 }
+
+/// As Python's ws_fail: a labeller that cannot open is a host error,
+/// retryable, and closes the session with 1011.
+#[test]
+fn a_labeller_that_cannot_open_is_a_host_error() {
+    let host = labelled("1", "broken");
+    let mut ws = host.connect("", &[]);
+    let mut input = start();
+    input["speakers"] = json!(true);
+    ws.send(Message::text(input.to_string())).unwrap();
+    let e = event(&mut ws, "error");
+    assert_eq!(e["error"]["code"], "internal");
+    assert_eq!(e["error"]["retryable"], true);
+    close(&mut ws, 1011);
+}
+
+/// More than 30 s of audio waiting for the diarizer stops labelling for
+/// the rest of the session; the session itself goes on.
+#[test]
+fn a_labeller_that_falls_far_behind_stops() {
+    let host = labelled("1", "slow");
+    let mut ws = open(&host, true);
+    let (_, first) = sentence(&host, &mut ws, 7000);
+    assert_eq!(first["speaker"]["id"], "S1");
+    // 40 s of quiet at once: the test labeller takes 0.2 s for each 2 s.
+    for _ in 0..20 {
+        ws.send(Message::binary(voice(0, 2000))).unwrap();
+    }
+    let (transcript, last) = sentence(&host, &mut ws, 7000);
+    assert!(transcript.get("speaker").is_none());
+    assert!(last.get("speaker").is_none());
+    assert_eq!(last["result"]["raw"], "Hi there.");
+    stop(&mut ws);
+    done(&mut ws);
+}

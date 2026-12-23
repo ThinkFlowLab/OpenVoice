@@ -50,6 +50,7 @@ const PARTIAL_BYTES: usize = 19200;
 const BAD: &str = "bad_request";
 const UNSUPPORTED: &str = "unsupported_option";
 const DISCONNECTED: &str = "disconnected";
+pub(crate) const INTERNAL: &str = "internal";
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone)]
@@ -99,6 +100,14 @@ async fn finish(ws: &mut WebSocket, result: Result<()>) {
     let (value, code) = match result {
         Err(DISCONNECTED) => return,
         Ok(()) => (json!({"type":"done"}), 1000),
+        // As Python's ws_fail: a host error is retryable and closes with
+        // 1011; a rejected request closes with 1008.
+        Err(INTERNAL) => (
+            json!({"type":"error","error":{
+                "code":INTERNAL,"message":"Host error.","retryable":true
+            }}),
+            1011,
+        ),
         Err(reason) => (
             json!({"type":"error","error":{
                 "code":reason,"message":"Listen session rejected.","retryable":reason=="rate_limited"
@@ -546,6 +555,7 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         terms: Arc::default(),
         learning: Learning::default(),
         labeller,
+        answers: VecDeque::new(),
     };
     loop {
         if let Some(item) = session.pending.pop_front() {
@@ -561,6 +571,10 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
                 }
             }
         } else if session.stopped {
+            // A spoken answer still waiting for its label goes before done.
+            while let Some(answer) = session.answers.pop_front() {
+                event(session.ws, answer.await).await?;
+            }
             return Ok(());
         } else {
             session.idle(&config).await?;
@@ -569,7 +583,7 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
 }
 
 type Request<'a> = Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
-/// A recognition, then its speaker's label.
+/// A recognition, and its speaker's label still to come.
 type Heard<'a> = Pin<Box<dyn Future<Output = (Option<String>, Option<Pending>)> + Send + 'a>>;
 
 // One live partial at most: a recognition of the open utterance so far.
@@ -592,7 +606,7 @@ struct Reply<'a> {
     n: usize,
     pcm: Vec<u8>,
     id: String,
-    /// The recognition, then the speaker's label.
+    /// The recognition, and the label it waits for.
     request: Heard<'a>,
 }
 
@@ -611,6 +625,22 @@ async fn reply_done<'a>(
         std::task::Poll::Pending
     })
     .await
+}
+
+/// A yes or no that answered an action, sent once its label is known (or
+/// given up on), as Python's reply sends it after `speaker_fields`.
+type Answer = Pin<Box<dyn Future<Output = Value> + Send>>;
+
+// The oldest answer waiting for its label; pends forever without one.
+async fn answer_done(queue: &mut VecDeque<Answer>) -> Value {
+    match queue.front_mut() {
+        Some(answer) => {
+            let value = answer.await;
+            queue.pop_front();
+            value
+        }
+        None => std::future::pending().await,
+    }
 }
 
 async fn next_event(
@@ -656,6 +686,8 @@ pub(crate) struct Session<'a> {
     learning: Learning,
     /// `speakers: true`: the session's diarizer stream.
     labeller: Option<Labeller>,
+    /// Spoken answers to actions, waiting for their labels.
+    answers: VecDeque<Answer>,
 }
 
 /// The session's term lookups, aborted when it ends.
@@ -743,6 +775,7 @@ impl<'a> Session<'a> {
                 self.deliver(n, text, config).await
             }
             (reply, heard) = reply_done(&mut self.replies) => self.answered(reply, heard, config).await,
+            value = answer_done(&mut self.answers) => event(self.ws, value).await,
         }
     }
 
@@ -773,10 +806,17 @@ impl<'a> Session<'a> {
             Some(yes) => {
                 let mut value = json!({"type":"transcript","utterance":n,"raw":heard,
                                        "answer":if yes {"yes"} else {"no"}});
-                if let Some(label) = &mut label {
-                    labelled(&mut value, label.get().await);
+                match label.take() {
+                    // The session reads on while the label comes.
+                    Some(mut label) => {
+                        self.answers.push_back(Box::pin(async move {
+                            labelled(&mut value, label.get().await);
+                            value
+                        }));
+                        Ok(())
+                    }
+                    None => event(self.ws, value).await,
                 }
-                event(self.ws, value).await
             }
         }
     }
@@ -884,10 +924,6 @@ impl<'a> Session<'a> {
                                             .ok()
                                             .map(|r| r.0)
                                     };
-                                    let mut label = label;
-                                    if let Some(label) = &mut label {
-                                        label.get().await;
-                                    }
                                     (heard, label)
                                 }),
                             });
@@ -952,6 +988,7 @@ impl<'a> Session<'a> {
                     }
                     (n, e) = next_event(&mut events) => self.forward(n, e).await?,
                     (reply, heard) = reply_done(&mut self.replies) => self.answered(reply, heard, config).await?,
+                    value = answer_done(&mut self.answers) => event(self.ws, value).await?,
                     result = &mut request => break result,
                 }
                 continue;
@@ -967,6 +1004,7 @@ impl<'a> Session<'a> {
                 }
                 (n, e) = next_event(&mut events) => self.forward(n, e).await?,
                 (reply, heard) = reply_done(&mut self.replies) => self.answered(reply, heard, config).await?,
+                value = answer_done(&mut self.answers) => event(self.ws, value).await?,
                 result = &mut request => break result,
             }
         };

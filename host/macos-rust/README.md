@@ -223,8 +223,9 @@ Send the following JSON text frame with a configured stub.
 ```
 
 1. Wait for `ready` with a generated ID or the supplied nonblank
-   `options.request_id` (at most 64 characters). Optional `speakers: false`
-   and integer `vad.end_silence_ms` from 200 to 4000 are accepted.
+   `options.request_id` (at most 64 characters). Optional `speakers` (see
+   Speaker labels) and integer `vad.end_silence_ms` from 200 to 4000 are
+   accepted.
    The latter has no effect with VAD off. An omitted mode selects polish
    when configured. Otherwise an omitted mode allows empty start/stop
    only, and sending valid PCM fails with `unsupported_option`. Explicit
@@ -282,8 +283,7 @@ mode. A non-boolean value fails with `bad_request` before `ready`.
 
 Use the same start and configured modes with
 `"vad":{"model":"silero","partials":false}` or `"model":"level"`. An omitted
-model means Silero, as in Python. Speaker labels and unknown tuning keys
-remain unsupported.
+model means Silero, as in Python. Unknown tuning keys remain unsupported.
 Match events by `utterance`. Result IDs currently reuse the session ID.
 No suffix is required.
 
@@ -791,10 +791,40 @@ confirmation is recognized with the dictionary's terms, as Python's.
 `tests/fixtures/notes_parity.py` also checks which utterances are looked up
 and the terms they give.
 
+## Speaker labels (Labs)
+
+As Python's `diarizer.py`, and set up the same way ("Labs: speaker labels"
+in [host/README.md](../README.md)): with `OPENVOICE_LABS=1`,
+`OPENVOICE_DIAR_LIB` (NeMo-Speech.cpp's `libnemo_speech_asr_c`, loaded at
+run time) and `OPENVOICE_DIAR_MODEL` (the Q8 checkpoint, SHA-256 checked
+when the first labelled session opens), capabilities show
+`listen.speakers: true` and `speaker_model`, and a listen session that
+sends `"speakers": true` gets `speaker` on each `transcript` and `final`.
+Otherwise `speakers: true` gets `unsupported_option`, and a value that is
+not a boolean `bad_request`.
+
+Each labelled session streams all of its audio into its own diarizer stream,
+on its own thread. A sentence is labelled by its speech's time span, without
+the pause that ended it, and waits for its label at most 1.5 s; a late or
+failed label is left out. Labelling jobs across sessions are capped at the
+session limit. A spoken yes or no to an action acts as soon as it is
+recognised; only its transcript waits for the label. Unlike Python, whose
+queue has no bound, at most 30 s of a session's audio waits for its
+diarizer: past that the session goes on without labels. A library that
+cannot be opened is a host error (`internal`, retryable, close 1011), as in
+Python. In respond mode the model sees `[Speaker S1] ...` and its own
+earlier replies as `[To S1] ...`; the client gets the deltas and the answer
+without the tag. `tests/fixtures/speakers_parity.py` checks the label a
+sentence gets from the segments, the tag removal and the prompt against
+Python's own functions. With the real library and model, both hosts gave the
+same labels for a three-voice recording, overlaps included; only the order
+of the `speaker` object's keys differs. CI has neither, so the listen tests
+use a test labeller (`OPENVOICE_EXPERIMENTAL_SPEAKERS=fake`).
+
 ## Remaining gaps
 
 Chinese names a dictionary lacks and PDF layout as Python finds them (see
-Notes), speaker labels, speech output (`/v1/speak`), the `instructions`
+Notes), speech output (`/v1/speak`), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,
 `clean_up`), dictate streaming (`?stream=1`), result caching by
 `request_id`, compressed audio and browser CORS support. Jobs persist only

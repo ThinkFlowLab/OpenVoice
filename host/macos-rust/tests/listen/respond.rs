@@ -32,6 +32,11 @@ struct Agent {
 
 impl Agent {
     fn launch(mcp: bool) -> Self {
+        Self::launch_with(mcp, None)
+    }
+
+    /// `labeller`: speaker labels on, with this test labeller.
+    fn launch_with(mcp: bool, labeller: Option<&'static str>) -> Self {
         let llm = TcpListener::bind("127.0.0.1:0").unwrap();
         llm.set_nonblocking(true).unwrap();
         let dir = mcp.then(|| {
@@ -56,6 +61,10 @@ impl Agent {
                 );
             if let Some(dir) = &dir {
                 cmd.env("OPENVOICE_MCP", dir.join("mcp.json"));
+            }
+            if let Some(labeller) = labeller {
+                cmd.env("OPENVOICE_LABS", "1")
+                    .env("OPENVOICE_EXPERIMENTAL_SPEAKERS", labeller);
             }
         });
         Self {
@@ -689,4 +698,140 @@ fn respond_fails_on_a_context_given_as_text() {
         assert_eq!(result["warnings"], json!(["respond_failed"]));
     }
     assert_eq!(a.llm.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+/// As Python: in a labelled session the model sees who spoke and answers
+/// "[To S1] ..."; the client gets the text without the tags.
+#[test]
+fn listen_respond_tells_the_model_who_spoke() {
+    use super::speakers::voice;
+    let a = Agent::launch_with(false, Some("fake"));
+    let mut ws = a.host.connect("", &[]);
+    let mut input = start();
+    input["options"] = json!({"mode": "respond", "request_id": "case"});
+    input["vad"] = json!({"model": "level", "partials": false, "end_silence_ms": 512});
+    input["speakers"] = json!(true);
+    ready(&mut ws, input);
+    let mut last = Value::Null;
+    for (sample, who) in [(7000, "S1"), (-7000, "S2"), (7000, "S1")] {
+        let audio = [voice(0, 320), voice(sample, 1024), voice(0, 640)].concat();
+        for part in audio.chunks(32000) {
+            ws.send(Message::binary(part.to_vec())).unwrap();
+        }
+        event(&mut ws, "speech_start");
+        event(&mut ws, "speech_end");
+        let (stream, _) = request(&a.host.stub, "/v1/audio/transcriptions", 99_999);
+        reply(stream, 200, r#"{"text":"um hi there","language":"en"}"#);
+        assert_eq!(event(&mut ws, "transcript")["speaker"]["id"], who);
+        let (chat, payload) = a.chat();
+        last = payload["messages"].clone();
+        let tag = format!("[To {who}] ");
+        reply(
+            chat,
+            200,
+            &streamed(&[&tag[..4], &tag[4..], "Hi", " there."], None, "stop"),
+        );
+        // The tag is held back while it may still be arriving, then dropped.
+        assert_eq!(event(&mut ws, "delta")["text"], "Hi");
+        assert_eq!(event(&mut ws, "delta")["text"], " there.");
+        let done = event(&mut ws, "final");
+        assert_eq!(done["speaker"]["id"], who);
+        // The client still gets plain text.
+        assert_eq!(done["result"]["raw"], "um hi there");
+        assert_eq!(done["result"]["text"], "Hi there.");
+    }
+    stop(&mut ws);
+    done(&mut ws);
+    assert!(
+        last[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Several people")
+    );
+    let said = |role: &str| -> Vec<Value> {
+        last.as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == role)
+            .map(|m| m["content"].clone())
+            .collect()
+    };
+    assert_eq!(
+        said("user"),
+        [
+            "[Speaker S1] um hi there",
+            "[Speaker S2] um hi there",
+            "[Speaker S1] um hi there"
+        ]
+    );
+    assert_eq!(
+        said("assistant"),
+        ["[To S1] Hi there.", "[To S2] Hi there."]
+    );
+}
+
+/// As Python: a spoken yes approves the action as soon as it is
+/// recognised; only its transcript waits for the speaker's label (here
+/// one that never comes, so it goes without after 1.5 s).
+#[test]
+fn a_spoken_yes_acts_before_its_label() {
+    use super::speakers::voice;
+    let a = Agent::launch_with(true, Some("stuck"));
+    let mut ws = a.host.connect("", &[]);
+    let mut input = start();
+    input["options"] = json!({"mode": "respond", "request_id": "case"});
+    input["vad"] = json!({"model": "level", "partials": false, "end_silence_ms": 512});
+    input["speakers"] = json!(true);
+    ready(&mut ws, input);
+    let say = |ws: &mut Socket, n: u64, text: &str| {
+        let audio = [voice(0, 320), voice(7000, 512), voice(0, 640)].concat();
+        for part in audio.chunks(32000) {
+            ws.send(Message::binary(part.to_vec())).unwrap();
+        }
+        assert_eq!(event(ws, "speech_start")["utterance"], n);
+        assert_eq!(event(ws, "speech_end")["utterance"], n);
+        let (asr, _) = request(&a.host.stub, "/v1/audio/transcriptions", 1 << 22);
+        reply(
+            asr,
+            200,
+            &json!({"text": text, "language": "en"}).to_string(),
+        );
+    };
+    say(&mut ws, 1, "Ring Sam.");
+    // The request's own transcript waits for its label, then goes without.
+    assert!(event(&mut ws, "transcript").get("speaker").is_none());
+    let (chat, _) = a.chat();
+    reply(
+        chat,
+        200,
+        &streamed(&[], Some(("ring", r#"{"who":"Sam"}"#)), "tool_calls"),
+    );
+    assert_eq!(event(&mut ws, "confirm")["utterance"], 1);
+    let began = Instant::now();
+    say(&mut ws, 2, "Yes.");
+    assert_eq!(event(&mut ws, "tool")["name"], "ring");
+    assert!(
+        began.elapsed() < Duration::from_millis(1000),
+        "{:?}",
+        began.elapsed()
+    );
+    let (chat, _) = a.chat();
+    reply(chat, 200, &streamed(&["Ringing Sam."], None, "stop"));
+    // The yes goes out once its label is given up on, here after the
+    // answer: Python's reply task sends it in the same way.
+    let yes = json!({"type": "transcript", "utterance": 2, "raw": "Yes.", "answer": "yes"});
+    let (mut answered, mut last) = (false, None);
+    while !answered || last.is_none() {
+        let Message::Text(data) = ws.read().unwrap() else {
+            panic!("expected JSON text")
+        };
+        let value: Value = serde_json::from_str(&data).unwrap();
+        answered |= value == yes;
+        if value["type"] == "final" {
+            last = Some(value);
+        }
+    }
+    assert_eq!(last.unwrap()["result"]["tool_calls"][0]["approved"], true);
+    stop(&mut ws);
+    done(&mut ws);
 }

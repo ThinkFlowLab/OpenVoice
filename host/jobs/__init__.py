@@ -87,7 +87,11 @@ class Jobs:
             (self.folder / job["id"] / "audio.pcm").unlink(missing_ok=True)
 
     def delete(self, jid):
-        shutil.rmtree(self.folder / jid, ignore_errors=True)
+        """Removes the job's folder; a folder already gone is success, a removal failure raises."""
+        try:
+            shutil.rmtree(self.folder / jid)
+        except FileNotFoundError:
+            pass
 
     @staticmethod
     def view(job):

@@ -233,7 +233,7 @@ For recordings longer than `max_audio_seconds`, when the host runs with `OPENVOI
 
 - **`POST /v1/jobs`:** multipart, as `/v1/dictate`: `audio` (up to `capabilities.jobs.max_seconds`) and `options` with `mode` `transcribe`, `polish` or `translate` (`400 unsupported_option` otherwise). Returns `202` and the job.
 - **`GET /v1/jobs`:** `{"jobs": [Job]}`, oldest first. **`GET /v1/jobs/{id}`:** the job.
-- **`POST /v1/jobs/{id}/cancel`:** stops it where it is; the text so far is kept. **`DELETE /v1/jobs/{id}`:** stops it and deletes it, `204`.
+- **`POST /v1/jobs/{id}/cancel`:** stops it where it is; the text so far is kept. **`DELETE /v1/jobs/{id}`:** stops it and deletes it, `204`. If the folder cannot be removed (its permissions went read-only, say), `500 internal` and the folder stays; once it can be removed, the same request deletes it (`204`).
 - **`POST /v1/jobs/{id}/retry`:** queues a `failed` job again, `202`; it resumes at its first piece not done. A failed job keeps its recording for this. `409 not_failed` for a job in any other state.
 
 A job: `{"id", "status": "queued" | "running" | "done" | "failed" | "cancelled", "created", "mode", "progress": {"done_ms", "total_ms"}, "raw", "text", "error"}`. `raw` and `text` hold the pieces done so far, joined; `error` says why a job failed.

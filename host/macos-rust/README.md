@@ -705,6 +705,12 @@ call the model writes as text, and `tidy` on the answer. A cut-off answer
   waits up to 60 s for `POST /v1/confirm`, a listen session's
   `{"type":"confirm"}` message or a spoken yes or no. A request that cannot
   ask (`/v1/dictate`, `/v1/respond` without `?stream=1`) declines it.
+- While an action waits, every utterance is a reply, recognised alongside
+  any others still being recognised, as Python's reply tasks: a yes or no
+  answers it, nothing recognised (a cough) leaves it waiting, and anything
+  else declines it and becomes a new request. Replies being recognised
+  count toward the four utterances a session holds before it pauses
+  reading; Python doesn't count them.
 - A listen session keeps the conversation (the last 20 turns), sends
   `delta`, `tool` and `confirm` events with the utterance's number, and
   answers `{"type":"reset"}` with `{"type":"reset"}` after the utterances

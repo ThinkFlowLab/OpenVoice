@@ -46,6 +46,8 @@ The host trusts its settings: whoever starts it decides where each stage goes. C
 
 The macOS app does this in its Model tab: each stage's dropdown offers the built-in model, the models Ollama or LM Studio serve on this Mac (found at `127.0.0.1:11434` and `:1234`; on this Mac, so no consent), and "Another server…". A server off this Mac is used only after the user ticks what that stage sends and where. A different server asks again.
 
+The text model and translation rows open their server settings in place, under the row: the base URL (a pasted `/v1` is removed), an API key if the server needs one, and the model. Once the address and the key are entered, the app asks that server for `GET /v1/models`, with the draft key, and lists the models to pick from; a model ID can still be typed, for a server that lists none or lists models that don't answer chat requests. Changing the address or the key drops what was listed, and an answer that arrives late is ignored. The key typed for one address is never sent to another. Listing sends no content and runs no inference.
+
 The macOS editor accepts a base URL such as `https://openrouter.ai/api` or `https://openrouter.ai/api/v1/` and saves it as `https://openrouter.ai/api`. Editing the scheme, host, port or base path clears the draft key and consent. Cancel discards the draft.
 
 Translation the user kept on this Mac stays on the local text model when only the text model moves. Without the local text model:

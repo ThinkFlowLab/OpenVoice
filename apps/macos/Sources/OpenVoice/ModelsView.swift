@@ -15,6 +15,7 @@ struct ModelsView: View {
     /// Each downloaded model's size, measured off the main thread.
     @State private var sizes: [URL: Int64] = [:]
     @State private var freed: String?
+    /// The stage whose server is being edited: in place under its row, or in a sheet for speech.
     @State private var editing: Stage?
     /// Models Ollama or LM Studio serve on this Mac, checked while the tab is open.
     @State private var localModels: [LocalServers.Model] = []
@@ -24,7 +25,7 @@ struct ModelsView: View {
         case speech(SpeechModel, fast: Bool)
         case builtIn
         case server(url: String, model: String)
-        /// Opens the sheet to name a server.
+        /// Edits a server: under the row, or in a sheet for speech.
         case another
     }
 
@@ -170,7 +171,7 @@ struct ModelsView: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
-        .sheet(item: $editing) { EndpointSheet(stage: $0) }
+        .sheet(item: Binding(get: { editing == .asr ? .asr : nil }, set: { editing = $0 })) { EndpointSheet(stage: $0) }
     }
 
     /// A stage's dropdown: `options` first, then the server it is sent to (if
@@ -192,6 +193,7 @@ struct ModelsView: View {
             .disabled(stage == .asr && (supervisor.sessionRunning || supervisor.states[.asr] == .downloading))
             if let service, saved == nil { state(of: service) }
         }
+        if stage != .asr, editing == stage { InlineEndpointEditor(stage: stage) { editing = nil } }
         if let service, saved == nil { progress(of: service) }
     }
 
@@ -228,7 +230,7 @@ struct ModelsView: View {
             settings.speechSpeed = fast ? .fast : .accurate
             settings.speechModel = model
         case .server(let url, let model):
-            // Only servers on this Mac are offered here; one elsewhere goes through the sheet's consent.
+            // Only servers on this Mac are offered here; one elsewhere goes through the editor's consent.
             _ = endpoints.set(stage, url: url, model: model, key: "", consent: false)
         }
     }
@@ -380,8 +382,8 @@ struct ModelsView: View {
     }
 }
 
-/// Where one stage runs: this Mac, or a server the user names, with its
-/// model, an API key if it needs one, and the user's consent to send there.
+/// Where speech recognition runs: this Mac, or a server the user names, with
+/// its model, an API key if it needs one, and the user's consent to send there.
 private struct EndpointSheet: View {
     let stage: Stage
     @Environment(\.dismiss) private var dismiss

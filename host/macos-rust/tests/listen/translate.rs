@@ -417,6 +417,7 @@ fn translation_response_matrix_for_dictation_listen_and_typed_text() {
     let translated = "Envoyez le rapport à sam@example.test.";
     let options = json!({"mode":"translate","request_id":"case","output_language":"fr",
         "replacements":[{"say":"my email","write":"sam@example.test"}]});
+    let mut case = 0;
     for (status, response, expected) in [
         (200, completion(translated, "stop"), Some(translated)),
         (200, completion("Envoyez le rapport", "length"), None),
@@ -441,6 +442,10 @@ fn translation_response_matrix_for_dictation_listen_and_typed_text() {
             let (client, ws) = match entrypoint {
                 "dictate" => {
                     let addr = t.host.addr;
+                    // An id of its own: a result is kept under its id.
+                    case += 1;
+                    let mut options = options.clone();
+                    options["request_id"] = json!(format!("case {case}"));
                     let body = dictate::form(
                         Some(&dictate::wav(&[1; 640], 1)),
                         Some(&options.to_string()),

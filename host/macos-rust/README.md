@@ -654,6 +654,12 @@ mode (polish) fails with `400 unsupported_option`.
 - ASR HTTP 503, disconnects, incomplete bodies and timeouts give `503
   backend_unavailable`. Other ASR failures give `502 asr_failed`. Both are
   retryable.
+- As in Python, a result is kept for 10 minutes under the `request_id` the
+  client sent, for at most 1,000 ids (the oldest goes first). A retry with
+  that id gets the kept result without a second recognition, whatever audio
+  and options it carries, and a request that arrives while the first is at
+  work waits for it. A failure is not kept. Unlike Python, a request without
+  an id is not kept: the id this host makes up for it cannot come again.
 - Four requests can run at once, separately from listening sessions. A
   fifth gets `429 rate_limited` with `Retry-After: 1`. Other methods get
   `405`. Access checks are the same as for every route.
@@ -877,8 +883,7 @@ use a test labeller (`OPENVOICE_EXPERIMENTAL_SPEAKERS=fake`).
 Chinese names a dictionary lacks and PDF layout as Python finds them (see
 Notes), speech output (`/v1/speak`), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,
-`clean_up`), dictate streaming (`?stream=1`), result caching by
-`request_id` and browser CORS support. Jobs persist only
+`clean_up`), dictate streaming (`?stream=1`) and browser CORS support. Jobs persist only
 their own folder. Unsupported requests have no success stubs. Passing these
 focused checks and the [shared black-box suite](../../tests/contract/README.md)
 establishes neither parity nor architecture acceptance.

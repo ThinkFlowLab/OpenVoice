@@ -1112,6 +1112,7 @@ fn mixed_language_polish_preserves_raw_on_http_and_listen() {
     let options = json!({"mode":"polish","request_id":"case","dictionary":dictionary,
         "replacements":[{"say":"API","write":"API-v2"}]});
     let good = "我们 350 元的 OpenVoice API 预算够吗？";
+    let mut case = 0;
     for (status, body, expected) in [
         (
             200,
@@ -1153,6 +1154,10 @@ fn mixed_language_polish_preserves_raw_on_http_and_listen() {
                 (None, Some(send_audio(ws, &[vec![3; 640]])))
             } else {
                 let addr = p.host.addr;
+                // An id of its own: a result is kept under its id.
+                case += 1;
+                let mut options = options.clone();
+                options["request_id"] = json!(format!("case {case}"));
                 let body = dictate::form(
                     Some(&dictate::wav(&[3; 640], 1)),
                     Some(&options.to_string()),

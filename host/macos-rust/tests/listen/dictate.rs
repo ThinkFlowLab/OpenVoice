@@ -331,6 +331,88 @@ fn a_fifth_concurrent_request_is_rate_limited() {
     }
 }
 
+// As Python: a retry with the same request_id within 10 minutes gets the
+// kept result, not a second recognition.
+#[test]
+fn a_retry_with_the_same_request_id_gets_the_kept_result() {
+    let host = Host::launch(false, true);
+    let (addr, pcm) = (host.addr, speech(100));
+    let dictate = |id: Option<&str>, audio: &[u8]| {
+        let options = match id {
+            Some(id) => format!(r#"{{"mode":"transcribe","request_id":"{id}"}}"#),
+            None => r#"{"mode":"transcribe"}"#.to_owned(),
+        };
+        let body = form(Some(audio), Some(&options));
+        std::thread::spawn(move || post(addr, &body))
+    };
+    let heard = |text: &str| json!({"text":text,"language":"en"}).to_string();
+    let clip = wav(&pcm, 1);
+    let client = dictate(Some("abc"), &clip);
+    reply(host.upload(&pcm), 200, &heard("first"));
+    let (status, first) = client.join().unwrap();
+    assert_eq!((status, &first["text"]), (200, &json!("first")));
+    // The same id: the kept result, whatever the retry carries.
+    for audio in [&clip[..], b"", b"not audio"] {
+        assert_eq!(
+            dictate(Some("abc"), audio).join().unwrap(),
+            (200, first.clone())
+        );
+    }
+    assert_eq!(
+        host.stub.accept().unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+    // Another id, and no id, are recognized.
+    for id in [Some("abd"), None, None] {
+        let client = dictate(id, &clip);
+        reply(host.upload(&pcm), 200, &heard("again"));
+        assert_eq!(client.join().unwrap().1["text"], "again");
+    }
+}
+
+// As Python: of two requests at once with one id, the second waits for the
+// first and takes its result. A failure is not kept: the second then runs.
+#[test]
+fn requests_at_once_with_one_request_id_recognize_once() {
+    let host = Host::launch(false, true);
+    let (addr, pcm) = (host.addr, speech(100));
+    let body = form(
+        Some(&wav(&pcm, 1)),
+        Some(r#"{"mode":"transcribe","request_id":"same"}"#),
+    );
+    let send = || {
+        let body = body.clone();
+        std::thread::spawn(move || post(addr, &body))
+    };
+    let heard = r#"{"text":"once","language":"en"}"#;
+    let clients = [send(), send(), send()];
+    let stream = host.upload(&pcm);
+    sleep(Duration::from_millis(300));
+    assert_eq!(
+        host.stub.accept().unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+    reply(stream, 200, heard);
+    let results: Vec<_> = clients.into_iter().map(|c| c.join().unwrap()).collect();
+    assert_eq!(results[0].1["text"], "once");
+    assert!(results.iter().all(|r| *r == results[0]), "{results:?}");
+    // A failed recognition: the one waiting for it runs its own.
+    let body = form(
+        Some(&wav(&pcm, 1)),
+        Some(r#"{"mode":"transcribe","request_id":"fails"}"#),
+    );
+    let send = || {
+        let body = body.clone();
+        std::thread::spawn(move || post(addr, &body))
+    };
+    let clients = [send(), send()];
+    reply(host.upload(&pcm), 500, "{}");
+    reply(host.upload(&pcm), 200, heard);
+    let mut statuses: Vec<_> = clients.into_iter().map(|c| c.join().unwrap().0).collect();
+    statuses.sort();
+    assert_eq!(statuses, [200, 502]);
+}
+
 // --app (#318): the model servers the app starts, each request naming the
 // model the app configured. One stub serves speech and text here.
 #[test]

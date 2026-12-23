@@ -9,6 +9,11 @@ enum CloudModels {
 
     private static let maximumResponseBytes = 4 * 1024 * 1024
 
+    struct Catalog: Sendable, Equatable {
+        let ids: [String]
+        let warning: Failure?
+    }
+
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -22,20 +27,46 @@ enum CloudModels {
     static let speechModelsPath = "/v1/audio/transcriptions/models"
 
     static func discover(url: String, key: String, stage: Stage = .llm,
-                         session: URLSession = CloudModels.session) async throws(Failure) -> [String] {
+                         session: URLSession = CloudModels.session) async throws(Failure) -> Catalog {
         guard let base = StageEndpoints.baseURL(url, hasKey: !key.isEmpty) else { throw .invalidURL }
         guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw .invalidKey }
-        do throws(Failure) {
-            return try await list(base, path: modelsPath, key: key, session: session)
-        } catch {
-            guard stage == .asr, error == .unsupported || error == .emptyList else { throw error }
-            let firstFailure = error
-            do throws(Failure) {
-                return try await list(base, path: speechModelsPath, key: key, session: session)
-            } catch {
-                throw error == .unsupported ? firstFailure : error
+        let generic = await listResult(base, path: modelsPath, key: key, session: session)
+        if case .failure(.cancelled) = generic { throw .cancelled }
+        guard !Task.isCancelled else { throw .cancelled }
+        guard stage == .asr else { return Catalog(ids: try generic.get(), warning: nil) }
+
+        let speech = await listResult(base, path: speechModelsPath, key: key, session: session)
+        if case .failure(.cancelled) = speech { throw .cancelled }
+        guard !Task.isCancelled else { throw .cancelled }
+        var ids: [String] = []
+        var seen: Set<Data> = []
+        var failures: [Failure] = []
+        for result in [generic, speech] {
+            switch result {
+            case .success(let listed):
+                for id in listed where seen.insert(Data(id.utf8)).inserted { ids.append(id) }
+            case .failure(let failure): failures.append(failure)
             }
         }
+        guard !ids.isEmpty else { throw combinedFailure(failures) }
+        let warning = failures.first { $0 != .emptyList && $0 != .unsupported }
+        return Catalog(ids: ids, warning: warning)
+    }
+
+    private static func listResult(_ base: URL, path: String, key: String,
+                                   session: URLSession) async -> Result<[String], Failure> {
+        do throws(Failure) {
+            return .success(try await list(base, path: path, key: key, session: session))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static func combinedFailure(_ failures: [Failure]) -> Failure {
+        if failures.allSatisfy({ $0 == .unsupported }) { return .unsupported }
+        if failures.contains(.authentication) { return .authentication }
+        if let failure = failures.first(where: { $0 != .emptyList && $0 != .unsupported }) { return failure }
+        return .emptyList
     }
 
     private static func list(_ base: URL, path: String, key: String,

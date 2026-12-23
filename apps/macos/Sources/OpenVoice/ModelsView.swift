@@ -23,7 +23,7 @@ struct ModelsView: View {
     private enum Choice: Hashable {
         case speech(SpeechModel, fast: Bool)
         case builtIn
-        case server(url: String, model: String)
+        case server(url: String, model: Data)
         case another
     }
 
@@ -181,8 +181,11 @@ struct ModelsView: View {
         HStack {
             Picker(stage.label, selection: choice(stage)) {
                 options()
-                if let saved, !localModels.contains(.init(url: saved.url, id: saved.model)) {
-                    Text(serverLabel(saved.url, saved.model)).tag(Choice.server(url: saved.url, model: saved.model))
+                if let saved {
+                    let id = Data(saved.model.utf8)
+                    if stage == .asr || !localModels.contains(where: { $0.url == saved.url && Data($0.id.utf8) == id }) {
+                        Text(serverLabel(saved.url, saved.model)).tag(Choice.server(url: saved.url, model: id))
+                    }
                 }
                 Divider()
                 Text(tr("Another server…", "其他服务器…")).tag(Choice.another)
@@ -204,7 +207,7 @@ struct ModelsView: View {
     /// The models Ollama or LM Studio serve on this Mac, as choices.
     @ViewBuilder private func localOptions(_ stage: Stage) -> some View {
         ForEach(localModels, id: \.self) { model in
-            Text(serverLabel(model.url, model.id)).tag(Choice.server(url: model.url, model: model.id))
+            Text(serverLabel(model.url, model.id)).tag(Choice.server(url: model.url, model: Data(model.id.utf8)))
         }
     }
 
@@ -218,7 +221,7 @@ struct ModelsView: View {
     }
 
     private func current(_ stage: Stage) -> Choice {
-        if let saved = endpoints.endpoints[stage] { return .server(url: saved.url, model: saved.model) }
+        if let saved = endpoints.endpoints[stage] { return .server(url: saved.url, model: Data(saved.model.utf8)) }
         if stage == .asr { return .speech(settings.speechModel, fast: settings.speechModel == .qwen && settings.speechSpeed == .fast) }
         return .builtIn
     }
@@ -235,9 +238,10 @@ struct ModelsView: View {
             if endpoints.endpoints[.asr] != nil { endpoints.clear(.asr) }
             settings.speechSpeed = fast ? .fast : .accurate
             settings.speechModel = model
-        case .server(let url, let model):
+        case .server(let url, let id):
             // Only servers on this Mac are offered here; one elsewhere goes through the editor's consent.
-            _ = endpoints.set(stage, url: url, model: model, key: "", consent: false)
+            _ = endpoints.set(stage, url: url, model: String(decoding: id, as: UTF8.self),
+                              key: "", consent: false, exactModelID: id)
         }
     }
 
@@ -449,8 +453,8 @@ private struct StageEndpointEditor: View {
                     Button(tr("Use \(query)", "使用 \(query)")) { select(query, exactID: nil) }
                 }
                 if stage == .asr {
-                    Text(tr("For speech, an empty or unsupported model list tries the audio transcription list.",
-                            "语音模型列表为空或接口不受支持时，会改查音频转写模型列表。"))
+                    Text(tr("Speech recognition merges the general and audio transcription model lists.",
+                            "语音识别会合并通用模型列表和音频转写模型列表。"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text(tr("Listing uses the draft server and key. It does not verify support for POST \(path).",
@@ -488,8 +492,8 @@ private struct StageEndpointEditor: View {
         .task(id: request) {
             guard let request, request == discovery.id, focus == nil, !Task.isCancelled else { return }
             do throws(CloudModels.Failure) {
-                let ids = try await CloudModels.discover(url: url, key: key, stage: stage)
-                discovery.finish(.success(ids), for: request)
+                let catalog = try await CloudModels.discover(url: url, key: key, stage: stage)
+                discovery.finish(.success(catalog), for: request)
             } catch {
                 discovery.finish(.failure(error), for: request)
             }
@@ -518,9 +522,14 @@ private struct StageEndpointEditor: View {
     }
 
     @ViewBuilder private func modelList(loading: Bool) -> some View {
+        if case .success(let catalog)? = discovery.result, let warning = catalog.warning {
+            Text(tr("Some model lists could not be loaded: \(message(for: warning))",
+                    "部分模型列表未能加载：\(message(for: warning))"))
+                .font(.caption).foregroundStyle(.orange)
+        }
         switch discovery.result {
-        case .success(let ids)? where query != nil:
-            let matches = ModelDiscoveryState.matching(ids, search: query ?? "")
+        case .success(let catalog)? where query != nil:
+            let matches = ModelDiscoveryState.matching(catalog.ids, search: query ?? "")
             if matches.isEmpty {
                 Text(tr("No matching models.", "没有匹配的模型。")).font(.caption)
             } else {
@@ -560,7 +569,7 @@ private struct StageEndpointEditor: View {
 /// A request ID belongs to one connection edit or refresh, even if the same URL and key come back later.
 struct ModelDiscoveryState {
     let id = UUID()
-    private(set) var result: Result<[String], CloudModels.Failure>?
+    private(set) var result: Result<CloudModels.Catalog, CloudModels.Failure>?
 
     func request(connectionReady: Bool) -> UUID? {
         connectionReady && result == nil ? id : nil
@@ -570,7 +579,7 @@ struct ModelDiscoveryState {
         stageLocked || query != nil
     }
 
-    mutating func finish(_ result: Result<[String], CloudModels.Failure>, for id: UUID) {
+    mutating func finish(_ result: Result<CloudModels.Catalog, CloudModels.Failure>, for id: UUID) {
         guard self.id == id, !Task.isCancelled else { return }
         self.result = result
     }

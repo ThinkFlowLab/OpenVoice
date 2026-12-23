@@ -18,9 +18,9 @@ struct ModelDiscoveryStateTests {
         var discovery = ModelDiscoveryState()
         #expect(discovery.request(connectionReady: false) == nil)
         #expect(discovery.request(connectionReady: true) == discovery.id)
-        discovery.finish(.success(["first"]), for: discovery.id)
+        discovery.finish(.success(.init(ids: ["first"], warning: nil)), for: discovery.id)
         #expect(discovery.request(connectionReady: true) == nil)
-        #expect(discovery.result == .success(["first"]))
+        #expect(discovery.result == .success(.init(ids: ["first"], warning: nil)))
 
         discovery = ModelDiscoveryState()
         #expect(discovery.request(connectionReady: true) == discovery.id)
@@ -29,8 +29,8 @@ struct ModelDiscoveryStateTests {
     @Test func aConnectionEditOrRefreshRejectsEarlierResults() {
         var discovery = ModelDiscoveryState()
         let original = discovery.id
-        discovery.finish(.success(["original"]), for: original)
-        #expect(discovery.result == .success(["original"]))
+        discovery.finish(.success(.init(ids: ["original"], warning: nil)), for: original)
+        #expect(discovery.result == .success(.init(ids: ["original"], warning: nil)))
 
         discovery = ModelDiscoveryState()
         let edited = discovery.id
@@ -38,21 +38,21 @@ struct ModelDiscoveryStateTests {
         #expect(discovery.result == nil)
 
         discovery = ModelDiscoveryState()
-        discovery.finish(.success(["older"]), for: edited)
+        discovery.finish(.success(.init(ids: ["older"], warning: .authentication)), for: edited)
         discovery.finish(.failure(.network), for: original)
         #expect(discovery.result == nil)
-        discovery.finish(.success(["current"]), for: discovery.id)
-        #expect(discovery.result == .success(["current"]))
+        discovery.finish(.success(.init(ids: ["current"], warning: .network)), for: discovery.id)
+        #expect(discovery.result == .success(.init(ids: ["current"], warning: .network)))
     }
 
     @Test func oneStageCannotChangeTheOtherStagesResults() {
         var text = ModelDiscoveryState()
         var translation = ModelDiscoveryState()
-        text.finish(.success(["text"]), for: text.id)
-        translation.finish(.success(["translation"]), for: translation.id)
+        text.finish(.success(.init(ids: ["text"], warning: nil)), for: text.id)
+        translation.finish(.success(.init(ids: ["translation"], warning: nil)), for: translation.id)
         text = ModelDiscoveryState()
         text.finish(.failure(.network), for: text.id)
-        #expect(translation.result == .success(["translation"]))
+        #expect(translation.result == .success(.init(ids: ["translation"], warning: nil)))
     }
 
     @Test(arguments: [CloudModels.Failure.authentication, .network, .emptyList, .unsupported])
@@ -70,6 +70,8 @@ struct ModelDiscoveryStateTests {
     @Test func searchingAndSavingDistinguishesCanonicallyEquivalentModelIDs() throws {
         let first = " vendor/caf\u{00E9} ", second = " vendor/cafe\u{0301} "
         #expect(first == second)
+        #expect(HostSupervisor.sameEnvironment(["OPENVOICE_ASR_MODEL": first], ["OPENVOICE_ASR_MODEL": first]))
+        #expect(!HostSupervisor.sameEnvironment(["OPENVOICE_ASR_MODEL": first], ["OPENVOICE_ASR_MODEL": second]))
         let ids = ModelDiscoveryState.matching([first, "other", second], search: " VENDOR/ ")
         #expect(ids == [Data(first.utf8), Data(second.utf8)])
         #expect(Set(ids).count == 2)
@@ -97,7 +99,7 @@ struct ModelDiscoveryStateTests {
         let task = Task {
             var discovery = ModelDiscoveryState()
             withUnsafeCurrentTask { $0?.cancel() }
-            discovery.finish(.success(["cancelled"]), for: discovery.id)
+            discovery.finish(.success(.init(ids: ["cancelled"], warning: .network)), for: discovery.id)
             return discovery.result
         }
         #expect(await task.value == nil)

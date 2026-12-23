@@ -68,10 +68,14 @@ Each request names the configured model. As in Python
 ([cloud-provider](../../docs/subsystems/cloud-provider.md)), a stage may use
 any OpenAI-compatible server, on this Mac or off it: the URL is its base,
 without `/v1` and with any trailing slash dropped, and one server may serve
-several stages. `OPENVOICE_<STAGE>_KEY` goes as a bearer token to that stage's
-server and no other (the longest matching base wins; translation on the text
-model's server takes its key), never over plain http off this Mac: that stops
-startup. Unlike Python, a URL with credentials, a query or a fragment, and a
+several stages. `OPENVOICE_<STAGE>_KEY` goes as a bearer token only on that
+stage's requests, including model lists, context lookups, health and warm-up.
+Translation inherits the text key when both `OPENVOICE_MT_URL` and
+`OPENVOICE_MT_KEY` are unset. A model-only override keeps that connection.
+A key-only override uses the text URL. An explicit empty MT key disables
+authorization. An explicit MT URL uses its own optional key even when it equals
+the text URL. Startup rejects keys over plain HTTP off this Mac. Unlike Python,
+a URL with credentials, a query or a fragment, and a
 key with spaces, are refused. Errors never echo a setting's value. Requests
 use TLS (rustls, with the system's certificate trust), no proxy and no
 redirects. `--app` excludes the `--contract-*` flags and the experimental
@@ -83,7 +87,9 @@ seconds for up to 10 minutes while its server is not up yet, and left alone
 once it answers, even with an error. A listen session warms, when it opens,
 the speech model at its speed and the text or translation model its mode
 uses. A stage warmed within 30 seconds is not warmed again, and only servers
-on this Mac are warmed. `OPENVOICE_WARM_UP=0` turns warming off; the
+on this Mac are warmed. Translation gets its own health probe and local
+warm-up when its URL, model or key differs from the text route.
+`OPENVOICE_WARM_UP=0` turns warming off; the
 `--contract-*` stubs are never warmed.
 
 As in Python, `speed: "fast"` selects the fast speech model, live partials

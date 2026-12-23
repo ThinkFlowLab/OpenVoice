@@ -476,7 +476,7 @@ private struct StageEndpointEditor: View {
                                           exactModelID: stage == .asr ? nil : exactModelID)
                     if error == nil { dismiss() }
                 }
-                .disabled(saveDisabled || !(query ?? "").isEmpty)
+                .disabled(ModelDiscoveryState.saveDisabled(stageLocked: saveDisabled, query: query))
             }
         }
         .onChange(of: draft.consent) { error = nil }
@@ -559,6 +559,10 @@ struct ModelDiscoveryState {
     private(set) var result: Result<[String], CloudModels.Failure>?
 
     var pendingRequest: UUID? { result == nil ? id : nil }
+
+    static func saveDisabled(stageLocked: Bool, query: String?) -> Bool {
+        stageLocked || query != nil
+    }
 
     mutating func finish(_ result: Result<[String], CloudModels.Failure>, for id: UUID) {
         guard self.id == id, !Task.isCancelled else { return }

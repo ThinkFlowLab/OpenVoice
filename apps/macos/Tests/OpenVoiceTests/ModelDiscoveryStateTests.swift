@@ -3,6 +3,17 @@ import Testing
 @testable import OpenVoice
 
 struct ModelDiscoveryStateTests {
+    @Test func browsingOrSearchingDisablesSave() {
+        #expect(ModelDiscoveryState.saveDisabled(stageLocked: false, query: ""))
+        #expect(ModelDiscoveryState.saveDisabled(stageLocked: false, query: "gpt"))
+    }
+
+    @Test func closingThePickerRestoresSaveUnlessTheStageIsLocked() {
+        // Selection and Hide list both clear query in StageEndpointEditor.
+        #expect(!ModelDiscoveryState.saveDisabled(stageLocked: false, query: nil))
+        #expect(ModelDiscoveryState.saveDisabled(stageLocked: true, query: nil))
+    }
+
     @Test func aNewListNeedsARequestAndACompletedListDoesNot() {
         var discovery = ModelDiscoveryState()
         #expect(discovery.pendingRequest == discovery.id)

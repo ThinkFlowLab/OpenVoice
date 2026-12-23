@@ -444,7 +444,7 @@ final class HostSupervisor: ObservableObject {
         exits[service] = recent
         if service == .host { runningHost = nil }
         guard recent.count < 3 else {
-            // The Rust host is experimental: when it keeps stopping, the Python host takes over (#318).
+            // When the Rust host keeps stopping, the Python host takes over (#318).
             if service == .host, wantedHost == .rust, Self.bundledHost != nil {
                 rustHostFellBack = true
                 exits[service] = []

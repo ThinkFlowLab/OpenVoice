@@ -1,6 +1,15 @@
+// Summarize as the Python host does it (host/sessions/prompts): the text
+// without hesitations, the request, the tidied answer and the guard that
+// keeps it. Checked against the Python functions themselves
+// (tests/fixtures/summary-parity.json).
+mod numbers;
 mod preprocess;
 pub use preprocess::prepare;
 pub(crate) use preprocess::unfill;
+
+use crate::noise::space;
+use regex::Regex;
+use std::sync::LazyLock;
 
 /// The model name sent to the contract runner's stubs; `--app` sends the configured one.
 pub const MODEL: &str = "experimental-summary-stub";
@@ -75,247 +84,54 @@ pub fn request(source: &str, form: Form, limit: u64, model: &str, terms: &str) -
     .to_string()
 }
 
-fn tidy(answer: &str) -> String {
-    let text = answer
-        .split('\n')
-        .map(|s| s.trim_end_matches([' ', '\t']))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let text = text.trim();
-    if let Some((line, body)) = text.split_once('\n') {
-        // Python's intro separator permits whitespace after the colon,
-        // including the CR of a CRLF. Keep the body itself untouched.
-        let lower = line.trim_end().to_ascii_lowercase();
-        let intro = [
-            "当然",
-            "好的",
-            "可以",
-            "没问题",
-            "以下是",
-            "下面是",
-            "sure",
-            "certainly",
-            "of course",
-            "here's",
-            "here is",
-            "here are",
-        ];
-        if intro.iter().any(|prefix| {
-            lower
-                .strip_prefix(prefix)
-                .is_some_and(|s| s.ends_with([':', '：']) && s.chars().count() <= 61)
-        }) {
-            let mut body = body;
-            while let Some((blank, rest)) = body.split_once('\n') {
-                if !blank.trim().is_empty() {
-                    break;
-                }
-                body = rest;
-            }
-            for (open, close) in [('"', '"'), ('“', '”'), ('「', '」')] {
-                if body.chars().count() > 2 && body.starts_with(open) && body.ends_with(close) {
-                    body = body[open.len_utf8()..body.len() - close.len_utf8()].trim();
-                    break;
-                }
-            }
-            if !body.is_empty() {
-                return body.to_owned();
-            }
+static LINE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]+\n").unwrap());
+// Python's INTRO, case-insensitive. Python's re.I also lets "i" match "İ"
+// and "ı", which Unicode's simple case folding does not.
+static INTRO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:当然|好的|可以|没问题|以下是|下面是|sure|certa[iİı]nly|of course|here(?:'s| [iİı]s| are))[^\n]{0,60}[:：][\s\x1c-\x1f]*\n+",
+    )
+    .unwrap()
+});
+
+/// Python's `tidy`: the answer without an intro line, quotes around it or
+/// spaces before a line break.
+pub fn tidy(answer: &str) -> String {
+    let text = LINE_END.replace_all(answer, "\n");
+    let text = text.trim_matches(space);
+    let body = INTRO.replace(text, "");
+    let mut body: &str = &body;
+    let unquoted;
+    if body != text && body.chars().count() > 2 {
+        let first = body.chars().next().unwrap();
+        let last = body.chars().next_back().unwrap();
+        if matches!((first, last), ('"', '"') | ('“', '”') | ('「', '」')) {
+            unquoted = body[first.len_utf8()..body.len() - last.len_utf8()]
+                .trim_matches(space)
+                .to_owned();
+            body = &unquoted;
         }
     }
-    text.to_owned()
-}
-
-// A numeric candidate must carry a single, unambiguous value. Do not
-// approximate Python's scale, fraction, ordinal or compound arithmetic.
-// Bind the value to its following word too. An unknown inserted
-// multiplier must not pass just because it is absent from a word list.
-#[derive(PartialEq)]
-struct Cardinal {
-    value: u32,
-    following: String,
-}
-
-fn number(text: &str) -> Result<Option<Cardinal>, ()> {
-    const SMALL: [&str; 20] = [
-        "zero",
-        "one",
-        "two",
-        "three",
-        "four",
-        "five",
-        "six",
-        "seven",
-        "eight",
-        "nine",
-        "ten",
-        "eleven",
-        "twelve",
-        "thirteen",
-        "fourteen",
-        "fifteen",
-        "sixteen",
-        "seventeen",
-        "eighteen",
-        "nineteen",
-    ];
-    const TENS: [&str; 8] = [
-        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-    ];
-    let mut found = None;
-    let lower = text.to_ascii_lowercase();
-    let mut offset = 0;
-    for part in lower.split_inclusive(|c: char| !c.is_ascii_alphanumeric()) {
-        let start = offset;
-        offset += part.len();
-        let word = part.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
-        if word.is_empty() {
-            continue;
-        }
-        if word.contains("illion")
-            || word.contains("illiard")
-            || [
-                "hundred", "thousand", "dozen", "lakh", "crore", "googol", "percent", "quarter",
-            ]
-            .iter()
-            .any(|scale| word.starts_with(scale))
-        {
-            return Err(());
-        }
-        let n = if word.bytes().any(|b| b.is_ascii_digit()) {
-            if word.len() > 9 || (word.starts_with('0') && word.len() > 1) {
-                return Err(());
-            }
-            word.parse().map_err(|_| ())?
-        } else if let Some(i) = SMALL.iter().position(|&s| s == word) {
-            i as u32
-        } else if let Some(i) = TENS.iter().position(|&s| s == word) {
-            20 + 10 * i as u32
-        } else if matches!(
-            word,
-            "first"
-                | "second"
-                | "third"
-                | "fourth"
-                | "fifth"
-                | "sixth"
-                | "seventh"
-                | "eighth"
-                | "ninth"
-                | "tenth"
-                | "eleventh"
-                | "twelfth"
-                | "thirteenth"
-                | "fourteenth"
-                | "fifteenth"
-                | "sixteenth"
-                | "seventeenth"
-                | "eighteenth"
-                | "nineteenth"
-                | "half"
-                | "halves"
-                | "minus"
-                | "plus"
-                | "negative"
-                | "point"
-                | "lac"
-                | "lacs"
-        ) || word.ends_with("ieth")
-        {
-            return Err(());
-        } else {
-            continue;
-        };
-        let tail = &lower[start + word.len()..];
-        let before = lower[..start].trim_end();
-        // "- " at the start of a line is a bullet marker, not a sign.
-        let bullet = before
-            .strip_suffix('-')
-            .is_some_and(|b| b.is_empty() || b.ends_with('\n'));
-        if found.is_some()
-            || (start != 0 && !lower[..start].ends_with(' '))
-            || (before.ends_with(['-', '+', '$', '/']) && !bullet)
-        {
-            return Err(());
-        }
-        let after = tail.strip_prefix(['.', ',', '!', '?', ';']).unwrap_or(tail);
-        if !after.is_empty() && !after.starts_with([' ', '\n']) {
-            return Err(());
-        }
-        let next = after.trim_start();
-        let following = next
-            .split(|c: char| !c.is_ascii_alphabetic())
-            .next()
-            .unwrap_or_default();
-        if (!next.is_empty() && following.is_empty())
-            || matches!(
-                following,
-                "k" | "m"
-                    | "b"
-                    | "t"
-                    | "mn"
-                    | "bn"
-                    | "tn"
-                    | "mm"
-                    | "trn"
-                    | "mil"
-                    | "bil"
-                    | "tril"
-                    | "pct"
-                    | "times"
-            )
-        {
-            return Err(());
-        }
-        found = Some(Cardinal {
-            value: n,
-            following: following.to_owned(),
-        });
+    if body.is_empty() {
+        text.to_owned()
+    } else {
+        body.to_owned()
     }
-    Ok(found)
 }
 
-pub fn checked(source: &str, answer: &str, form: Form, language: &str) -> Option<String> {
-    let edit = tidy(answer);
-    if edit.chars().any(|c| c.is_control() && c != '\n')
-        || edit.is_empty()
-        || edit.chars().count() >= source.chars().count()
+/// Python's `summarized`: a summary to keep is shorter than the source, in
+/// its language, and has no number the source lacks.
+pub fn summarized(source: &str, candidate: &str) -> bool {
+    if candidate.trim_matches(space).is_empty()
+        || candidate.chars().count() >= source.chars().count()
+        || crate::polish::chinese(candidate) != crate::polish::chinese(source)
     {
-        return None;
+        return false;
     }
-    match form {
-        Form::Paragraph if edit.contains('\n') || edit.starts_with("- ") => return None,
-        Form::Bullets
-            if !edit.split('\n').all(|line| {
-                line.strip_prefix("- ")
-                    .is_some_and(|s| !s.trim().is_empty())
-            }) =>
-        {
-            return None;
-        }
-        _ => (),
-    }
-    match language {
-        "en" if edit.is_ascii() && edit.contains(|c: char| c.is_ascii_alphabetic()) => {
-            if let Some(cardinal) = number(&edit).ok()?
-                && number(source).ok()? != Some(cardinal)
-            {
-                return None;
-            }
-        }
-        "zh" if edit.contains(han)
-            && edit
-                .chars()
-                .all(|c| han(c) || " ，。！？、；,.!?;-\n".contains(c)) =>
-        {
-            if edit.contains(|c| "零〇一二两三四五六七八九十百千万亿半".contains(c))
-            {
-                return None;
-            }
-        }
-        _ => return None,
-    }
-    Some(edit)
+    let known = numbers::numbers(source);
+    numbers::numbers(candidate)
+        .iter()
+        .all(|n| known.contains(n))
 }
 
 #[cfg(test)]
@@ -366,99 +182,99 @@ mod tests {
         );
     }
 
-    #[test]
-    fn tidy_only_unquotes_after_recognized_intro() {
-        for separator in ["\n", "\r\n", "\r\n \r\n"] {
-            for (intro, body) in [
-                ("Here is a summary:", "\"Meeting Friday.\""),
-                ("以下是摘要：", "「明天见面」"),
-            ] {
-                let answer = format!("{intro}{separator}{body}");
-                assert!(tidy(&answer) == body.trim_matches(['"', '「', '」']));
-                assert!(tidy(body) == body);
-                let unrecognized = format!("Other:{separator}{body}");
-                assert!(tidy(&unrecognized) == unrecognized);
-            }
-        }
+    fn fixture() -> serde_json::Value {
+        serde_json::from_str(include_str!("../tests/fixtures/summary-parity.json")).unwrap()
+    }
+
+    fn check(section: &str, mut wrong: impl FnMut(&serde_json::Value) -> Option<String>) {
+        let f = fixture();
+        let cases = f[section].as_array().unwrap();
+        let wrong: Vec<_> = cases.iter().filter_map(&mut wrong).collect();
+        let shown: Vec<_> = wrong.iter().take(40).cloned().collect();
+        assert!(
+            wrong.is_empty(),
+            "{section}: {} of {}:\n{}",
+            wrong.len(),
+            cases.len(),
+            shown.join("\n")
+        );
     }
 
     #[test]
-    fn reject_numeric_scales_in_either_direction() {
-        let source = "We need three dollars for the picnic this Friday.";
-        for scale in [
-            "trillion",
-            "TRILLIONS",
-            "quadrillion",
-            "billiard",
-            "lakh",
-            "crore",
-            "tn",
-            "percent",
-            "million",
-        ] {
-            let scaled = format!("Need 3 {scale} dollars.");
-            assert!(checked(source, &scaled, Form::Paragraph, "en").is_none());
-            let long = format!("{scaled} For the picnic this Friday.");
-            for edit in ["Need three dollars.", &scaled] {
-                assert!(checked(&long, edit, Form::Paragraph, "en").is_none());
-            }
-        }
-        for edit in [
-            "Need 3 inventedscale dollars.",
-            "Need 3e12 dollars.",
-            "Need 3/4 dollars.",
-            "Need minus three dollars.",
-            "Need 3 %.",
-            "Need three cents.",
-        ] {
-            assert!(checked(source, edit, Form::Paragraph, "en").is_none());
-        }
-        assert!(checked(source, "Need 3 dollars.", Form::Paragraph, "en").is_some());
+    fn unfill_matches_python() {
+        check("unfill", |c| {
+            let text = c["text"].as_str().unwrap();
+            let ours = unfill(text);
+            (ours != c["unfill"].as_str().unwrap())
+                .then(|| format!("{text:?} -> {ours:?}, Python {}", c["unfill"]))
+        });
     }
 
     #[test]
-    fn bullet_marker_is_not_a_sign() {
-        let source = "We need three apples for the picnic this Friday, and blankets as well.";
-        for edit in [
-            "- 3 apples for the picnic.",
-            "- Three apples for the picnic.",
-            "- Picnic on Friday.\n- 3 apples.",
-        ] {
-            assert!(
-                checked(source, edit, Form::Bullets, "en").is_some(),
-                "{edit}"
+    fn worth_summarizing_matches_python() {
+        check("worth", |c| {
+            let text = c["text"].as_str().unwrap();
+            (worth_summarizing(text) != c["worth"].as_bool().unwrap()).then(|| format!("{text:?}"))
+        });
+    }
+
+    #[test]
+    fn the_request_matches_python() {
+        check("summary", |c| {
+            let text = c["text"].as_str().unwrap();
+            let form = if c["form"] == "bullets" {
+                Form::Bullets
+            } else {
+                Form::Paragraph
+            };
+            let terms: Vec<&str> = c["terms"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t.as_str().unwrap())
+                .filter(|t| !t.is_empty())
+                .collect();
+            let body: serde_json::Value =
+                serde_json::from_str(&request(text, form, 600, "m", &terms.join(", "))).unwrap();
+            (body["messages"] != c["messages"]).then(|| format!("{text:?}: {}", body["messages"]))
+        });
+    }
+
+    #[test]
+    fn tidy_matches_python() {
+        check("tidy", |c| {
+            let answer = c["answer"].as_str().unwrap();
+            let ours = tidy(answer);
+            (ours != c["tidy"].as_str().unwrap())
+                .then(|| format!("{answer:?} -> {ours:?}, Python {}", c["tidy"]))
+        });
+    }
+
+    #[test]
+    fn numbers_match_python() {
+        check("numbers", |c| {
+            let text = c["text"].as_str().unwrap();
+            let ours = numbers::numbers(text);
+            let theirs: Vec<_> = c["numbers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| numbers::Key::parse(n.as_str().unwrap()))
+                .collect();
+            (ours.len() != theirs.len() || !theirs.iter().all(|n| ours.contains(n)))
+                .then(|| format!("{text:?} -> {ours:?}, Python {}", c["numbers"]))
+        });
+    }
+
+    #[test]
+    fn the_guard_matches_python() {
+        check("summarized", |c| {
+            let (source, candidate) = (
+                c["source"].as_str().unwrap(),
+                c["candidate"].as_str().unwrap(),
             );
-        }
-        for edit in ["- Need - 3 apples.", "- Need -3 apples.", "- 4 apples."] {
-            assert!(
-                checked(source, edit, Form::Bullets, "en").is_none(),
-                "{edit}"
-            );
-        }
-        assert!(checked(source, "Need - 3 apples.", Form::Paragraph, "en").is_none());
-    }
-
-    #[test]
-    fn single_cardinal_value_can_change_spelling() {
-        let source = "We need three apples for the picnic this Friday.";
-        let valid = |s, edit| checked(s, edit, Form::Paragraph, "en").is_some();
-        assert!(valid(source, "Need 3 apples."));
-        assert!(valid(
-            "We need 3 apples for the picnic.",
-            "Need three apples."
-        ));
-        for edit in [
-            "Need four apples.",
-            "Need -3 apples.",
-            "Need 3%.",
-            "Need 3 million.",
-            "Need 3 and 3.",
-        ] {
-            assert!(!valid(source, edit));
-        }
-        assert!(!valid(
-            "There were 3 millionaires in the room.",
-            "There were 3."
-        ));
+            (summarized(source, candidate) != c["ok"].as_bool().unwrap())
+                .then(|| format!("{source:?} / {candidate:?}: Python {}", c["ok"]))
+        });
     }
 }

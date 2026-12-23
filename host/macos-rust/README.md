@@ -383,70 +383,53 @@ VAD-off start above with the following options.
 ```
 
 The default form is `paragraph`. Other than `bullets`, any other explicit
-value gives `bad_request`. Only mode, form, request ID and replacements are
-supported. Dictionary, context, instructions, language overrides and
-`clean_up` are rejected before capture. Standalone summarize and respond
-are unimplemented.
+value gives `bad_request`. Mode, form, request ID, replacements, dictionary,
+speed, language, context and history are accepted. `instructions`,
+`stutter`, `style` and `clean_up`, which Python accepts in this mode, are
+rejected before capture. `POST /v1/summarize` uses the same steps 3–5 on
+typed text.
+
+As in Python (`host/sessions/prompts`), any text is summarized; the steps
+below are checked against the Python functions themselves
+(`tests/fixtures/summary_parity.py` writes `summary-parity.json`).
 
 1. The mode works on the transcript after [noise removal](#noise-removal),
    as every mode does. Empty recognition and silence skip summary without
    warnings. An utterance that noise removal empties has only
    `noise_removed`. None of these contact the LLM.
-2. Supported nonempty input is at most 4,096 bytes, tagged `en` with ASCII
-   or `zh` with basic Han (U+4E00–9FFF), spaces, clause punctuation
-   (`.!?。！？,，;；、`) and brackets. No controls, ASR prefix
-   decoding, language inference or mixed scripts. Unsupported inputs
-   preserve heard text with `summarize_failed`, skipping both LLM and
-   replacements.
-3. Remove leading and internal hesitation runs (um, uh, ah, er, hmm, mm,
-   呃 and 嗯 variants), adjacent commas and excess spacing. Keep the
-   filtered input if this would erase it. Below both 40 runs of
-   `[A-Za-z0-9']+` and 80 Han characters, return this text with
-   `summary_not_needed` and skip discovery and chat.
-4. For longer text, GET `/v1/models` on the LLM stub. Cache the first
-   matching `experimental-summary-stub` context capped at 600 tokens.
-   Missing matches, missing/null lengths and zero cache 600. Failed lookup
-   uses 600 and retries on the next eligible utterance. An invalid matching
-   length outside unsigned integer values declines chat. Discovery has a
-   one-second timeout (Python uses three), leaving time for chat within
-   the five-second WebSocket wait. Only HTTP 200 bodies up to 16 MiB are
-   parsed, as cloud model lists are large. There is no production model selection or input token budgeting.
-5. POST `/v1/chat/completions` on that same stub with the fixed model ID,
-   temperature zero, the token cap, Python's system prompt for the form and
-   the prepared user text. As in Python, Chinese with three or more English
-   words names them to keep as spoken, and the dictionary's terms are to be
-   spelled as written. No audio, expansions or MT call. Chat has an 8 KiB serialized
-   request cap, 4 MiB response cap and the 60-second worker timeout. Disconnect
-   cancels outstanding work. The first choice must have string content
-   and a missing or literal `stop` finish reason. Worker or guard failure
-   returns prepared text with `summarize_failed`.
-6. Apply replacements once after short, successful or failed summaries,
-   using the transcribe limits below. Normalized spoken keys here allow
-   only ASCII letters, digits, spaces and basic Han. Excess expansion
-   fails after transcript and before final.
-
-Recognized English and Chinese intro lines accept LF or CRLF separators.
-Only after such an intro does cleanup remove a matching pair of straight
-double quotes, curly double quotes or Chinese corner brackets. Bare quotes
-stay in the candidate, which still has to pass script and form checks.
-Embedded carriage returns in the body remain unsupported.
-
-After removing recognized intro lines and tidying whitespace, require a
-shorter, nonempty answer in the supported script, one line for paragraph
-or nonempty `- ` lines for bullets. A numeric English answer requires one
-isolated matching unsigned integer in each text. Allow up to nine digits
-without leading zeros, zero through nineteen and whole tens through ninety.
-The following ASCII word must also match case-insensitively, or be absent
-from both texts. Thus `three dollars` can become `3 dollars`. Inserting
-`trillion` fails, even though the Python numeric guard misses this scale.
-The guard rejects repeated numbers, decimals, attached signs, common
-ordinals, fractions and scale markers such as words containing `illion`
-or `illiard`, lakh, crore and common adjacent abbreviations. These rules
-can reject harmless edits and ordinary words such as `point`. They cannot
-recognize every scale, unit or paraphrase.
-Chinese candidates containing
-common Han numerals, 半 or digits fail. A summary may omit numbers entirely.
-These mechanical checks cannot verify language, meaning, facts or quality.
+2. In English and Chinese (`en`, `zh`), hesitations go first (Python's
+   `unfill`: um, uh, ah, er, hmm, mm, 呃 and 嗯 as whole words, their
+   commas and the spaces and marks they leave); the text itself is kept if
+   nothing else is left. Other languages keep the text as heard ("er" is a
+   German word).
+3. Below both 40 runs of `[A-Za-z0-9']+` and 80 Han characters, the text
+   is returned with `summary_not_needed`, without discovery or chat.
+4. For longer text, GET `/v1/models` on the LLM stub, as Python's `room`:
+   the matching model's context caps the 600 output tokens. Missing
+   matches, missing/null lengths and zero cache 600. A failed lookup uses
+   600 and is retried next time. A matching length that is not an unsigned
+   integer declines chat (Python sends it on). The lookup has Python's
+   three-second timeout. Only HTTP 200 bodies up to 16 MiB are parsed, as
+   cloud model lists are large.
+5. POST `/v1/chat/completions` on that same stub with Python's request:
+   temperature zero, the token cap, the system prompt for the form (with
+   the English words of Chinese text that has three or more of them, and
+   the dictionary's terms) and the text. Chat has an 8 KiB serialized
+   request cap, 4 MiB response cap and the 60-second worker timeout.
+   Disconnect cancels outstanding work. The first choice must have string
+   content and a missing or literal `stop` finish reason.
+6. The answer is tidied as Python's `tidy` (an intro line such as "Here is
+   a summary:" or "以下是摘要：", quotes around the rest, spaces before line
+   breaks) and kept as Python's `summarized` keeps it: nonempty, shorter
+   than the text, Chinese when the text is, and with no number the text
+   lacks. Numbers are read as Python reads them: digits with scales
+   (`1,500`, `2 million`, `5 万`), English number words (`fifteen hundred`)
+   and Chinese numerals (`一千五`). The form is not checked. Like Python's,
+   this guard knows only its own scales: "3 trillion" for "three" passes.
+   Otherwise the text is returned with `summarize_failed`.
+7. Apply replacements once after short, successful or failed summaries,
+   using the transcribe limits below. Excess expansion fails after
+   transcript and before final.
 
 ## Translation
 
@@ -724,8 +707,11 @@ host refuses `?stream=1` with 429 before the stream starts.
 Notes (`OPENVOICE_NOTES`, `/v1/notes/*`, learned terms), speaker labels,
 speech output (`/v1/speak`), utterance backpressure (Python pauses reading
 at four queued utterances; this host refuses the ninth), the `instructions`
-and `stutter` options, dictate streaming (`?stream=1`), result caching by `request_id`,
-compressed audio and browser CORS support. Jobs persist only their own
-folder. Unsupported requests have no success stubs. Passing these focused
-checks and the [shared black-box suite](../../tests/contract/README.md)
+and `stutter` options, options Python accepts in every mode (`style`,
+`clean_up`), replacement matching as Python's (case folding, hyphenated
+keys) without this host's 32 KiB expansion limit, respond's prompt capped
+at the model's context, dictate streaming (`?stream=1`), result caching by
+`request_id`, compressed audio and browser CORS support. Jobs persist only
+their own folder. Unsupported requests have no success stubs. Passing these
+focused checks and the [shared black-box suite](../../tests/contract/README.md)
 establishes neither parity nor architecture acceptance.

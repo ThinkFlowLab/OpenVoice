@@ -157,7 +157,6 @@ fn opt_in_forms_and_options_are_checked_before_capture() {
         json!({"mode":"transcribe","form":"bullets"}),
         json!({"mode":"summarize","output_language":"fr"}),
         json!({"mode":"summarize","instructions":"brief"}),
-        json!({"mode":"summarize","replacements":[{"say":"a-b","write":"alpha"}]}),
         json!({"mode":"summarize","clean_up":false}),
         json!({"mode":"summarize","style":"formal"}),
         // Respond mode exists now (#318), but takes no summary form.
@@ -320,8 +319,10 @@ fn chinese_han_boundary_and_bullet_prompt() {
 
 const FAILED: &[&str] = &["summarize_failed"];
 
+// As Python's `summarized`: no number the source lacks, shorter, the same
+// language; the form is not checked.
 #[test]
-fn numeric_guard_and_finish_reason_follow_supported_subset() {
+fn numeric_guard_and_finish_reason_match_python() {
     let s = Summary::launch();
     let source = format!(
         "We need three apples for the picnic this Friday. {}",
@@ -340,6 +341,13 @@ fn numeric_guard_and_finish_reason_follow_supported_subset() {
         reply(s.pending(&source, false), 200, &body);
         s.finish(ws, &heard, "en", "Need 3 apples.", &[], true);
     }
+    let ws = s.session(&heard, "en", paragraph.clone());
+    reply(
+        s.pending(&source, false),
+        200,
+        &completion("- item", "stop"),
+    );
+    s.finish(ws, &heard, "en", "- item", &[], true);
     for body in [
         completion("Need four apples.", "stop"),
         completion("Need 30 apples.", "stop"),
@@ -352,7 +360,6 @@ fn numeric_guard_and_finish_reason_follow_supported_subset() {
         completion(&source, "stop"),
         completion("采购苹果", "stop"),
         completion(" ", "stop"),
-        completion("- item", "stop"),
         "{".into(),
         r#"{"choices":[]}"#.into(),
         format!(
@@ -367,50 +374,61 @@ fn numeric_guard_and_finish_reason_follow_supported_subset() {
     }
 }
 
+// As Python, any text is summarized: hesitations go first in English and
+// Chinese only, and a short text is its own summary.
 #[test]
-fn unsupported_input_and_invalid_bullets_fail_closed() {
+fn any_input_is_summarized_as_python() {
     let s = Summary::launch();
-    for (heard, lang) in [
-        ("we meet today", "auto"),
-        ("中文 English", "zh"),
-        ("café", "en"),
-        ("today", "de"),
+    for (heard, lang, text) in [
+        ("we meet today", "auto", "we meet today"),
+        ("中文 English", "zh", "中文 English"),
+        ("café, um, today", "en", "café today"),
+        ("heute, äh, um", "de", "heute, äh, um"),
+        ("Budget (revised)", "en", "Budget (revised)"),
     ] {
         s.finish(
             s.session(heard, lang, input()),
             heard,
             lang,
-            heard,
-            FAILED,
+            text,
+            &["summary_not_needed"],
             false,
         );
     }
-    // A bracket that is not a sound stays, as in Python, and is summarized
-    // like any other text.
+    let long = "x".repeat(4097);
     s.finish(
-        s.session("Budget (revised)", "en", input()),
-        "Budget (revised)",
+        s.session(&long, "en", input()),
+        &long,
         "en",
-        "Budget (revised)",
+        &long,
         &["summary_not_needed"],
         false,
     );
-    let too_long = "x".repeat(4097);
-    s.finish(
-        s.session(&too_long, "en", input()),
-        &too_long,
-        "en",
-        &too_long,
-        FAILED,
-        false,
+    // Mixed scripts and accents reach the model.
+    let source = format!("我们用 Qwen3 喝 café。{}", "明天见面".repeat(20));
+    let ws = s.session(&source, "zh", input());
+    reply(
+        s.pending(&source, false),
+        200,
+        &completion("明天用 Qwen3 见面。", "stop"),
     );
+    s.finish(ws, &source, "zh", "明天用 Qwen3 见面。", &[], true);
+    // The guard: the same language and no new number; the form is free.
     let source = "明天见面".repeat(20);
-    for edit in ["English text", "- 需要三人", "未分行"] {
+    for (edit, kept) in [
+        ("English text", false),
+        ("- 需要三人", false),
+        ("未分行", true),
+    ] {
         let mut value = input();
         value["options"]["form"] = json!("bullets");
         let ws = s.session(&source, "zh", value);
         reply(s.pending(&source, true), 200, &completion(edit, "stop"));
-        s.finish(ws, &source, "zh", &source, FAILED, true);
+        if kept {
+            s.finish(ws, &source, "zh", edit, &[], true);
+        } else {
+            s.finish(ws, &source, "zh", &source, FAILED, true);
+        }
     }
 }
 
@@ -480,6 +498,8 @@ fn discovery_timeout_retries_and_invalid_context_declines_chat() {
     let source = "plan ".repeat(40).trim().to_owned();
     let ws = s.session(&source, "en", input());
     let (_stalled, _) = worker_request(&s.llm, "GET", "/v1/models", 0);
+    // As Python, the lookup waits three seconds.
+    std::thread::sleep(Duration::from_millis(1500));
     reply(
         s.chat(&source, false, 600),
         200,
@@ -539,8 +559,10 @@ fn summary_chinese_intro_and_quoted_body() {
     }
 }
 
+// Python reads only the scales it knows, so a number with any other word
+// is the number alone, and passes when the source has it.
 #[test]
-fn summary_scales_preserve_prepared_text() {
+fn unknown_scales_pass_as_in_python() {
     let s = Summary::launch();
     let source = format!("We need three dollars. {}", "plan ".repeat(36))
         .trim()
@@ -557,7 +579,7 @@ fn summary_scales_preserve_prepared_text() {
     ] {
         let ws = s.session(&heard, "en", input());
         reply(s.pending(&source, false), 200, &completion(answer, "stop"));
-        s.finish(ws, &heard, "en", &source, FAILED, true);
+        s.finish(ws, &heard, "en", answer, &[], true);
     }
 }
 

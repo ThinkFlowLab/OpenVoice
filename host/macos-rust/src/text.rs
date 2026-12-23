@@ -124,10 +124,7 @@ impl Text {
             warnings.push("summary_not_needed");
         } else {
             models["llm"] = json!(worker.models().summary);
-            // The summary checks are per language, as in summarize mode: typed
-            // text names none, so it is read from the text.
-            let language = crate::context::spoken_language(text).unwrap_or("auto");
-            match worker.summarize(text, form, language, &dictionary).await {
+            match worker.summarize(text, form, &dictionary).await {
                 Some(summary) => output = summary,
                 // Fail soft, as the spoken mode does: the app can still show the text.
                 None => warnings.push("summarize_failed"),

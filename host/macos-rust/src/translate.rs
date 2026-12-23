@@ -72,19 +72,8 @@ pub fn messages(source: &str, language: &str, terms: &str) -> serde_json::Value 
 /// Python's `prompts.translated`: not empty, and not a runaway; length
 /// varies too much across scripts for a tighter check.
 pub fn translated(source: &str, candidate: &str) -> bool {
-    !candidate.trim().is_empty() && candidate.chars().count() <= 4 * source.chars().count() + 40
-}
-
-// Python unfill also matches elongated forms such as "uhhh" and "ermm".
-pub(crate) fn filler(word: &str) -> bool {
-    let run = |s: &str, c: char| !s.is_empty() && s.chars().all(|b| b == c);
-    let u = word.trim_start_matches('u');
-    let e = word.trim_start_matches('e');
-    (u.len() < word.len() && (run(u, 'm') || run(u.trim_end_matches('m'), 'h')))
-        || (e.len() < word.len() && run(e.trim_end_matches('m'), 'r'))
-        || (word.starts_with('a') && run(word.trim_start_matches('a'), 'h'))
-        || (word.starts_with('h') && run(word.trim_start_matches('h'), 'm'))
-        || (word.len() >= 2 && run(word, 'm'))
+    !candidate.trim_matches(crate::noise::space).is_empty()
+        && candidate.chars().count() <= 4 * source.chars().count() + 40
 }
 
 #[cfg(test)]

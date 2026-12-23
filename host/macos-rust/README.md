@@ -253,7 +253,7 @@ Four simultaneous sessions are allowed. Start and subsequent data messages
 have a 30-second deadline. As in Python, there is no other limit: a session
 takes audio for as long as the client keeps sending it. Memory stays
 bounded, since an utterance holds at most `max_audio_seconds` and at most
-eight wait for recognition. Ping and pong do not extend deadlines. The start
+four wait for recognition. Ping and pong do not extend deadlines. The start
 message is limited to 1 MiB, other JSON controls to 4 KiB. Sends
 time out after two seconds. A broken transport can prevent error delivery.
 
@@ -357,19 +357,19 @@ Every model, VAD off included, accepts nonempty even messages up to
 with `bad_request`. The same capture deadlines apply.
 Each of the four sessions runs at most one worker operation at a time
 for ended spans, plus at most one live partial.
-During capture, eight ended spans can wait behind it. A ninth span
-ending during capture ends the session with retryable
-`rate_limited` and close 1008, abandoning unfinished work. Python uses
-a smaller queue and pauses reads. A later start or end may precede an
-earlier result. Recognition failure gives a retryable utterance error
-and processing continues. Empty ASR still emits transcript then final.
-Stop can move the one active span to the back of the queue even when
-all eight places are full. That leaves at most nine waiting and one in
-flight (at most 10 spans at the span cap of PCM payload per session,
-excluding allocation overhead and transport and worker buffers).
-The host drains them in order before `done` and close 1000. Disconnect
-cancels pending work. Further data or controls such as a second stop
-during a worker wait fail with `bad_request` and close 1008.
+As in Python (`QUEUED_UTTERANCES`), four ended spans can wait behind it.
+Then the session stops reading the socket until recognition catches up
+(backpressure): the client's sends wait, nothing is dropped and the session
+goes on; the 30-second deadline applies only while it reads. A message read
+can end more than one span, so a few more may wait briefly. A later start or
+end may precede an earlier result. Recognition failure gives a retryable
+utterance error and processing continues. Empty ASR still emits transcript
+then final. The host drains the spans in order before `done` and close 1000.
+While it reads nothing it cannot see the client leave: as in Python, it
+goes on with the audio already sent as reading resumes, and stops at its end
+or at a failed send. Disconnect otherwise cancels pending work. Further data
+or controls such as a second stop during a worker wait fail with
+`bad_request` and close 1008.
 
 ## Bounded WebSocket summary
 
@@ -788,9 +788,7 @@ and the terms they give.
 ## Remaining gaps
 
 Chinese names a dictionary lacks and PDF layout as Python finds them (see
-Notes), speaker labels,
-speech output (`/v1/speak`), utterance backpressure (Python pauses reading
-at four queued utterances; this host refuses the ninth), the `instructions`
+Notes), speaker labels, speech output (`/v1/speak`), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,
 `clean_up`), dictate streaming (`?stream=1`), result caching by
 `request_id`, compressed audio and browser CORS support. Jobs persist only

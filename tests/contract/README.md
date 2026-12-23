@@ -67,10 +67,10 @@ with `--silero-pcm` fails before any host starts. Omitting the option runs the
 previous suite and reports a skip for positive Silero speech. The runner never
 fetches or converts audio.
 
-Each run launches eight host processes in sequence for anonymous HTTP, authenticated
-HTTP and WebSocket, model-backed API cases, ASR process exit, jobs before and after a crash,
-then notes on and off. Jobs' two processes share a private temporary `OPENVOICE_DATA_DIR`,
-and so do notes'. The runner
+Each run launches ten host processes in sequence for anonymous HTTP, authenticated
+HTTP and WebSocket, model-backed API cases, ASR process exit, backpressure, jobs before and
+after a crash, then notes on and off, and notes with a Chinese note and a PDF. Jobs' two
+processes share a private temporary `OPENVOICE_DATA_DIR`, and so do notes on and off. The runner
 removes each directory after its last host exits. It clears inherited `OPENVOICE_*`
 settings, sets `OPENVOICE_HOST=127.0.0.1`, chooses ephemeral ports via `OPENVOICE_PORT`,
 disables warm-up and sets `OPENVOICE_TOKEN` only for the authenticated process.
@@ -90,6 +90,7 @@ Both use `OPENVOICE_ASR_URL` and disable fast ASR. Both set
 | Positive Silero with `--silero-pcm` | In a separate transcribe session, speech must start and end before stop, with a span overlapping the recording, a matching transcript and final, done and close 1000. |
 | Recognition failures | ASR HTTP 500 gives asr_failed. ASR HTTP 503 and an incomplete HTTP 200 body give backend_unavailable. Listen emits retryable errors for utterances 1–3 and successfully transcribes utterance 4 on the same socket. Dictate checks the equivalent retryable HTTP 502 and 503 envelopes on one-second WAVs. |
 | ASR process exit | A separate process exits during recognition without sending HTTP response bytes. Listen must send a retryable recognition error for utterance 1. After service returns at the same address, utterance 2 must produce a transcript and final on the original socket, then stop must yield done and close 1000. |
+| Backpressure | A recognizer holds the first of ten level-detected utterances for 1.5 s while the client sends them all and stop. The session must not fail: as Python's `QUEUED_UTTERANCES`, it pauses reading instead. All ten end, are recognized once each and finish in order, then done and close 1000. |
 | Mode results | Speech start/end, transcript then final, matching utterance, English language and raw speech, exact mode, output and warnings, nonempty result ID and object-shaped models and timings. Transcribe matches a shortcut case-insensitively while preserving a longer word. Default polish, French translation and paragraph summary return fixed text. |
 | Warnings | Clean polish and short summary skip chat with polish_not_needed and summary_not_needed. Chat HTTP 500 gives polish_failed or translate_failed with raw text, or summarize_failed with the opening hesitation removed. The runner checks whether the text stub was called. |
 | Jobs | Enabled flag, HTTP 400 unsupported_option for respond without recognition, HTTP 202 transcribe submissions, five-second completed recording and 45-second interrupted recording. Both must survive restart, appear oldest first with matching IDs, mode, raw, text, complete progress and null error, then return bodyless 204 on delete and 404 on lookup. |
@@ -236,7 +237,7 @@ Remaining work includes
 
 - Broader Silero speech, noise and accent coverage, deliberate dropped blips, fast ASR, partial cadence,
   additional start validation, query tokens, WebSocket origin rules, session limits,
-  timeout, cancellation by disconnect, internal close 1011 and backpressure.
+  timeout, cancellation by disconnect and internal close 1011.
 - Connection refusal, ASR process exit during HTTP dictate or a partial upload,
   text-worker death, queued-only and failed jobs
   across restart, multiple pending jobs, job cancellation, retry, long 503

@@ -29,10 +29,15 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
-const MAX_PENDING: usize = 8;
+// As Python (QUEUED_UTTERANCES): with this many utterances waiting for
+// recognition, the session stops reading the socket until recognition
+// catches up (backpressure); the client's sends then wait. Nothing is
+// dropped and the session goes on.
+const QUEUED: usize = 4;
 // As Python: a session lasts as long as the client keeps sending; only 30 s
 // without a frame ends it. Memory stays bounded: one utterance holds at most
-// the audio limit, and at most MAX_PENDING wait for recognition.
+// the audio limit, and at most QUEUED wait for recognition, plus what the
+// last message read finished.
 const IDLE: Duration = Duration::from_secs(30);
 const MAX_FRAME: usize = 64000;
 // The start message carries the options, a dictionary of up to 500 terms
@@ -771,9 +776,8 @@ impl<'a> Session<'a> {
             frame => {
                 let message = control(frame)?;
                 if message == json!({"type":"reset"}) {
-                    if self.pending.len() >= MAX_PENDING {
-                        return Err("rate_limited");
-                    }
+                    // As Python's queue.put: read only while the queue has
+                    // room (backpressure), so it joins the queue.
                     self.pending.push_back(Item::Reset);
                     return Ok(());
                 }
@@ -841,11 +845,6 @@ impl<'a> Session<'a> {
                                 }),
                             });
                         } else {
-                            // Stop can move one active span into the FIFO. No more audio follows.
-                            let limit = MAX_PENDING + usize::from(self.stopped);
-                            if self.pending.len() >= limit {
-                                return Err("rate_limited");
-                            }
                             self.pending.push_back(Item::Utterance(n, audio));
                         }
                         "speech_end"
@@ -863,8 +862,10 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    // Keep capturing while one request is outstanding. No spawned work
-    // survives a disconnect. After stop only transport controls are valid.
+    // Keep capturing while one request is outstanding, until QUEUED
+    // utterances wait: then only the request, as Python's full queue pauses
+    // its reader. No spawned work survives a disconnect. After stop only
+    // transport controls are valid.
     async fn wait<T>(&mut self, config: &Start, request: impl Future<Output = T>) -> Result<T> {
         self.wait_events(config, request, None).await
     }
@@ -894,8 +895,9 @@ impl<'a> Session<'a> {
                 }
                 continue;
             }
+            let reading = self.pending.len() < QUEUED;
             tokio::select! {
-                incoming = receive(self.ws) => self.input(incoming?,config).await?,
+                incoming = receive(self.ws), if reading => self.input(incoming?,config).await?,
                 (n, text) = partial_done(&mut self.partial) => {
                     self.partial = None;
                     self.deliver(n, text, config).await?;

@@ -1,3 +1,4 @@
+pub(crate) mod backpressure;
 pub(crate) mod silero;
 
 use crate::{
@@ -36,7 +37,7 @@ fn nonempty(v: &Value) -> bool {
     v.as_str().is_some_and(|s| !s.trim().is_empty())
 }
 
-fn close(ws: &mut Socket, code: u16) -> Check {
+pub(crate) fn close(ws: &mut Socket, code: u16) -> Check {
     match ws
         .read()
         .map_err(|e| format!("expected close {code}: {e}"))?

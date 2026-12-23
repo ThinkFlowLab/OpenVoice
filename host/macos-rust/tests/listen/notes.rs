@@ -1,0 +1,342 @@
+// The user's notes folders, indexed as Python's host/sessions/notes.py
+// (#318, notes step 1): the settings file, the embedding server, the
+// index file both hosts share, and the routes the app uses.
+use super::*;
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, Mutex},
+};
+
+/// A host request's status and JSON body.
+fn call(host: &Host, method: &str, path: &str) -> (u16, Value) {
+    let mut stream = TcpStream::connect_timeout(&host.addr, WAIT).unwrap();
+    deadlines(&stream);
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        host.addr
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let status = response[9..12].parse().unwrap();
+    let body = response.split_once("\r\n\r\n").unwrap().1;
+    (status, serde_json::from_str(body).unwrap())
+}
+
+/// A new, empty folder of this test's own.
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("openvoice-notes-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+/// The embedding server: each request's texts, answered with a vector per
+/// text (in reverse order, by `index`) while `up`; 500 otherwise.
+struct Embedder {
+    url: String,
+    seen: Arc<Mutex<Vec<Vec<String>>>>,
+    up: Arc<Mutex<bool>>,
+}
+
+fn embedder() -> Embedder {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let up = Arc::new(Mutex::new(true));
+    let (log, ok) = (seen.clone(), up.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            deadlines(&stream);
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut len = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length: ") {
+                    len = n.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            let stream = reader.into_inner();
+            if line.starts_with("GET /v1/models ") {
+                reply(stream, 200, r#"{"data":[{"id":"fixture/embed"}]}"#);
+                continue;
+            }
+            assert_eq!(line.trim(), "POST /v1/embeddings HTTP/1.1");
+            let request: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(request["model"], "fixture/embed");
+            let texts: Vec<String> = serde_json::from_value(request["input"].clone()).unwrap();
+            log.lock().unwrap().push(texts.clone());
+            if !*ok.lock().unwrap() {
+                reply(stream, 500, "{}");
+                continue;
+            }
+            let data: Vec<Value> = texts
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, t)| json!({"index": i, "embedding": [t.len() as f64, 0.0, 0.0, 3.0]}))
+                .collect();
+            reply(stream, 200, &json!({"data": data}).to_string());
+        }
+    });
+    Embedder { url, seen, up }
+}
+
+fn notes_host(data: &Path, settings: &Path, embed: &str) -> Host {
+    let (data, settings, embed) = (data.to_owned(), settings.to_owned(), embed.to_owned());
+    Host::configured(move |command, addr| {
+        command
+            .env("OPENVOICE_EXPERIMENTAL_ASR_PORT", addr.port().to_string())
+            .env("OPENVOICE_DATA_DIR", data)
+            .env("OPENVOICE_NOTES", settings)
+            .env("OPENVOICE_EMBED_URL", embed)
+            .env("OPENVOICE_EMBED_MODEL", "fixture/embed");
+    })
+}
+
+/// The capabilities' `notes`, once `done` holds (within 6 s).
+fn notes_when(host: &Host, done: impl Fn(&Value) -> bool) -> Value {
+    let end = Instant::now() + WAIT;
+    loop {
+        let notes = capabilities(host)["notes"].clone();
+        if done(&notes) || Instant::now() > end {
+            return notes;
+        }
+        sleep(Duration::from_millis(20));
+    }
+}
+
+/// The index file's passages, as the sqlite3 tool shows them.
+fn rows(db: &Path) -> String {
+    let out = Command::new("/usr/bin/sqlite3")
+        .arg(db)
+        .arg("SELECT path, heading, text, terms, hex(vector) FROM passages ORDER BY id")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn notes_are_off_and_their_index_deleted_without_a_settings_file() {
+    let data = folder("off");
+    std::fs::write(data.join("notes.sqlite"), "an index from before").unwrap();
+    let dir = data.clone();
+    let host = Host::configured(move |command, addr| {
+        command
+            .env("OPENVOICE_EXPERIMENTAL_ASR_PORT", addr.port().to_string())
+            .env("OPENVOICE_DATA_DIR", dir);
+    });
+    assert_eq!(capabilities(&host)["notes"], json!({"enabled": false}));
+    assert!(!data.join("notes.sqlite").exists());
+    let off = json!({"error": {"code": "notes_off", "retryable": false,
+        "message": "Notes are off: set OPENVOICE_NOTES to a valid settings file."}});
+    assert_eq!(call(&host, "GET", "/v1/notes/terms"), (409, off.clone()));
+    assert_eq!(call(&host, "POST", "/v1/notes/reindex"), (409, off));
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn notes_are_indexed_listed_and_indexed_again() {
+    let dir = folder("index");
+    let (notes, data) = (dir.join("notes"), dir.join("data"));
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::write(
+        notes.join("launch.md"),
+        "# Launch\n\nWe ship the launch on Monday. Sam owns the demo of openJiuwen.",
+    )
+    .unwrap();
+    std::fs::write(
+        notes.join("cat.txt"),
+        "My cat likes fish and sleeps all day.",
+    )
+    .unwrap();
+    std::fs::write(
+        notes.join("more.md"),
+        "Then Sam met Priya about openJiuwen.",
+    )
+    .unwrap();
+    let settings = dir.join("notes.json");
+    std::fs::write(
+        &settings,
+        json!({"folders": [notes], "exclude_terms": ["priya"], "extra_terms": ["WorkSwarm"]})
+            .to_string(),
+    )
+    .unwrap();
+    let embed = embedder();
+    let host = notes_host(&data, &settings, &embed.url);
+
+    let ready = |n: &Value| n["indexing"] == "ready" && n["files"] == 3;
+    assert_eq!(
+        notes_when(&host, ready),
+        json!({"enabled": true, "files": 3, "passages": 3, "skipped": 0, "indexing": "ready"})
+    );
+    // One request per note, in path order; a heading leads its passage.
+    assert_eq!(
+        *embed.seen.lock().unwrap(),
+        [
+            vec!["My cat likes fish and sleeps all day.".to_owned()],
+            vec![
+                "Launch\nWe ship the launch on Monday. Sam owns the demo of openJiuwen.".to_owned()
+            ],
+            vec!["Then Sam met Priya about openJiuwen.".to_owned()],
+        ]
+    );
+    // Python's rows: its JSON for terms, its float32 vectors divided by
+    // their norm ([n, 0, 0, 3] / sqrt(n² + 9)).
+    let db = data.join("notes.sqlite");
+    let vector = |n: f32| {
+        let norm = (n * n + 9.0).sqrt();
+        [n / norm, 0.0, 0.0, 3.0 / norm]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .map(|b| format!("{b:02X}"))
+            .collect::<String>()
+    };
+    let path = |name: &str| notes.join(name).to_str().unwrap().to_owned();
+    assert_eq!(
+        rows(&db),
+        format!(
+            "{}||My cat likes fish and sleeps all day.|[]|{}\n\
+             {}|Launch|We ship the launch on Monday. Sam owns the demo of openJiuwen.|[\"openJiuwen\"]|{}\n\
+             {}||Then Sam met Priya about openJiuwen.|[\"Sam\", \"Priya\", \"openJiuwen\"]|{}\n",
+            path("cat.txt"),
+            vector("My cat likes fish and sleeps all day.".len() as f32),
+            path("launch.md"),
+            vector(
+                "Launch\nWe ship the launch on Monday. Sam owns the demo of openJiuwen.".len()
+                    as f32
+            ),
+            path("more.md"),
+            vector("Then Sam met Priya about openJiuwen.".len() as f32),
+        )
+    );
+    assert_eq!(
+        std::fs::metadata(&db).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    // As Python's test_term_list_counts_files_and_applies_edits.
+    let (status, terms) = call(&host, "GET", "/v1/notes/terms");
+    assert_eq!(status, 200);
+    assert_eq!(
+        terms,
+        json!({"terms": [
+            {"term": "openJiuwen", "alias": "open jiuwen", "files": 2},
+            {"term": "Sam", "alias": null, "files": 1},
+        ], "excluded": ["priya"], "extra": ["WorkSwarm"]})
+    );
+
+    // Reindex: only what changed is embedded again; a deleted note goes.
+    embed.seen.lock().unwrap().clear();
+    std::fs::write(notes.join("cat.txt"), "My cat now likes chicken.").unwrap();
+    std::fs::remove_file(notes.join("more.md")).unwrap();
+    assert_eq!(
+        call(&host, "POST", "/v1/notes/reindex"),
+        (202, json!({"started": true}))
+    );
+    let after = notes_when(&host, |n| n["files"] == 2 && n["indexing"] == "ready");
+    assert_eq!(after["passages"], 2, "{after}");
+    assert_eq!(
+        *embed.seen.lock().unwrap(),
+        [vec!["My cat now likes chicken.".to_owned()]]
+    );
+    let (_, terms) = call(&host, "GET", "/v1/notes/terms");
+    assert_eq!(
+        terms["terms"],
+        json!([{"term": "openJiuwen", "alias": "open jiuwen", "files": 1}])
+    );
+
+    // A restart keeps the index: nothing is embedded again.
+    drop(host);
+    embed.seen.lock().unwrap().clear();
+    let host = notes_host(&data, &settings, &embed.url);
+    assert_eq!(
+        notes_when(&host, |n| n["indexing"] == "ready")["passages"],
+        2
+    );
+    sleep(Duration::from_millis(200));
+    assert!(embed.seen.lock().unwrap().is_empty());
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_failing_embedding_server_fails_the_pass_until_the_next() {
+    let dir = folder("failing");
+    let notes = dir.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::write(notes.join("a.md"), "Alpha project notes.").unwrap();
+    let settings = dir.join("notes.json");
+    std::fs::write(&settings, json!({"folders": [notes]}).to_string()).unwrap();
+    let embed = embedder();
+    *embed.up.lock().unwrap() = false;
+    let mut host = notes_host(&dir.join("data"), &settings, &embed.url);
+    let mut stderr = BufReader::new(host.child.stderr.take().unwrap());
+    let mut line = String::new();
+    stderr.read_line(&mut line).unwrap();
+    assert_eq!(line, "Notes scan stopped: HTTPStatusError\n");
+    assert_eq!(
+        notes_when(&host, |n| n["indexing"] == "failed"),
+        json!({"enabled": true, "files": 0, "passages": 0, "skipped": 0, "indexing": "failed"})
+    );
+    *embed.up.lock().unwrap() = true;
+    assert_eq!(call(&host, "POST", "/v1/notes/reindex").0, 202);
+    let ready = notes_when(&host, |n| n["indexing"] == "ready");
+    assert_eq!(
+        (&ready["files"], &ready["passages"]),
+        (&json!(1), &json!(1)),
+        "{ready}"
+    );
+    host.child.stderr = Some(stderr.into_inner());
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// /v1/health lists the embedding model while notes are on, as Python's.
+#[test]
+fn health_lists_the_embedding_model_while_notes_are_on() {
+    let dir = folder("health");
+    let settings = dir.join("notes.json");
+    std::fs::write(
+        &settings,
+        json!({"folders": [dir.join("none")]}).to_string(),
+    )
+    .unwrap();
+    let embed = embedder();
+    let host = notes_host(&dir.join("data"), &settings, &embed.url);
+    let addr = host.addr;
+    let client = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect_timeout(&addr, WAIT).unwrap();
+        deadlines(&stream);
+        write!(
+            stream,
+            "GET /v1/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        serde_json::from_str::<Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    });
+    let (stream, _) = worker_request(&host.stub, "GET", "/v1/models", 0);
+    reply(stream, 200, r#"{"data":[{"id":"experimental-stub"}]}"#);
+    let value = client.join().unwrap();
+    assert_eq!(
+        value["backends"]["embed"],
+        json!({"ok": true, "model": "fixture/embed", "local": true, "host": "127.0.0.1"})
+    );
+    drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}

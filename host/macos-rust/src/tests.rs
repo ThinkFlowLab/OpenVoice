@@ -21,7 +21,7 @@ impl Server {
     async fn start(token: &str) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let router = app(addr.port(), token.to_owned(), None, jobs::Jobs::off());
+        let router = app(addr.port(), token.to_owned(), None, jobs::Jobs::off(), None);
         let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         Self { addr, task }
     }
@@ -106,7 +106,7 @@ async fn reports_no_backends_or_audio_support() {
         server
             .request("GET /v1/capabilities", "Host: localhost:$port", 200)
             .await,
-        json!({"contract":"0.9","modes":[],"listen":{"available":false},"max_audio_seconds":0,"jobs":{"enabled":false}})
+        json!({"contract":"0.9","modes":[],"listen":{"available":false},"max_audio_seconds":0,"jobs":{"enabled":false},"notes":{"enabled":false}})
     );
 }
 

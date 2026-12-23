@@ -25,6 +25,8 @@ pub struct Worker {
     polish: bool,
     summarize: bool,
     mt: Option<String>,
+    /// The embedding model's endpoint, while notes are on.
+    embed: Option<String>,
     seconds: usize,
     models: Arc<Models>,
     /// `--app` only, unless OPENVOICE_WARM_UP=0: when each stage was last
@@ -45,6 +47,7 @@ const WARM_TRIES: usize = 120;
 
 /// The model each request names: the configured ones with `--app`, the
 /// runner's stub names otherwise.
+#[derive(Clone)]
 pub struct Models {
     pub asr: String,
     /// The fast speech model, named only when there is a fast endpoint.
@@ -54,6 +57,8 @@ pub struct Models {
     /// Summaries: the text model with `--app`, its own stub name otherwise.
     pub summary: String,
     pub mt: String,
+    /// Notes' embeddings, while notes are on.
+    pub embed: String,
 }
 
 impl Models {
@@ -64,6 +69,7 @@ impl Models {
             llm: "experimental-polish-stub".into(),
             summary: crate::summary::MODEL.into(),
             mt: crate::translate::MODEL.into(),
+            embed: String::new(),
         }
     }
 }
@@ -75,6 +81,11 @@ const LLM_URL: &str = "http://127.0.0.1:8101";
 const LLM_MODEL: &str = "mlx-community/Qwen3-4B-Instruct-2507-4bit";
 const ASR_FAST_URL: &str = "http://127.0.0.1:8103";
 const ASR_FAST_MODEL: &str = "Qwen3-ASR-1.7B-4bit";
+const EMBED_URL: &str = "http://127.0.0.1:8106";
+const EMBED_MODEL: &str = "Qwen/Qwen3-Embedding-0.6B";
+/// An embedding reply's size limit. Python reads any size; 32 passages of
+/// a 4,096-wide model are about 3 MB.
+const EMBEDDINGS: usize = 64 << 20;
 /// A chat request's size limit before the dictionary's terms are added.
 const CHAT_BODY: usize = 8192;
 /// A model list's size limit (`/v1/health`, and the context lookups).
@@ -87,10 +98,16 @@ const REPLY: usize = 4 << 20;
 
 /// One stage as the Python host reads it (host/router): its server's base
 /// URL (without `/v1`), model and API key.
-struct Route {
+pub struct Route {
     base: String,
     model: String,
     key: Option<String>,
+}
+
+impl Route {
+    pub fn model(&self) -> &str {
+        &self.model
+    }
 }
 
 /// OPENVOICE_<STAGE>_URL, _MODEL and _KEY, with defaults, as Python reads
@@ -236,6 +253,7 @@ impl Worker {
             polish: true,
             summarize: true,
             mt: Some(chat(&mt)),
+            embed: None,
             seconds,
             warmed: (env::var_os("OPENVOICE_WARM_UP").is_none_or(|v| v != "0")).then(Arc::default),
             keys: Arc::new(keys),
@@ -245,6 +263,7 @@ impl Worker {
                 summary: llm.model.clone(),
                 llm: llm.model,
                 mt: mt.model,
+                embed: String::new(),
             }),
         })
     }
@@ -271,6 +290,75 @@ impl Worker {
 
     pub fn models(&self) -> &Models {
         &self.models
+    }
+
+    /// Python's `embed` route: OPENVOICE_EMBED_URL, _MODEL and _KEY.
+    pub fn embed_route() -> io::Result<Route> {
+        app_route("EMBED", EMBED_URL, EMBED_MODEL, None)
+    }
+
+    /// Notes are on: embeddings join the stages (health, warm-up).
+    pub fn add_embed(&mut self, route: Route) {
+        if let Some(key) = &route.key {
+            let keys = Arc::make_mut(&mut self.keys);
+            keys.push((format!("{}/", route.base), key.clone()));
+            keys.sort_by_key(|(base, _)| std::cmp::Reverse(base.len()));
+        }
+        self.embed = Some(format!("{}/v1/embeddings", route.base));
+        Arc::make_mut(&mut self.models).embed = route.model;
+    }
+
+    /// Python's `embed(texts)`: the vectors, in the order of the texts. An
+    /// error names what Python raises.
+    pub async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, &'static str> {
+        let Some(endpoint) = &self.embed else {
+            return Err("KeyError");
+        };
+        let body = json!({"model": self.models.embed, "input": texts});
+        let mut response = self
+            .post(endpoint)
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    "ReadTimeout"
+                } else {
+                    "ConnectError"
+                }
+            })?;
+        if !response.status().is_success() {
+            return Err("HTTPStatusError");
+        }
+        let mut bytes = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if bytes.len() + chunk.len() <= EMBEDDINGS => {
+                    bytes.extend_from_slice(&chunk)
+                }
+                Ok(Some(_)) => return Err("ValueError"),
+                Ok(None) => break,
+                Err(_) => return Err("ReadError"),
+            }
+        }
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| "JSONDecodeError")?;
+        let rows = value["data"].as_array().ok_or("TypeError")?;
+        let mut indexed = Vec::with_capacity(rows.len());
+        for row in rows {
+            let index = row.get("index").and_then(Value::as_f64).ok_or("KeyError")?;
+            let vector = row
+                .get("embedding")
+                .and_then(Value::as_array)
+                .ok_or("KeyError")?
+                .iter()
+                .map(|x| x.as_f64().map(|x| x as f32).ok_or("ValueError"))
+                .collect::<Result<Vec<f32>, _>>()?;
+            indexed.push((index, vector));
+        }
+        // As Python's sorted: stable.
+        indexed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Ok(indexed.into_iter().map(|(_, v)| v).collect())
     }
 
     pub fn configured(
@@ -341,6 +429,7 @@ impl Worker {
             polish,
             summarize,
             mt,
+            embed: None,
             seconds,
             warmed: None,
             keys: Arc::default(),
@@ -359,6 +448,7 @@ impl Worker {
             endpoint
                 .strip_suffix("/v1/audio/transcriptions")
                 .or_else(|| endpoint.strip_suffix("/v1/chat/completions"))
+                .or_else(|| endpoint.strip_suffix("/v1/embeddings"))
                 .unwrap_or(endpoint)
                 .to_owned()
         };
@@ -374,6 +464,9 @@ impl Worker {
         }
         if let Some(fast) = &self.fast {
             stages.push(("asr_fast", base(fast), &self.models.fast));
+        }
+        if let Some(embed) = &self.embed {
+            stages.push(("embed", base(embed), &self.models.embed));
         }
         if let Some(mt) = &self.mt
             && (Some(mt), &self.models.mt) != (self.chat.as_ref(), text)
@@ -394,19 +487,26 @@ impl Worker {
                 {
                     return true;
                 }
-                // Some cloud servers (OpenRouter) keep speech models in a
-                // list of their own; a server on this Mac lists them all.
-                name.starts_with("asr")
-                    && !local(url)
+                // Some cloud servers (OpenRouter) keep speech and
+                // embedding models in a list of their own; a server on this
+                // Mac lists them all.
+                let separate = if name.starts_with("asr") {
+                    "/v1/audio/transcriptions/models"
+                } else if *name == "embed" {
+                    "/v1/embeddings/models"
+                } else {
+                    return false;
+                };
+                !local(url)
                     && self
-                        .listed(&format!("{url}/v1/audio/transcriptions/models"))
+                        .listed(&format!("{url}{separate}"))
                         .await
                         .contains(&model)
             }
         };
         // Concurrently, as Python's gather: one slow server costs 3 s at most.
-        let (a, b, c, d) = tokio::join!(probe(0), probe(1), probe(2), probe(3));
-        let found = [a, b, c, d];
+        let (a, b, c, d, e) = tokio::join!(probe(0), probe(1), probe(2), probe(3), probe(4));
+        let found = [a, b, c, d, e];
         let mut backends = serde_json::Map::new();
         // Where each runs: its server's host name, never its path or key.
         for ((name, url, model), ok) in stages.iter().zip(&found) {
@@ -473,6 +573,7 @@ impl Worker {
             "asr_fast" => Some((self.fast.as_deref()?, &self.models.fast)),
             "llm" => Some((self.chat.as_deref()?, &self.models.llm)),
             "mt" => Some((self.mt.as_deref()?, &self.models.mt)),
+            "embed" => Some((self.embed.as_deref()?, &self.models.embed)),
             _ => None,
         }
     }
@@ -485,7 +586,7 @@ impl Worker {
     /// Python's start-up warm-up: every stage, in the background, retried
     /// while its server is not up yet.
     pub fn warm_all(&self) {
-        let mut names = vec!["asr", "asr_fast", "llm"];
+        let mut names = vec!["asr", "asr_fast", "llm", "embed"];
         if self.separate_mt() {
             names.push("mt");
         }
@@ -496,12 +597,16 @@ impl Worker {
 
     /// Python's `warm_for`: when a listen session opens, the models it will
     /// use, while the user starts to speak.
-    pub fn warm_session(&self, fast: bool, chat: bool, translate: bool) {
+    pub fn warm_session(&self, fast: bool, chat: bool, translate: bool, respond: bool) {
         self.warm(if fast { "asr_fast" } else { "asr" }, 1);
         if translate {
             self.warm(if self.separate_mt() { "mt" } else { "llm" }, 1);
         } else if chat {
             self.warm("llm", 1);
+        }
+        // Respond looks in the notes, while notes are on.
+        if respond {
+            self.warm("embed", 1);
         }
     }
 
@@ -545,6 +650,11 @@ impl Worker {
                         .text("model", model.to_owned())
                         .part("file", file),
                 )
+            } else if name == "embed" {
+                let body = json!({"model":model,"input":["hi"]});
+                self.post(endpoint)
+                    .header("Content-Type", "application/json")
+                    .body(body.to_string())
             } else {
                 let body = json!({"model":model,"messages":[{"role":"user","content":"Hi"}],"max_tokens":1});
                 self.post(endpoint)

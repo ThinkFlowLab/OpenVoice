@@ -502,6 +502,7 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
             config.options.fast,
             matches!(mode, Mode::Polish | Mode::Summarize(_) | Mode::Respond),
             matches!(mode, Mode::Translate { .. }),
+            matches!(mode, Mode::Respond),
         );
     }
     event(ws, json!({"type":"ready","request_id":config.options.id})).await?;

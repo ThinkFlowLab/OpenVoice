@@ -108,8 +108,8 @@ are casual and mail formal, which the clean-up model is told. The
 `OPENVOICE_STYLES` file is not read. `history` is only for respond mode,
 which this host does not offer, so it is checked and ignored.
 
-Not yet read: notes, tools and MCP. The app may set them; they are ignored,
-so `/v1/health` reports no `embed` or `tts` stage.
+Not yet: speech output, so `/v1/health` reports no `tts` stage. While notes
+are on it reports the `embed` stage (see [Notes](#notes-openvoice_notes-318)).
 
 ### Opt-in bridge for the shared runner
 
@@ -710,14 +710,49 @@ call the model writes as text, and `tidy` on the answer. A cut-off answer
   answers `{"type":"reset"}` with `{"type":"reset"}` after the utterances
   queued before it.
 
-Unlike Python: no notes, so no passages and no `notes` flag in effect; a
+Unlike Python: notes are indexed but not yet put in the prompt, so no
+passages and no `notes` flag in effect; a
 `"python"` command is run as written (the app writes an absolute path);
 and a busy
 host refuses `?stream=1` with 429 before the stream starts.
 
+## Notes (`OPENVOICE_NOTES`, #318)
+
+As Python's `host/sessions/notes.py`, step 1 of 4: the index.
+`OPENVOICE_NOTES` names the settings file (`host/notes.example.json`), read as
+pydantic reads it (strict types, no extra keys, the same limits) and again
+whenever it changes; an invalid edit keeps the last valid settings. Unset, notes
+are off and `notes.sqlite` in the data folder (`OPENVOICE_DATA_DIR`, default
+`~/.openvoice`) is deleted.
+
+Each pass walks the folders as `os.walk` does (no hidden files or folders, no
+symbolic links, the size and count limits, Word and PDF files 20 times larger),
+splits each note into passages of at most 800 characters at headings,
+paragraphs and sentence ends, finds its terms, and embeds new and changed notes
+32 passages at a time through the `embed` route (`OPENVOICE_EMBED_URL`,
+`_MODEL`, `_KEY`; default `http://127.0.0.1:8106`,
+`Qwen/Qwen3-Embedding-0.6B`). A pass runs at start-up, every `rescan_minutes`
+and on `POST /v1/notes/reindex` (202). A failing embedding server fails the pass
+(`indexing: "failed"`); the next pass retries what is left.
+
+The index file is Python's: the same tables, terms as Python's JSON, vectors as
+normalized little-endian float32, the file `0600` in a `0700` folder, started
+again when damaged or when the embedding model changes. Either host reads what
+the other indexed without embedding it again. `/v1/capabilities` reports
+`notes` (files, passages, skipped, indexing), `GET /v1/notes/terms` lists the
+terms by how many files use them, and both routes answer 409 `notes_off`
+without valid settings. While notes are on, `/v1/health` lists the `embed`
+stage and warm-up includes it (a respond session warms it too).
+`tests/fixtures/notes_parity.py` writes what Python gives for settings,
+passages, terms, aliases, decoding, Word files and the term list.
+
+Not yet: PDF text (a PDF already in the index is kept, a new one waits),
+Chinese names as terms (jieba), and using the notes: passages in respond's
+prompt and terms in dictation.
+
 ## Remaining gaps
 
-Notes (`OPENVOICE_NOTES`, `/v1/notes/*`, learned terms), speaker labels,
+Notes in answers and dictation, PDF text and Chinese names as terms, speaker labels,
 speech output (`/v1/speak`), utterance backpressure (Python pauses reading
 at four queued utterances; this host refuses the ninth), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,

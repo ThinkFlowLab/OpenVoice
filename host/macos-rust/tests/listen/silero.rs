@@ -2,7 +2,7 @@ use super::*;
 
 // The integer-only signal from src/listen/silero.rs: noise, with a 250 Hz
 // triangle tone in 32 ms chunks 4 to 11 that Silero scores about 0.9.
-fn signal(chunks: usize) -> Vec<u8> {
+pub(super) fn signal(chunks: usize) -> Vec<u8> {
     let mut seed = 12345u32;
     (0..chunks * 512)
         .flat_map(|i| {

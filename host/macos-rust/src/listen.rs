@@ -201,7 +201,7 @@ pub(crate) struct Options {
     replacements: Replacements,
     /// `speed: "fast"`: the fast speech model, which this host must have.
     fast: bool,
-    dictionary: Dictionary,
+    pub(crate) dictionary: Dictionary,
     /// The requested language, "auto" by default.
     language: String,
     /// Polish only: where the text goes picks the style.
@@ -293,6 +293,11 @@ impl Options {
     pub(crate) fn history(&self) -> &[Turn] {
         &self.history
     }
+}
+
+/// A long recording cut at the pauses Silero hears (see `segment::pieces`).
+pub(crate) fn pieces(pcm: &[u8]) -> Vec<&[u8]> {
+    segment::pieces(pcm, Model::Silero)
 }
 
 /// `DictateOptions` this host supports, shared by /v1/listen and /v1/dictate.

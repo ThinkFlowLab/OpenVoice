@@ -717,8 +717,8 @@ host refuses `?stream=1` with 429 before the stream starts.
 
 ## Notes (`OPENVOICE_NOTES`, #318)
 
-As Python's `host/sessions/notes.py`, steps 1 to 3 of 4: the index, answers
-from it and terms in dictation.
+As Python's `host/sessions/notes.py`: the index, answers from it and terms in
+dictation.
 `OPENVOICE_NOTES` names the settings file (`host/notes.example.json`), read as
 pydantic reads it (strict types, no extra keys, the same limits) and again
 whenever it changes; an invalid edit keeps the last valid settings. Unset, notes
@@ -744,7 +744,24 @@ terms by how many files use them, and both routes answer 409 `notes_off`
 without valid settings. While notes are on, `/v1/health` lists the `embed`
 stage and warm-up includes it (a respond session warms it too).
 `tests/fixtures/notes_parity.py` writes what Python gives for settings,
-passages, terms, aliases, decoding, Word files and the term list.
+passages, terms (Chinese names jieba-rs finds as Python), aliases, decoding,
+Word and PDF files and the term list.
+
+Chinese names are terms as the `jieba-rs` crate finds them, for Python's
+jieba: the words its dictionary tags as people, places, organisations and
+other proper nouns. Names in the dictionary come out as Python's; a name it
+lacks (a colleague's, say) can be cut or tagged otherwise, since Python's
+jieba cuts and tags such runs in one pass, and jieba-rs's dictionary differs a
+little. So the two hosts can list different terms for the same note, and give
+different spelling hints in dictation; answers, which use the passages'
+vectors, are the same. The dictionary loads at the first Chinese note.
+
+PDF text comes from the `pdf-extract` crate, not pypdf: each page's text, a
+blank line between pages, "" for an encrypted PDF and for one the reader
+can't read. Its layout can differ from pypdf's: a line with no text between
+two lines is a blank line here, which pypdf drops, so such a PDF's passages
+can split at other places, and either host indexes a PDF changed since the
+other did as it reads it. An unchanged PDF the other host indexed is kept.
 
 In respond mode (`/v1/respond` and listen sessions) the request is embedded
 with Python's query instruction (2 s at most, then no notes) and up to four
@@ -768,12 +785,10 @@ confirmation is recognized with the dictionary's terms, as Python's.
 `tests/fixtures/notes_parity.py` also checks which utterances are looked up
 and the terms they give.
 
-Not yet: PDF text (a PDF already in the index is kept, a new one waits) and
-Chinese names as terms (jieba).
-
 ## Remaining gaps
 
-Notes' PDF text and Chinese names as terms, speaker labels,
+Chinese names a dictionary lacks and PDF layout as Python finds them (see
+Notes), speaker labels,
 speech output (`/v1/speak`), utterance backpressure (Python pauses reading
 at four queued utterances; this host refuses the ninth), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,

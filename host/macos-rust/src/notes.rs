@@ -1,5 +1,6 @@
 //! The user's notes folders, indexed on this Mac, as Python's
-//! host/sessions/notes.py (#318, notes step 1: the index).
+//! host/sessions/notes.py (#318): the index, answers from it and terms in
+//! dictation.
 //!
 //! OPENVOICE_NOTES names a JSON settings file (host/notes.example.json).
 //! Notes are split into short passages, embedded by the `embed` route and
@@ -7,9 +8,10 @@
 //! (`notes.sqlite` in its data folder), so either host can read what the
 //! other indexed. Nothing here logs a path, a passage or a term.
 //!
-//! Not yet, as in Python: PDF text (a PDF found is neither added nor
-//! dropped, so what the Python host indexed stays), Chinese names as terms
-//! (jieba), and using the passages in answers and dictation.
+//! PDF text comes from the pdf-extract crate, not Python's pypdf: the same
+//! PDF can give text laid out differently, so its passages can differ.
+//! Chinese names come from jieba-rs, not Python's jieba: a name its
+//! dictionary lacks can differ.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -310,8 +312,13 @@ pub fn read_note(path: &Path) -> io::Result<String> {
                 String::new()
             }))
         }
-        // Not yet: the PDF reader (notes step 4). scan() never reads one.
-        ".pdf" => Ok(String::new()),
+        ".pdf" => {
+            let data = fs::read(path)?;
+            Ok(pdf_text(&data).unwrap_or_else(|| {
+                eprintln!("Document not read");
+                String::new()
+            }))
+        }
         _ => {
             let data = fs::read(path)?;
             if data[..data.len().min(8192)].contains(&0) {
@@ -320,6 +327,52 @@ pub fn read_note(path: &Path) -> io::Result<String> {
             Ok(String::from_utf8_lossy(&data).into_owned())
         }
     }
+}
+
+/// Python's `pdf_text`, with pdf-extract for pypdf: each page's text, a
+/// blank line between pages, or "" for an encrypted PDF (one that needs no
+/// password too, as pypdf's `is_encrypted`). None where the reader fails or
+/// panics, as Python's catches whatever pypdf raises.
+fn pdf_text(data: &[u8]) -> Option<String> {
+    quietly(|| {
+        let doc = pdf_extract::Document::load_mem(data).ok()?;
+        if doc.is_encrypted() || doc.was_encrypted() {
+            return Some(String::new());
+        }
+        let mut pages = Vec::new();
+        for &n in doc.get_pages().keys() {
+            let mut text = String::new();
+            pdf_extract::output_doc_page(
+                &doc,
+                &mut pdf_extract::PlainTextOutput::new(&mut text),
+                n,
+            )
+            .ok()?;
+            pages.push(text);
+        }
+        Some(pages.join("\n\n"))
+    })
+    .flatten()
+}
+
+thread_local!(static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// `f`'s result, or None if it panics. The panic is not printed: its
+/// message could quote the document.
+fn quietly<T>(f: impl FnOnce() -> T) -> Option<T> {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !QUIET.with(|q| q.get()) {
+                previous(info)
+            }
+        }));
+    });
+    QUIET.with(|q| q.set(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    QUIET.with(|q| q.set(false));
+    result.ok()
 }
 
 #[derive(Default)]
@@ -703,7 +756,7 @@ fn is_lower(s: &str) -> bool {
 /// Python's `terms`: distinctive terms in a passage, first seen first, at
 /// most 20: words with an inner capital (openJiuwen), letters with digits
 /// (Qwen3, GB10), acronyms (MCP) and capitalised words inside a sentence
-/// (names). Not yet: Chinese names (jieba, notes step 4).
+/// (names), then Chinese names.
 pub fn terms(text: &str, exclude: &[String]) -> Vec<String> {
     let skip: HashSet<String> = exclude.iter().map(|e| casefold(e)).collect();
     let mut out: Vec<String> = Vec::new();
@@ -737,7 +790,44 @@ pub fn terms(text: &str, exclude: &[String]) -> Vec<String> {
             }
         }
     }
+    for word in chinese_names(text) {
+        if !out.contains(&word) && !skip.contains(&casefold(&word)) {
+            out.push(word);
+            if out.len() == 20 {
+                break;
+            }
+        }
+    }
     out
+}
+
+/// jieba's tags for people, places, organisations and other proper nouns.
+const NAME_TAGS: [&str; 6] = ["nr", "nrfg", "nrt", "ns", "nt", "nz"];
+
+fn han(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&c)
+}
+
+/// Python's `chinese_names`, with jieba-rs for Python's jieba: the words
+/// its dictionary tags as people, places, organisations or other proper
+/// nouns, 2 to 8 Han characters. The dictionary loads at the first Chinese
+/// note. A name the dictionary lacks can come out otherwise than Python's
+/// jieba finds it (its HMM cuts and tags such runs in one pass).
+pub fn chinese_names(text: &str) -> Vec<String> {
+    static JIEBA: LazyLock<jieba_rs::Jieba> = LazyLock::new(jieba_rs::Jieba::new);
+    if !text.chars().any(han) {
+        return Vec::new();
+    }
+    JIEBA
+        .tag(text, true)
+        .into_iter()
+        .filter(|t| {
+            NAME_TAGS.contains(&t.tag)
+                && t.word.chars().all(han)
+                && (2..=8).contains(&t.word.chars().count())
+        })
+        .map(|t| t.word.to_owned())
+        .collect()
 }
 
 /// Python's `spoken`: how a term is heard, as a dictionary alias
@@ -1093,20 +1183,6 @@ impl Index {
             rows.collect::<Result<_, _>>()
                 .map_err(|_| "DatabaseError")?
         };
-        // Not yet: PDF text (notes step 4). A PDF the index has stays as it
-        // is, one it hasn't waits.
-        current.retain(|path, stamp| {
-            if suffix(path).to_lowercase() != ".pdf" {
-                return true;
-            }
-            match known.get(path) {
-                Some(&(Some(m), Some(s))) => {
-                    *stamp = (m, s);
-                    true
-                }
-                _ => false,
-            }
-        });
         let gone: Vec<&String> = known.keys().filter(|p| !current.contains_key(*p)).collect();
         let mut new: Vec<&String> = current
             .iter()
@@ -1724,6 +1800,65 @@ mod tests {
             );
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pdfs_give_pythons_passages() {
+        let dir = tempfile();
+        for (i, case) in cases("pdf").iter().enumerate() {
+            let path = dir.join(format!("{i}.pdf"));
+            fs::write(&path, hex(case["hex"].as_str().unwrap())).unwrap();
+            let got: Vec<Value> = passages(&read_note(&path).unwrap())
+                .into_iter()
+                .map(|(h, t)| json!([h, t]))
+                .collect();
+            assert_eq!(Value::from(got), case["passages"], "pdf {i}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // Where pdf-extract and pypdf differ: a line with no text between two
+    // lines is a blank line here, and pypdf drops it.
+    #[test]
+    fn a_pdfs_blank_line_is_kept() {
+        let page = cases("pdf")[2]["hex"].as_str().unwrap().to_owned();
+        let one = String::from_utf8(hex(&page)).unwrap();
+        let two = one.replace(
+            "(Sam met Priya about openJiuwen.) Tj T*",
+            "(Sam met Priya.) Tj T*\n() Tj T*\n(About openJiuwen.) Tj T*",
+        );
+        // The stream's length and the offsets after it move.
+        let shift = two.len() - one.len();
+        let fixed = fix_pdf(&two, shift);
+        assert_eq!(
+            pdf_text(fixed.as_bytes()).unwrap().trim(),
+            "Sam met Priya.\n\nAbout openJiuwen."
+        );
+    }
+
+    /// The PDF with its content stream's /Length and the cross-reference
+    /// offsets after it moved on by `shift` bytes.
+    fn fix_pdf(text: &str, shift: usize) -> String {
+        let stream = text.find("stream\n").unwrap();
+        let length = Regex::new(r"/Length (\d+)").unwrap();
+        let mut out = length
+            .replace(text, |c: &regex::Captures| {
+                format!("/Length {}", c[1].parse::<usize>().unwrap() + shift)
+            })
+            .into_owned();
+        let xref = Regex::new(r"(?m)^(\d{10}) 00000 n $").unwrap();
+        out = xref
+            .replace_all(&out, |c: &regex::Captures| {
+                let at: usize = c[1].parse().unwrap();
+                format!("{:010} 00000 n ", if at > stream { at + shift } else { at })
+            })
+            .into_owned();
+        let start = Regex::new(r"startxref\n(\d+)").unwrap();
+        start
+            .replace(&out, |c: &regex::Captures| {
+                format!("startxref\n{}", c[1].parse::<usize>().unwrap() + shift)
+            })
+            .into_owned()
     }
 
     #[test]

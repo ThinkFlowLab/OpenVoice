@@ -2,7 +2,8 @@
 //! and its index deleted; on, the notes are embedded by the `embed` route,
 //! counted in /v1/capabilities, their terms listed and indexed again on
 //! request. In a dictation session, the terms of the notes an utterance
-//! matches spell the next utterances.
+//! matches spell the next utterances. Chinese names are terms, and a PDF's
+//! text is indexed.
 use crate::{http::request, Host, TempDir};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -353,8 +354,95 @@ pub fn run(command: &str) -> Result<(), String> {
         )?;
     }
     host.finish(false)?;
+    names_and_pdf(command, &models, &embed)?;
     embed.finish()?;
     speech.finish()
+}
+
+/// A one-page PDF whose page shows `line` in Helvetica.
+fn pdf(line: &str) -> Vec<u8> {
+    let content = format!("BT /F1 12 Tf 72 760 Td 14 TL ({line}) Tj T* ET");
+    let objects = [
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> \
+         /Contents 2 0 R >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Catalog /Pages 4 0 R >>".to_owned(),
+    ];
+    let mut out = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out += &format!("{} 0 obj\n{body}\nendobj\n", i + 1);
+    }
+    let xref = out.len();
+    out += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for o in offsets {
+        out += &format!("{o:010} 00000 n \n");
+    }
+    out += &format!(
+        "trailer\n<< /Size {} /Root 5 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    );
+    out.into_bytes()
+}
+
+/// Chinese names in a note are terms, as jieba finds them; a PDF's text is
+/// indexed.
+fn names_and_pdf(command: &str, models: &[(&str, &str)], embed: &Embedder) -> Result<(), String> {
+    let folder = TempDir::new()?;
+    let notes = folder.0.join("notes");
+    std::fs::create_dir(&notes).map_err(|e| e.to_string())?;
+    write(
+        &notes.join("会议.md"),
+        "# 会议\n\n张伟和王芳明天去上海见阿里巴巴的人。",
+    )?;
+    std::fs::write(
+        notes.join("plan.pdf"),
+        pdf("Sam met Priya about openJiuwen."),
+    )
+    .map_err(|e| e.to_string())?;
+    let settings = folder.0.join("notes.json");
+    write(&settings, &json!({"folders": [notes]}).to_string())?;
+    let mut on = models.to_vec();
+    on.push((
+        "OPENVOICE_NOTES",
+        settings.to_str().ok_or("temporary path is not UTF-8")?,
+    ));
+    let before = embed.seen().len();
+    let host = Host::start_in(command, None, &on, Arc::new(TempDir::new()?))?;
+    let ready = notes_when(&host, |n| n["indexing"] == "ready" && n["files"] == 2)?;
+    check(
+        "a Chinese note and a PDF are indexed",
+        ready["passages"] == 2 && ready["skipped"] == 0,
+        &ready,
+    )?;
+    let seen = embed.seen()[before..].to_vec();
+    check(
+        "a PDF's text is embedded",
+        seen == [
+            vec!["Sam met Priya about openJiuwen.".to_owned()],
+            vec!["会议\n张伟和王芳明天去上海见阿里巴巴的人。".to_owned()],
+        ],
+        format!("{seen:?}"),
+    )?;
+    let (status, terms) = request(host.port, "GET", "/v1/notes/terms", "application/json", &[])?;
+    let want = json!([
+        {"term": "openJiuwen", "alias": "open jiuwen", "files": 1},
+        {"term": "Priya", "alias": null, "files": 1},
+        {"term": "上海", "alias": null, "files": 1},
+        {"term": "张伟", "alias": null, "files": 1},
+        {"term": "王芳", "alias": null, "files": 1},
+        {"term": "阿里巴巴", "alias": null, "files": 1},
+    ]);
+    check(
+        "Chinese names and a PDF's terms are listed",
+        status == 200 && terms["terms"] == want,
+        &terms,
+    )?;
+    host.finish(false)
 }
 
 /// Respond with notes on: the matching passage goes in the prompt, the

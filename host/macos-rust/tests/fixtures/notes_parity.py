@@ -1,30 +1,29 @@
 """Writes notes-parity.json: what the Python host's notes module (host/sessions/notes.py) gives for settings files,
-passages, terms, spoken aliases, decoding, Word files and the term list, so the Rust host's port (src/notes.rs) is
-checked against the Python functions themselves.
+passages, terms, spoken aliases, decoding, Word and PDF files and the term list, so the Rust host's port
+(src/notes.rs) is checked against the Python functions themselves.
 
 Run from the repository root with the host's Python (CI's 3.12) and the host's requirements, after any change to
 host/sessions/notes.py:
 
     PYTHONPATH=. python3.12 host/macos-rust/tests/fixtures/notes_parity.py
-
-Chinese names (jieba) are left out of `terms` until the Rust host finds them too (#318, notes step 4).
 """
 import io
 import json
 import random
 import tempfile
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+from pypdf import PdfWriter
 
 from host.sessions import notes, prompts
 from host.sessions.notes import (Hit, Index, Settings, dictation_terms, noted_key, passages, read_note, spoken, terms,
                                  worth_looking_up)
 
-notes.chinese_names = lambda text: []  # not ported yet
 
 OUT = Path(__file__).with_name("notes-parity.json")
 rng = random.Random(318)
@@ -98,6 +97,18 @@ term_texts = [
     ("STRASSE straße Straße", ["STRASSE"]), ("Ǆemal Sam", ["ǆemal"]), ("Kelvin Sam", ["\u212aelvin"]),
     ("Café Zoë naïve Sam", []), (" ".join(f"Word{i} ABC{i}" for i in range(30)), []), ("中文Sam和Bob", []),
 ]
+# Chinese names that jieba-rs (the Rust host's) finds as Python's jieba does: names it lacks can differ.
+chinese = [
+    "周四上午十点在北京发布。", "张伟和王芳去上海开会，李娜留在深圳。", "我们和阿里巴巴、腾讯、华为谈过合作。",
+    "清华大学和北京大学的老师来了。", "王小明明天去杭州找刘德华。", "欧阳娜娜在台北。",
+    "马云说淘宝是阿里巴巴的。", "中国人民银行宣布降息。", "他在长江边上看黄河。", "诸葛亮和司马懿是对手。",
+    "我叫李雷，她叫韩梅梅。", "OpenVoice在GB10上跑Qwen3，张三负责。", "今天天气很好", "微软的Windows和苹果的iPhone",
+    "广东省广州市天河区", "联合国教科文组织总部在巴黎。", "东京、纽约和伦敦", "孙悟空大闹天宫",
+    "小王和老李去了内蒙古自治区", "中华人民共和国成立于一九四九年。", "汉" * 9, "上海上海上海",
+    "毛泽东思想", "我爱北京天安门", "李白杜甫白居易", "华为技术有限公司在深圳市龙岗区",
+    "张伟，张伟，张伟。", "北京" + "，北京" * 30, "习近平主席会见了普京总统。", "李娜Sam北京Bob",
+]
+term_texts += [(t, []) for t in chinese] + [("张伟和王芳在北京", ["北京"]), ("北京和Beijing", ["beijing"])]
 alphabet = ["Sam", "sam", "SAM", "eBay", "Qwen3", "GB10", "x9", "Monday", "I", "OK", ". ", ": ", "\n", " ", " ", "(",
             "“", "#", "-", "*", "_", ">", "，", "。", "Zoë", "AB", "ABCDEFG"]
 for _ in range(200):
@@ -181,7 +192,60 @@ lists = [
     ([("a", ["Straße", "STRASSE"])], ["strasse"], []), ([], [], []),
 ]
 
+def pdf(pages, compress=False):
+    """A small PDF: each page's lines in Helvetica, a line apart."""
+    objs = []
+
+    def add(body):
+        objs.append(body)
+        return len(objs)
+    font = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    pages_id = len(objs) + 1 + 2 * len(pages)
+    kids = []
+    for lines in pages:
+        shown = [b"(" + line.encode("cp1252").replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+                 + b") Tj T*" for line in lines]
+        data = b"\n".join([b"BT /F1 12 Tf 72 760 Td 14 TL", *shown, b"ET"])
+        if compress:
+            data = zlib.compress(data, 9)
+        content = add(b"<< /Length %d%s >>\nstream\n" % (len(data), b" /Filter /FlateDecode" if compress else b"")
+                      + data + b"\nendstream")
+        kids.append(add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 %d 0 R >> >>"
+                        b" /Contents %d 0 R >>" % (pages_id, font, content)))
+    add(b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % k for k in kids) + b"] /Count %d >>" % len(kids))
+    catalog = add(b"<< /Type /Catalog /Pages %d 0 R >>" % pages_id)
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, catalog, xref)
+    return bytes(out)
+
+
+def encrypted(data, password):
+    writer = PdfWriter(clone_from=io.BytesIO(data))
+    writer.encrypt(password, owner_password="owner", algorithm="RC4-128")
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+# PDFs whose passages pypdf and the Rust host's pdf-extract agree on, and the ones neither reads. They differ on
+# blank lines inside a page (pypdf drops one between two lines of text): see src/notes.rs.
+pages = pdf([["First page about GB10."], [], ["Third page: Qwen3 and MCP.", "Café naïve – “quotes” (x) \\ y"]],
+            compress=True)
+pdfs = [pages, pdf([[]]), pdf([["Sam met Priya about openJiuwen."]]), encrypted(pages, ""), encrypted(pages, "secret"),
+        b"%PDF-1.4\nnot really", pages[:300], b""]
+
 with tempfile.TemporaryDirectory() as tmp:
+    papers = []
+    for i, data in enumerate(pdfs):
+        p = Path(tmp) / f"{i}.pdf"
+        p.write_bytes(data)
+        papers.append({"hex": data.hex(), "passages": [list(x) for x in passages(read_note(p))]})
     decoded = []
     for i, data in enumerate(raw):
         p = Path(tmp) / f"{i}.md"
@@ -263,6 +327,7 @@ cases = {
     "dumps": [{"words": w, "json": json.dumps(w)} for w in (["a", "B"], [], ["\"\\\n\t\x7f", "é中😀"], ["\x00\x1f"])],
     "decoded": decoded,
     "docx": docs,
+    "pdf": papers,
     "term_list": [{"rows": [[p, t] for p, t in rows], "exclude": ex, "extra": extra,
                    "list": Index.term_list(SimpleNamespace(rows=[(p, "", "", t) for p, t in rows]), ex, extra)}
                   for rows, ex, extra in lists],

@@ -236,7 +236,15 @@ press it. It needs ⌘, ⌥ or ⌃ unless it is an F key, and it is registered
 with the system (`RegisterEventHotKey`, no permission needed), so the app
 in front no longer receives it. A shortcut macOS uses (System Settings →
 Keyboard → Keyboard Shortcuts) or another mode has is refused, and ⌘C, ⌘V
-and other commands every app uses need a second press. Shortcuts other
+and other commands every app uses need a second press. The Fn (Globe) key
+works as a hotkey too, tapped like a modifier. macOS usually acts on the
+key itself — emoji picker, input source or Dictation, set in System
+Settings → Keyboard ("Press 🌐 key to") — and that is system-wide, not per
+app: while it does, Settings refuses the key for a hotkey and says where to
+switch it off, and shows the same warning beside the hotkey. Fn with another
+key or click (Fn+F5, Fn+←) never starts dictation. A keyboard that doesn't
+report Fn to macOS (some third-party ones) can't use the key here.
+Shortcuts other
 apps register can't be detected: the first app to get the key wins. What the
 clipboard held, text, images or files, is put back after each paste.
 The hotkeys also work while an OpenVoice window is in front. With Finder or

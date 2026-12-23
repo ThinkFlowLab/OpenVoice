@@ -473,8 +473,8 @@ private struct ShortcutsStep: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(tr("Shortcuts", "快捷键"))
                 .font(.title.bold())
-            Text(tr("OpenVoice's four modes, each its own key. Click a key below to change it: tap a modifier on its own, or press a shortcut such as ⌥Space. Esc cancels.",
-                    "OpenVoice 的四种工作模式，各有自己的热键。点下方的键即可更改：单独轻按一个修饰键，或按下快捷键，例如 ⌥Space。按 Esc 取消。"))
+            Text(tr("OpenVoice's four modes, each its own key. Click a key below to change it: tap a modifier on its own (the Fn key too), or press a shortcut such as ⌥Space. Esc cancels.",
+                    "OpenVoice 的四种工作模式，各有自己的热键。点下方的键即可更改：单独轻按一个修饰键（Fn 键也可以），或按下快捷键，例如 ⌥Space。按 Esc 取消。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
 

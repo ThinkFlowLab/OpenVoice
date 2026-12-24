@@ -254,8 +254,20 @@ impl Store {
         }
     }
 
-    fn delete(&self, id: &str) {
-        let _ = fs::remove_dir_all(self.dir.join(id));
+    /// The job's folder, gone. A folder already gone is no error.
+    fn delete(&self, id: &str) -> io::Result<()> {
+        match fs::remove_dir_all(self.dir.join(id)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// The recording of a done or cancelled job, if a crash in `end` left
+    /// it: the status is saved first, so the job never resumes without it.
+    fn tidy(&self, job: &Job) {
+        if !job.active() && job.status != "failed" {
+            let _ = fs::remove_file(self.dir.join(&job.id).join("audio.pcm"));
+        }
     }
 }
 
@@ -295,8 +307,11 @@ impl Jobs {
             running: Mutex::default(),
             uploads: Semaphore::new(1),
         });
-        for job in inner.store.all().into_iter().filter(Job::active) {
-            let _ = inner.queue.send(job.id);
+        for job in inner.store.all() {
+            inner.store.tidy(&job);
+            if job.active() {
+                let _ = inner.queue.send(job.id);
+            }
         }
         tokio::spawn(work(inner.clone(), rx));
         Ok(Self(Some(inner)))
@@ -437,7 +452,15 @@ impl Jobs {
             Err(response) => return response,
         };
         stop(inner, id).await;
-        inner.store.delete(id);
+        // Kept on disk, the job would come back after a restart: never
+        // report that as deleted. The client can delete again.
+        if inner.store.delete(id).is_err() {
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Could not delete the job.",
+            );
+        }
         StatusCode::NO_CONTENT.into_response()
     }
 }
@@ -642,8 +665,9 @@ mod tests {
         fs::write(dir.join(&job.id).join("job.json"), b"{\"id\":1}").unwrap();
         assert!(store.load(&job.id).is_none());
         assert!(store.all().is_empty());
-        store.delete(&job.id);
+        store.delete(&job.id).unwrap();
         assert!(!dir.join(&job.id).exists());
+        store.delete(&job.id).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 }

@@ -101,7 +101,12 @@ The `dictionary` option is accepted in every mode, with Python's limits (500
 terms, 10 aliases each, 100 characters). Its terms go to the speech model as
 `prompt`, to translation as Hy-MT2's terminology prompt, and to summaries as
 "Spell these as written". In polish mode an alias sends the transcript to the
-clean-up model, which writes it as its term, as in Python. A listen `start`
+clean-up model, which writes it as its term, as in Python. Where aliases
+become terms here (the literal style, and the clean-up guard), they are
+replaced in one pass over the text: the longest alias at a place wins, and a
+term written in is not matched again. Python replaces one entry after
+another, so a term holding another entry's alias changes again there, and
+the text can grow without bound (#357). A listen `start`
 message may be up to 1 MiB, the same room as `/v1/dictate` options.
 
 `language`, `context` and `history` are accepted in every mode and checked as
@@ -734,12 +739,15 @@ and `host/jobs/__init__.py`, with the same routes, statuses and errors
   for `POST /v1/jobs/{id}/retry`. `done` and `cancelled` delete the audio.
 - **Restart:** startup queues every `queued` or `running` job, oldest
   first, from its first piece not done. A `SIGKILL` loses only the piece in
-  flight.
+  flight. Startup also removes the audio a `done` or `cancelled` job left:
+  the status is saved before the audio goes, so a crash between the two
+  leaves it (#357).
 - **Cancel and delete:** both abort the job's task, which drops its model
   request at once, and wait for it. A job that finished meanwhile stays
   `done`. Delete then removes the folder. A cancel that cannot be saved
   gets `500 internal`, as in Python, and can be repeated: the job would
-  otherwise resume after a restart.
+  otherwise resume after a restart. So does a delete that cannot remove the
+  folder (#357); Python answers `204` there.
 
 ## Respond mode, tools and confirmations (#318)
 

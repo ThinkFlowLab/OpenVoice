@@ -573,6 +573,65 @@ fn an_upload_takes_one_of_the_four_request_slots() {
     assert_eq!(submit(&host, &pcm, TRANSCRIBE).0, 202);
 }
 
+// A delete that cannot remove the folder must not look done: after a
+// restart the job would come back (#357). 500, and a second try can succeed.
+#[test]
+fn a_delete_that_fails_is_an_error_and_can_be_repeated() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let data = Data::new();
+    let host = launch(&data);
+    let id = submit(&host, &speech(2000), TRANSCRIBE).1["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    reply(piece(&host).0, 200, &text("short job"));
+    let done = poll(&host, &id, "done");
+    let folder = data.job(&id);
+    let delete = || http(&host, "DELETE", &format!("/v1/jobs/{id}"), "", b"");
+    std::fs::set_permissions(&folder, Permissions::from_mode(0o500)).unwrap();
+    let refused = delete();
+    let stored = get(&host, &id);
+    // Restored before any assert, so the folder can always be removed.
+    std::fs::set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        (refused.0, &refused.1["error"]["code"]),
+        (500, &json!("internal"))
+    );
+    assert_eq!(stored, (200, done));
+    assert_eq!(delete().0, 204);
+    assert!(!folder.exists());
+}
+
+// `end` saves the status before it removes the recording, so a crash
+// between the two leaves a done job with its audio. A restart removes it,
+// and keeps a failed job's recording for its retry (#357).
+#[test]
+fn a_restart_removes_recordings_a_done_job_left() {
+    let data = Data::new();
+    let (done, failed) = {
+        let host = launch(&data);
+        let done = submit(&host, &speech(1000), TRANSCRIBE).1["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        reply(piece(&host).0, 200, &text("short job"));
+        poll(&host, &done, "done");
+        let failed = submit(&host, &speech(1000), TRANSCRIBE).1["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        reply(piece(&host).0, 200, r#"{"text":["invalid"]}"#);
+        poll(&host, &failed, "failed");
+        (done, failed)
+    };
+    let left = data.job(&done).join("audio.pcm");
+    std::fs::write(&left, speech(1000)).unwrap();
+    let host = launch(&data);
+    assert_eq!(get(&host, &done).1["status"], "done");
+    assert!(!left.exists());
+    assert!(data.job(&failed).join("audio.pcm").exists());
+}
+
 // A job stored with omitted options means polish. Resumed on a host that
 // can't polish, it fails instead of silently running as transcribe.
 #[test]

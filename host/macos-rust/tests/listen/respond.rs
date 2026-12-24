@@ -186,7 +186,9 @@ fn respond_answers_typed_requests_with_history_and_selection() {
         "/v1/respond",
         &json!({"request_id": "r1", "text": "Now in French.", "output_language": "fr",
                 "history": [{"role": "user", "content": "Say hi."}, {"role": "assistant", "content": "Hi!"}],
-                "context": {"selected_text": "See you at 3."}})
+                "context": {"selected_text": "See you at 3."},
+                // Computer use (Labs) is not offered yet: a valid option changes nothing.
+                "computer": {"enabled": true, "approval": "auto", "apps": ["com.apple.mail"]}})
         .to_string(),
     );
     let (stream, payload) = a.chat();
@@ -251,6 +253,15 @@ fn respond_answers_typed_requests_with_history_and_selection() {
         ),
         (r#"{"text":"x","extra":1}"#, "bad_request"),
         (
+            r#"{"text":"x","computer":{"enabled":true,"extra":1}}"#,
+            "bad_request",
+        ),
+        (r#"{"text":"x","computer":{"enabled":1}}"#, "bad_request"),
+        (
+            r#"{"text":"x","computer":{"apps":["not a bundle id"]}}"#,
+            "bad_request",
+        ),
+        (
             r#"{"text":"x","output_language":"xx"}"#,
             "unsupported_option",
         ),
@@ -269,6 +280,23 @@ fn respond_answers_typed_requests_with_history_and_selection() {
         (status, &result["error"]["code"]),
         (404, &json!("not_found"))
     );
+    // A computer-use task's question takes a choice (Labs); none waits here.
+    for (body, status, code) in [
+        (r#"{"id":"nope","choice":"always"}"#, 404, "not_found"),
+        (r#"{"id":"nope","choice":"maybe"}"#, 400, "bad_request"),
+        (r#"{"id":"nope","choice":true}"#, 400, "bad_request"),
+        (r#"{"id":"nope"}"#, 400, "bad_request"),
+    ] {
+        let (got, result) = post(&a.host, "/v1/confirm", body).join().unwrap();
+        assert_eq!(
+            (got, &result["error"]["code"]),
+            (status, &json!(code)),
+            "{body}"
+        );
+    }
+    // The Stop button with no task running.
+    let (status, result) = post(&a.host, "/v1/task/stop", "").join().unwrap();
+    assert_eq!((status, result), (200, json!({"stopped": false})));
     let caps = capabilities(&a.host);
     assert!(
         caps["modes"]

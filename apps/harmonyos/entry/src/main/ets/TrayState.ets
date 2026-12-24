@@ -23,7 +23,9 @@ export function trayMenus(): statusBarManager.StatusBarGroupMenu[] {
     };
     menus.unshift([{ title: actionTitle('transcribe', 'Transcribe'), menuCode: 'transcribe', menuAction: recording },
       { title: actionTitle('translate', 'Translate'), menuCode: 'translate', menuAction: recording },
-      { title: 'Translate Window', menuCode: 'translations', menuAction: recording }]);
+      { title: actionTitle('agent', 'Agent'), menuCode: 'agent', menuAction: recording }]);
+    menus.splice(1, 0, [{ title: 'Translate Window', menuCode: 'translations', menuAction: recording },
+      { title: 'Agent Window', menuCode: 'conversation', menuAction: recording }]);
   }
   return menus;
 }

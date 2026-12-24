@@ -191,6 +191,38 @@ function runtimeHarness() {
   }
   {
     const h = harness({ authorized: false });
+    await h.api.requestDictation({}, 'agent'); await flush();
+    const s = h.sockets[0];
+    assert.equal(JSON.parse(s.sent[0]).options.mode, 'respond');
+    s.event({ type: 'transcript', raw: 'Q' });
+    for (const text of ['he','llo']) s.event({ type: 'delta', text });
+    await flush();
+    assert.equal(h.values.get('answerPreview'), 'hello');
+    for (let n = 1; n <= 12; n++) {
+      const f = final(n, n === 12 ? '' : 'A'+n);
+      f.result.raw = 'Q'+n;
+      s.event(f); s.event(f);
+    }
+    s.event({ type: 'done' }); await flush();
+    await h.api.requestDictation({}, 'agent'); await flush();
+    const next = h.sockets[1];
+    const history = JSON.parse(next.sent[0]).options.history;
+    assert.equal(history.length, 20);
+    assert.equal(history[0].content, 'Q2');
+    assert.equal(history[19].content, 'A11');
+    h.api.clearConversation(); await flush();
+    assert.equal(JSON.parse(next.sent.at(-1)).type, 'reset');
+    next.event({type:'final',utterance:1,result:{request_id:'old',raw:'old',text:'old'}});
+    next.event({type:'reset'}); await flush();
+    await h.api.cancelDictation();
+    next.event({ type:'delta', text:'late' }); await flush();
+    assert.equal(h.values.get('answers').length, 0);
+    assert.equal(h.values.get('answerPreview'), '');
+    assert.deepEqual(h.pasted, []);
+    console.log('PASS voice Agent without injection, deltas, history limit, reset and cancellation');
+  }
+  {
+    const h = harness({ authorized: false });
     const start = h.api.requestDictation({}, 'translate');
     await flush(); h.authorize(); await start; await flush();
     const s = h.sockets[0];

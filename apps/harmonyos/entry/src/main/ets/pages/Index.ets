@@ -1,3 +1,4 @@
+import { openAgent } from '../entryability/AgentAbility';
 import { openTranslate } from '../entryability/TranslateAbility';
 import { VoiceMode, cancelDictation, requestDictation } from '../DictateSession';
 import { requestTextInjectionAuthorization } from '../TextInsertion';
@@ -141,7 +142,10 @@ struct Index {
       Column({ space: 24 }) {
         this.section('Hotkeys', this.hotkeyStatus)
         this.section('Transcribe', 'Speech is captured and processed by the local Host.')
-        this.section('Agent', 'Agent conversation is not available yet.')
+        this.section('Agent', 'Ask by voice. Answers stay in the conversation until you clear it or quit.')
+        Button('Agent Window').onClick(() => {
+          void openAgent(this.context()).catch((error: Error) => { this.clientNotice = error.message; });
+        })
         this.translationSettings()
         this.section('Pause Detection', 'Pause and silence controls are not available yet.')
         Divider()
@@ -174,7 +178,7 @@ struct Index {
       Row({ space: 12 }) {
         this.modeButton('transcribe', 'Transcribe')
         this.modeButton('translate', 'Translate')
-        Button('Agent').enabled(false)
+        this.modeButton('agent', 'Agent')
         if (this.phase === 'recording' || this.phase === 'connecting' || this.phase === 'finishing') {
           Button('Cancel').onClick(() => { void cancelDictation(); })
         }

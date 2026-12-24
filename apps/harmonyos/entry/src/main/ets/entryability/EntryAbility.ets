@@ -1,3 +1,4 @@
+import { openAgent } from './AgentAbility';
 import { openTranslate } from './TranslateAbility';
 import { audioCapture } from '../AudioCapture';
 import { VoiceMode, initializeDictation, requestDictation, setDictationStateListener, shutdownDictation } from '../DictateSession';
@@ -27,11 +28,14 @@ export default class EntryAbility extends UIAbility {
     statusBarManager.on('statusBarIconClick', () => { void this.showConfiguration(); });
     statusBarManager.on('rightMenuClick', (event) => {
       const mode = event.data?.['menuCode'];
-      if (mode === 'transcribe' || mode === 'translate') {
+      if (mode === 'transcribe' || mode === 'translate' || mode === 'agent') {
         void this.toggleMode(mode);
       } else if (event.data?.['menuCode'] === 'translations') {
         void openTranslate(this.context).catch((error: Error) =>
           hilog.error(0, 'OpenVoice', 'Open Translate window failed: %{public}s', error.message));
+      } else if (event.data?.['menuCode'] === 'conversation') {
+        void openAgent(this.context).catch((error: Error) =>
+          hilog.error(0, 'OpenVoice', 'Open Agent window failed: %{public}s', error.message));
       } else if (event.data?.['menuCode'] === 'settings') {
         AppStorage.setOrCreate('clientTab', SETTINGS_TAB_INDEX);
         void this.showConfiguration();
@@ -103,15 +107,15 @@ export default class EntryAbility extends UIAbility {
       if (this.destroyed) return;
       AppStorage.setOrCreate('recordingOverlayReady', true);
       trayState.refresh(this.context);
-      const shortcuts = await this.hotkeys.register(mode => {
-        if (mode !== 'agent') void this.toggleMode(mode);
-      }, ['transcribe', 'translate']);
+      const shortcuts = await this.hotkeys.register(mode => { void this.toggleMode(mode); });
       if (this.destroyed) return;
       AppStorage.setOrCreate('hotkeyStatus', shortcuts.join(' ? '));
       AppStorage.setOrCreate('transcribeShortcut',
         shortcuts.some(item => item.startsWith('transcribe') && item.endsWith(' registered')) ? 'Alt+Space' : '');
       AppStorage.setOrCreate('translateShortcut',
         shortcuts.some(item => item.startsWith('translate') && item.endsWith(' registered')) ? 'Alt+Shift+Space' : '');
+      AppStorage.setOrCreate('agentShortcut',
+        shortcuts.some(item => item.startsWith('agent') && item.endsWith(' registered')) ? 'Ctrl+Alt+Space' : '');
       trayState.refresh(this.context);
     } catch (error) {
       if (!this.destroyed) {

@@ -243,6 +243,22 @@ fn respond_answers_typed_requests_with_history_and_selection() {
             .starts_with("experimental-")
     );
 
+    // No finish_reason at all, with or without [DONE]: an answer, as in
+    // Python. Only "length" marks a cut-off; servers that leave the reason
+    // out would otherwise never answer (#357).
+    for end in ["data: [DONE]\n\n", ""] {
+        let answer = post(&a.host, "/v1/respond", r#"{"text":"Say hi."}"#);
+        let (stream, _) = a.chat();
+        let chunk = json!({"choices":[{"delta":{"content":"Hi!"}}]});
+        reply(stream, 200, &format!("data: {chunk}\n\n{end}"));
+        let (status, result) = answer.join().unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(
+            (result["text"].clone(), result["warnings"].clone()),
+            (json!("Hi!"), json!([]))
+        );
+    }
+
     for (body, code) in [
         (r#"{"text":""}"#, "bad_request"),
         (

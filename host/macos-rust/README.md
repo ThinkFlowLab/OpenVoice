@@ -100,7 +100,12 @@ The `dictionary` option is accepted in every mode, with Python's limits (500
 terms, 10 aliases each, 100 characters). Its terms go to the speech model as
 `prompt`, to translation as Hy-MT2's terminology prompt, and to summaries as
 "Spell these as written". In polish mode an alias sends the transcript to the
-clean-up model, which writes it as its term, as in Python. A listen `start`
+clean-up model, which writes it as its term, as in Python. Where aliases
+become terms here (the literal style, and the clean-up guard), they are
+replaced in one pass over the text: the longest alias at a place wins, and a
+term written in is not matched again. Python replaces one entry after
+another, so a term holding another entry's alias changes again there, and
+the text can grow without bound (#357). A listen `start`
 message may be up to 1 MiB, the same room as `/v1/dictate` options.
 
 `language`, `context` and `history` are accepted in every mode and checked as

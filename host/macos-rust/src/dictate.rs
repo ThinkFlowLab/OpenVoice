@@ -13,7 +13,14 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::{ffi::OsStr, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    ffi::OsStr,
+    ops::ControlFlow,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -23,17 +30,71 @@ use tokio::{
 
 pub(crate) const UPLOAD: Duration = Duration::from_secs(60);
 
+// As Python: finished results are kept for retries this long, and at most
+// this many.
+const KEEP_SECONDS: u64 = 600;
+const KEEP_MAX: usize = 1000;
+
+/// Python's `cache` and `pending`: results by request id with their expiry,
+/// oldest first, and the ids being worked on.
+#[derive(Default)]
+struct Kept {
+    results: VecDeque<(String, Instant, Value)>,
+    pending: HashMap<String, Arc<Semaphore>>,
+}
+
+impl Kept {
+    fn get(&self, id: &str, now: Instant) -> Option<Value> {
+        let kept = |(key, expiry, _): &&(String, Instant, Value)| key == id && *expiry > now;
+        self.results
+            .iter()
+            .find(kept)
+            .map(|(.., result)| result.clone())
+    }
+
+    /// A result kept again goes to the end, which keeps the order by expiry.
+    /// The oldest goes at `KEEP_MAX`: memory stays bounded however many ids
+    /// arrive.
+    fn keep(&mut self, id: &str, result: Value, now: Instant) {
+        self.results.retain(|(key, ..)| key != id);
+        while let Some((_, expiry, _)) = self.results.front()
+            && (self.results.len() >= KEEP_MAX || *expiry <= now)
+        {
+            self.results.pop_front();
+        }
+        let expiry = now + Duration::from_secs(KEEP_SECONDS);
+        self.results.push_back((id.to_owned(), expiry, result));
+    }
+}
+
+/// The request working on an id. Dropped, however that request ends, it
+/// lets the ones waiting for the id go on.
+struct Running<'a>(&'a Mutex<Kept>, &'a str);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        if let Some(done) = self.0.lock().unwrap().pending.remove(self.1) {
+            done.close();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Dictate {
     pub(crate) worker: Option<Worker>,
     pub(crate) slots: Arc<Semaphore>,
+    kept: Arc<Mutex<Kept>>,
 }
 
 impl Dictate {
     /// `slots`: shared with the other HTTP requests that run a model, as
     /// Python's one `slot()` for all of them.
     pub fn new(worker: Option<Worker>, slots: Arc<Semaphore>) -> Self {
-        Self { worker, slots }
+        Self {
+            worker,
+            slots,
+            kept: Arc::default(),
+        }
     }
 
     pub async fn handle(self, req: Request) -> Response {
@@ -52,8 +113,43 @@ impl Dictate {
         let options =
             listen::options(given.as_ref(), self.worker.as_ref()).map_err(option_error)?;
         let worker = self.worker_for(&options)?;
+        // Only an id the client sent can come again, not one made up here.
+        if given.is_none_or(|given| given.get("request_id").is_none()) {
+            let pcm = decode(audio.as_ref(), seconds).await?;
+            return processed(worker, &pcm, &options).await;
+        }
+        let _running = match self.turn(&options.id).await {
+            ControlFlow::Break(result) => return Ok(result),
+            ControlFlow::Continue(running) => running,
+        };
         let pcm = decode(audio.as_ref(), seconds).await?;
-        processed(worker, &pcm, &options).await
+        let result = processed(worker, &pcm, &options).await?;
+        let mut kept = self.kept.lock().unwrap();
+        kept.keep(&options.id, result.clone(), Instant::now());
+        Ok(result)
+    }
+
+    /// As Python's `finish`: a retry with the same request id within 10
+    /// minutes gets the kept result, not a second recognition, and a
+    /// request that arrives while the first is at work waits for it. A
+    /// failure is not kept, so the one waiting then does the work itself.
+    async fn turn<'a>(&'a self, id: &'a str) -> ControlFlow<Value, Running<'a>> {
+        loop {
+            let done = {
+                let mut kept = self.kept.lock().unwrap();
+                if let Some(result) = kept.get(id, Instant::now()) {
+                    return ControlFlow::Break(result);
+                }
+                let Some(done) = kept.pending.get(id) else {
+                    let done = Arc::new(Semaphore::new(0));
+                    kept.pending.insert(id.to_owned(), done);
+                    return ControlFlow::Continue(Running(&self.kept, id));
+                };
+                done.clone()
+            };
+            // Never has a permit: this ends when `Running` closes it.
+            let _ = done.acquire().await;
+        }
     }
 
     /// The worker, when this host offers the options' mode.
@@ -442,6 +538,34 @@ mod tests {
             .unwrap_or_else(|_| panic!("the form was refused"));
         assert!(audio.is_none());
         assert_eq!(given, Some(serde_json::json!({})));
+    }
+
+    // Python's test_kept_results_stay_bounded, on its clock.
+    #[test]
+    fn kept_results_expire_and_stay_bounded() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut kept = Kept::default();
+        kept.keep("x", json!(1), at(0));
+        assert_eq!(kept.get("x", at(KEEP_SECONDS - 1)), Some(json!(1)));
+        assert_eq!(kept.get("x", at(KEEP_SECONDS)), None);
+        assert_eq!(kept.get("other", at(0)), None);
+        // The oldest goes once there are KEEP_MAX, however many ids arrive.
+        let mut kept = Kept::default();
+        for n in 0..KEEP_MAX + 1 {
+            kept.keep(&n.to_string(), json!(n), at(0));
+        }
+        assert_eq!(kept.results.len(), KEEP_MAX);
+        assert_eq!(kept.get("0", at(1)), None);
+        assert_eq!(kept.get("1", at(1)), Some(json!(1)));
+        // A result kept again moves to the end, with a new expiry.
+        kept.keep("1", json!("again"), at(5));
+        kept.keep("more", json!(0), at(5));
+        assert_eq!(kept.get("2", at(6)), None);
+        assert_eq!(kept.get("1", at(KEEP_SECONDS + 4)), Some(json!("again")));
+        // Expired results go when the next one is kept.
+        kept.keep("late", json!(0), at(KEEP_SECONDS + 5));
+        assert_eq!(kept.results.len(), 1);
     }
 
     /// A stand-in for ffmpeg: a shell script in a folder of its own.

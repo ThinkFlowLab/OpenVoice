@@ -14,14 +14,14 @@ Status: Listen milestone. Code: `host/jobs/__init__.py` (the store, cutting, joi
 
 ## Restart and failures
 
-- **Restart:** at start-up the host queues every job left `queued` or `running`, oldest first. Each resumes at its first piece not done.
+- **Restart:** at start-up the host queues every job left `queued` or `running`, oldest first. Each resumes at its first piece not done. The Rust host also removes the audio a `done` or `cancelled` job left, if it stopped between saving the status and deleting the audio.
 - **Model server not up yet** (`503`, as right after a restart): the piece is tried again every 5 s for up to 10 minutes, then the job fails.
 - **Any other failure** (a cloud key that is refused, a model that was removed) ends the job as `failed`, with the text of the pieces done so far. Its recording is kept: once the cause is fixed, `POST /v1/jobs/{id}/retry` queues it again, and it resumes at its first piece not done. A failed job isn't retried at start-up, since the same failure would likely end it again.
 
 ## Cancel and delete
 
 - `POST /v1/jobs/{id}/cancel` stops the job where it is. The model request in flight is cancelled, not left to finish. The text of the pieces done is kept. A job that finishes while it is being stopped stays `done`.
-- `DELETE /v1/jobs/{id}` stops the job if it runs, and deletes its folder, recording included.
+- `DELETE /v1/jobs/{id}` stops the job if it runs, and deletes its folder, recording included. On the Rust host, a folder that cannot be removed answers `500 internal` and the job stays; the same request can be sent again.
 
 ## Storage
 

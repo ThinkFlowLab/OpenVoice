@@ -7,6 +7,7 @@
 // With notes on (OPENVOICE_NOTES), passages that match the request go in
 // the prompt, as Python's `notes_for`. Unlike Python: no speaker labels.
 use crate::{
+    desktop::agent,
     mcp::Mcp,
     notes::{Hit, Notes},
     tools,
@@ -52,6 +53,8 @@ pub struct Ask {
     /// A labelled session: user turns start with a voice tag
     /// ("[Speaker S1] ") because several people may be talking.
     pub speakers: bool,
+    /// Labs: whether the request lets the model do tasks in the Mac's apps.
+    pub computer: crate::desktop::Computer,
 }
 
 /// The answer (`None` when the model failed) and the tool calls made.
@@ -91,13 +94,61 @@ pub fn capabilities() -> Value {
 }
 
 // Confirmations: id -> the waiting action's answer, as Python's dict.
-static WAITING: LazyLock<Mutex<HashMap<String, oneshot::Sender<bool>>>> =
-    LazyLock::new(Mutex::default);
+/// Answers to a computer-use task's question; each question offers some
+/// of them.
+pub const CHOICES: &[&str] = &["session", "always", "yes", "no"];
+
+/// A question waiting for its answer. A task's question offers `choices`;
+/// an MCP action's is yes or no.
+struct Wait {
+    answer: oneshot::Sender<&'static str>,
+    choices: Option<&'static [&'static str]>,
+}
+
+static WAITING: LazyLock<Mutex<HashMap<String, Wait>>> = LazyLock::new(Mutex::default);
 
 /// The answer to a `confirm` event; false when nothing waits for `id`.
+/// For a task's question, approve is its mildest yes: its first choice
+/// ("yes", or "session" for an app).
 pub fn resolve(id: &str, approve: bool) -> bool {
-    let sender = WAITING.lock().unwrap().remove(id);
-    sender.is_some_and(|s| s.send(approve).is_ok())
+    answer(id, |choices| match (approve, choices) {
+        (false, _) => "no",
+        (true, None) => "yes",
+        (true, Some(choices)) => choices.first().copied().unwrap_or("no"),
+    })
+}
+
+/// A choice as the answer: one the question does not offer is a no, an
+/// explicit "yes" to an app question included.
+pub fn choose(id: &str, said: &str) -> bool {
+    answer(id, |choices| match choices {
+        None if said == "yes" => "yes",
+        None => "no",
+        Some(choices) => choices
+            .iter()
+            .find(|c| **c == said)
+            .copied()
+            .unwrap_or("no"),
+    })
+}
+
+fn answer(id: &str, pick: impl FnOnce(Option<&'static [&'static str]>) -> &'static str) -> bool {
+    let Some(wait) = WAITING.lock().unwrap().remove(id) else {
+        return false;
+    };
+    wait.answer.send(pick(wait.choices)).is_ok()
+}
+
+/// Answers every waiting task question no (a stopped task ends now). MCP
+/// confirmations are left alone.
+pub fn decline_task_questions() {
+    WAITING
+        .lock()
+        .unwrap()
+        .extract_if(|_, wait| wait.choices.is_some())
+        .for_each(|(_, wait)| {
+            let _ = wait.answer.send("no");
+        });
 }
 
 /// An action still waits for this answer.
@@ -152,6 +203,21 @@ pub fn noted(result: &mut Value, found: Option<&[Hit]>, ms: u128) {
 
 /// Sends a `confirm` event and waits for the answer or the timeout (= no).
 async fn ask(events: &Events, name: &str, label: String, args: &Value) -> bool {
+    question(events, name, label, args, CONFIRM_SECONDS, None).await == "yes"
+}
+
+/// Python's `ask`: a `confirm` event, then the answer by POST /v1/confirm
+/// or a listen session, or "no" at the timeout. An MCP action's question
+/// (`task: None`) is answered "yes" or "no"; a computer-use task's gives
+/// its kind and choices and is answered with one of the choices.
+pub async fn question(
+    events: &Events,
+    name: &str,
+    label: String,
+    args: &Value,
+    wait: u64,
+    task: Option<(&str, &'static [&'static str])>,
+) -> &'static str {
     /// Takes the confirmation off `WAITING` however the wait ends, even
     /// when the request is dropped while it waits: Python's `finally`.
     struct Waiting(String);
@@ -162,18 +228,52 @@ async fn ask(events: &Events, name: &str, label: String, args: &Value) -> bool {
     }
     let id = new_id();
     let (sender, answer) = oneshot::channel();
-    WAITING.lock().unwrap().insert(id.clone(), sender);
+    let choices = task.map(|(_, choices)| choices);
+    WAITING.lock().unwrap().insert(
+        id.clone(),
+        Wait {
+            answer: sender,
+            choices,
+        },
+    );
     let _waiting = Waiting(id.clone());
-    let sent = events.send((
-        "confirm",
-        json!({"id": id, "name": name, "label": label, "arguments": args,
-               "timeout_s": CONFIRM_SECONDS}),
-    ));
-    sent.is_ok()
-        && matches!(
-            tokio::time::timeout(Duration::from_secs(CONFIRM_SECONDS), answer).await,
-            Ok(Ok(true))
-        )
+    let mut event = json!({"id": id, "name": name, "label": label, "arguments": args,
+                           "timeout_s": wait});
+    if let Some((kind, choices)) = task {
+        event["kind"] = json!(kind);
+        event["choices"] = json!(choices);
+    }
+    if events.send(("confirm", event)).is_err() {
+        return "no";
+    }
+    match tokio::time::timeout(Duration::from_secs(wait), answer).await {
+        Ok(Ok(said)) => said,
+        _ => "no",
+    }
+}
+
+/// The prototype's `asks_for_mac`: the model's yes or no: does the request ask
+/// for something to be done on the Mac now? A question about an app, or a
+/// remark naming one, is a no. `None` when there is no answer: the model's
+/// own answer stands.
+async fn asks_for_mac(worker: &Worker, raw: &str) -> Option<bool> {
+    // "(open, quit or use an app)" alone: "Search for flights ... in
+    // Safari" was a no.
+    let question = format!(
+        "Does this request ask for something to be done on the user's Mac now, in an app (opening, quitting or using one; searching, writing, filling in or sending something there), rather than asking a question or making a remark? Answer yes or no.\n\nRequest: {raw}"
+    );
+    let body = json!({"model": worker.models().llm, "temperature": 0, "max_tokens": 3,
+                      "messages": [{"role": "user", "content": question}]});
+    let reply = worker.chat_once(body).await?;
+    let said = reply["choices"][0]["message"]["content"].as_str()?;
+    let said = said.trim_matches(crate::noise::space).to_lowercase();
+    if said.starts_with("yes") {
+        Some(true)
+    } else if said.starts_with("no") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Python's `respond`: the answer to the request (or the rewrite of the
@@ -214,6 +314,25 @@ pub async fn respond(
         Vec::new()
     };
     specs.extend(actions.iter().cloned());
+    let own = request.selected_text.is_empty() && !private;
+    let mut mac = agent::on() && request.computer.enabled && own;
+    // The model is asked first whether the request asks for something done
+    // on the Mac. Left to the chat model, "Open Calculator." got
+    // "Calculator is now open." (no task), "What can Calculator do?" ran
+    // one, and "close the apps" (no app named, so once not checked) got "I
+    // have closed all the apps." A no takes do_on_mac away for this
+    // request; a yes makes a plain answer a task.
+    let verdict = if mac {
+        asks_for_mac(worker, &request.raw).await
+    } else {
+        None
+    };
+    if verdict == Some(false) {
+        mac = false;
+    }
+    if mac {
+        specs.push(agent::do_on_mac_spec());
+    }
     let schemas: HashMap<String, Value> = specs
         .iter()
         .filter_map(|s| {
@@ -241,8 +360,44 @@ pub async fn respond(
             .notes
             .as_ref()
             .is_some_and(|n| n.searches(&request.selected_text));
-    let mut messages = messages(request, !actions.is_empty(), &shown, unmatched).await;
-    let mut calls = Vec::new();
+    let mut messages = messages(request, !actions.is_empty() || mac, &shown, unmatched, mac).await;
+    // The user's words: the model's rewrite turned "summarise the report"
+    // into "open the report".
+    let mut mac_task = request.raw.clone();
+    // Its first answer is held back: it becomes a task.
+    let named = verdict == Some(true);
+    if mac {
+        // Shown as plain sentences, earlier Mac answers were copied: the 8B
+        // wrote "I have opened Text Edit, ..." and ran no task; shown as
+        // the call and its result, it calls do_on_mac again.
+        let last = messages.len() - 1;
+        let earlier = agent::mac_calls(&messages[1..last]);
+        messages.splice(1..last, earlier);
+        let last = messages.len() - 1;
+        let mut said = messages[last]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let before = request.history.last().filter(|t| !t.user);
+        if named {
+            // The system rule alone lost to a history whose earlier
+            // Calculator answer read as plain text.
+            said += "\n(This asks for something to be done on the Mac: call do_on_mac.)";
+        } else if before.is_some_and(|t| agent::gave(&t.content)) {
+            // After "YouTube is open in Safari.", "search for cat videos"
+            // was answered "Searching..." with no task.
+            said += "\n(The last request was done on the Mac: if this one asks for more there, call do_on_mac.)";
+            // So "now zip it" still says what "it" is.
+            if let Some(asked) = request.history.iter().rev().find(|t| t.user) {
+                mac_task = format!(
+                    "{}\n(The request before this one, done on the Mac: {})",
+                    request.raw, asked.content
+                );
+            }
+        }
+        messages[last]["content"] = json!(said);
+    }
+    let mut calls: Vec<Value> = Vec::new();
     let failed = |calls| Answer { text: None, calls };
     for turn in 0..TURNS {
         let last = turn == TURNS - 1;
@@ -291,6 +446,7 @@ pub async fn respond(
                 };
                 // Hold back leading whitespace a tool call might follow.
                 if !visible.trim().is_empty()
+                    && !(named && turn == 0)
                     && visible.len() > *shown
                     && let Some(new) = visible.get(*shown..)
                 {
@@ -348,6 +504,10 @@ pub async fn respond(
             pending.insert(0, ("call-from-text".into(), name, args.to_string()));
             text.clear();
         }
+        if named && turn == 0 && pending.is_empty() {
+            pending.insert(0, ("call-for-app".into(), "do_on_mac".into(), "{}".into()));
+            text.clear();
+        }
         if pending.is_empty() {
             // The deltas were a preview.
             let answer = tidy(if request.speakers {
@@ -361,6 +521,9 @@ pub async fn respond(
             {
                 // So a follow-up that matches no note still keeps it on the device.
                 n.remember(&answer);
+            }
+            if !answer.is_empty() && calls.iter().any(|c| c["name"] == "do_on_mac") {
+                agent::note_answer(&answer);
             }
             return Answer {
                 text: (!answer.is_empty()).then_some(answer),
@@ -389,6 +552,33 @@ pub async fn respond(
                 messages.push(reply(format!(
                     "There is no {name} tool. Answer without it."
                 )));
+                continue;
+            }
+            if name == "do_on_mac" {
+                if calls.iter().any(|c| c["name"] == "do_on_mac") {
+                    // A retried task doubles the wait and repeats what just failed.
+                    messages.push(reply(
+                        "Not done: a task already ran for this request. Tell the user its result."
+                            .into(),
+                    ));
+                    continue;
+                }
+                emit("tool", json!({"name": name, "arguments": args}));
+                let started = Instant::now();
+                let (status, result) =
+                    agent::do_on_mac(worker, &mac_task, &request.computer, events).await;
+                calls.push(
+                    json!({"name": name, "arguments": args, "ms": started.elapsed().as_millis()}),
+                );
+                if status != "done" {
+                    // The result line is built by code; given it, the 8B
+                    // still wrote "The calculator was opened, ... and then
+                    // the calculator was closed." for a task that stopped
+                    // before any step.
+                    let text = Some(format!("Not done on the Mac: {result}"));
+                    return Answer { text, calls };
+                }
+                messages.push(reply(result));
                 continue;
             }
             let mut approved = None;
@@ -528,6 +718,7 @@ pub async fn messages(
     actions: bool,
     notes: &[(String, String, String)],
     unmatched: bool,
+    mac: bool,
 ) -> Vec<Value> {
     let mut system = RESPOND.to_owned();
     // The model has no clock, but a date in the prompt also broke its
@@ -557,6 +748,11 @@ tool right away: the user is asked to confirm every action before it runs, so ne
 permission in text. Say that something was done only when a tool result says so. \
 You do not know the time of day without a tool. \
 For any action, call the tool; never say it is done unless a tool result says so.";
+        if mac {
+            // Without it the model worked out "use Calculator to ..." itself.
+            system += " When the user names an app on their Mac or asks for something done in one, call do_on_mac \
+with only that request, even if you could answer it yourself.";
+        }
     } else {
         system += " You have no tools that act on the computer: asked to set a reminder, open something, send a \
 message or run a shortcut, say you can't do that here, and never claim it is done.";
@@ -698,9 +894,82 @@ pub fn text_call(text: &str, tools: &HashMap<String, Value>) -> Option<(String, 
     Some((name.to_owned(), json!({ first: value[1].to_owned() })))
 }
 
+/// Held by the tests that answer task questions: `stop_task` answers every
+/// waiting one, so they run one at a time.
+#[cfg(test)]
+pub(crate) static TASK_QUESTIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Asks a question and answers it with `said` (a choice, or approve
+    /// as "yes"/"no" through `resolve`).
+    async fn answered(
+        task: Option<(&'static str, &'static [&'static str])>,
+        said: &str,
+    ) -> (Value, &'static str) {
+        let (events, mut sent) = mpsc::unbounded_channel();
+        let asked = tokio::spawn(async move {
+            question(
+                &events,
+                "do_on_mac",
+                "Let the agent use Mail?".into(),
+                &json!({}),
+                120,
+                task,
+            )
+            .await
+        });
+        let (kind, event) = sent.recv().await.unwrap();
+        assert_eq!(kind, "confirm");
+        let id = event["id"].as_str().unwrap();
+        assert!(waiting(id));
+        let found = match said {
+            "approve" => resolve(id, true),
+            "decline" => resolve(id, false),
+            "stop" => {
+                decline_task_questions();
+                !waiting(id)
+            }
+            choice => choose(id, choice),
+        };
+        assert!(found);
+        assert!(!choose(id, "yes"), "answered once");
+        (event, asked.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_task_question_is_answered_with_one_of_its_choices() {
+        const APP: &[&str] = &["session", "always", "no"];
+        const PLAN: &[&str] = &["yes", "no"];
+        let _alone = TASK_QUESTIONS.lock().await;
+        let (event, said) = answered(Some(("app", APP)), "always").await;
+        assert_eq!(said, "always");
+        assert_eq!(
+            (
+                &event["kind"],
+                &event["choices"],
+                &event["timeout_s"],
+                &event["name"]
+            ),
+            (&json!("app"), &json!(APP), &json!(120), &json!("do_on_mac"))
+        );
+        // approve true is the mildest yes; a choice not offered is a no.
+        assert_eq!(answered(Some(("app", APP)), "approve").await.1, "session");
+        assert_eq!(answered(Some(("plan", PLAN)), "approve").await.1, "yes");
+        assert_eq!(answered(Some(("plan", PLAN)), "always").await.1, "no");
+        // "yes" is not one of an app question's choices: only approve is its mildest yes.
+        assert_eq!(answered(Some(("app", APP)), "yes").await.1, "no");
+        assert_eq!(answered(Some(("app", APP)), "decline").await.1, "no");
+        assert_eq!(answered(Some(("app", APP)), "stop").await.1, "no");
+        // An MCP action's question has no kind or choices and is yes or no.
+        let (event, said) = answered(None, "approve").await;
+        assert_eq!(said, "yes");
+        assert!(event.get("kind").is_none() && event.get("choices").is_none());
+        assert_eq!(answered(None, "session").await.1, "no");
+        assert_eq!(answered(None, "yes").await.1, "yes");
+    }
 
     #[test]
     fn tidy_drops_intro_and_quotes() {
@@ -774,8 +1043,9 @@ mod tests {
             selected_text: "A long paragraph.".into(),
             output_language: Some("fr"),
             speakers: false,
+            computer: Default::default(),
         };
-        let m = messages(&ask, false, &[], false).await;
+        let m = messages(&ask, false, &[], false, false).await;
         assert_eq!(m.len(), 3);
         let system = m[0]["content"].as_str().unwrap();
         assert!(system.contains("Write the answer in French."));
@@ -791,9 +1061,10 @@ mod tests {
             selected_text: String::new(),
             output_language: None,
             speakers: false,
+            computer: Default::default(),
         };
         assert!(
-            messages(&dated, false, &[], false).await[0]["content"]
+            messages(&dated, false, &[], false, false).await[0]["content"]
                 .as_str()
                 .unwrap()
                 .contains("Today is")
@@ -828,6 +1099,7 @@ mod tests {
                         .0
                 }),
                 speakers: false,
+                computer: Default::default(),
             };
             let notes: Vec<(String, String, String)> = case["notes"]
                 .as_array()
@@ -836,7 +1108,7 @@ mod tests {
                 .map(|n| (text(&n[0]), text(&n[1]), text(&n[2])))
                 .collect();
             let unmatched = case["unmatched"].as_bool().unwrap();
-            let got = messages(&ask, false, &notes, unmatched).await;
+            let got = messages(&ask, false, &notes, unmatched, false).await;
             assert_eq!(Value::from(got), case["messages"], "{}", case["raw"]);
         }
     }
@@ -862,9 +1134,36 @@ mod tests {
                 selected_text: String::new(),
                 output_language: None,
                 speakers: true,
+                computer: Default::default(),
             };
-            let got = messages(&ask, false, &[], false).await;
+            let got = messages(&ask, false, &[], false, false).await;
             assert_eq!(Value::from(got), case["messages"], "{raw}");
+        }
+    }
+
+    /// The system prompt with `do_on_mac` offered, against the prototype's
+    /// (tests/fixtures/desktop_parity.py). The date sentence is left out
+    /// of both: it changes daily.
+    #[tokio::test]
+    async fn the_mac_rule_joins_the_prompt_as_in_python() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/desktop-parity.json")).unwrap();
+        let undated = Regex::new(r" Today is [^.]*\.").unwrap();
+        let ask = Ask {
+            raw: fixture["mac_prompt"]["raw"].as_str().unwrap().to_owned(),
+            history: Vec::new(),
+            selected_text: String::new(),
+            output_language: None,
+            speakers: false,
+            computer: Default::default(),
+        };
+        for (mac, expected) in [(true, "with"), (false, "without")] {
+            let system = messages(&ask, true, &[], false, mac).await[0]["content"].clone();
+            assert_eq!(
+                undated.replace(system.as_str().unwrap(), ""),
+                fixture["mac_prompt"][expected].as_str().unwrap(),
+                "{expected}"
+            );
         }
     }
 
@@ -872,7 +1171,13 @@ mod tests {
     fn confirmations_resolve_once() {
         assert!(!resolve("missing", true));
         let (tx, _rx) = oneshot::channel();
-        WAITING.lock().unwrap().insert("abc".into(), tx);
+        WAITING.lock().unwrap().insert(
+            "abc".into(),
+            Wait {
+                answer: tx,
+                choices: None,
+            },
+        );
         assert!(waiting("abc"));
         assert!(resolve("abc", true));
         assert!(!waiting("abc"));

@@ -13,6 +13,10 @@ use tokio::net::TcpListener;
 
 mod casefold;
 mod context;
+// Computer use (Labs). The stop words are for the listen session, which
+// uses them in the next part.
+#[allow(dead_code)]
+mod desktop;
 mod diarizer;
 mod dictate;
 mod dictionary;
@@ -112,6 +116,7 @@ async fn main() -> io::Result<()> {
     if let Some(notes) = &notes {
         notes.keep();
     }
+    desktop::agent::install(worker.as_ref());
     respond::install(respond_tools(notes.clone()).await?);
     listen::silero::load();
     diarizer::configure();
@@ -218,6 +223,7 @@ fn app(
             post(move |req: Request| respond_text.clone().respond(req)),
         )
         .route("/v1/confirm", post(text::confirm))
+        .route("/v1/task/stop", post(task_stop))
         .route(
             "/v1/jobs",
             get(move || async move { list.list() })
@@ -245,6 +251,11 @@ fn app(
             get(move || async move {
                 let mut response = discovery.0;
                 response["notes"] = notes::Notes::capabilities(notes_caps.as_ref());
+                if desktop::agent::on() {
+                    // Labs: this host can do tasks in the Mac's apps. An app
+                    // sends `computer` only to a host that says so.
+                    response["computer"] = json!({"enabled": true});
+                }
                 Json(response)
             })
             .head(method_error),
@@ -357,6 +368,12 @@ fn error(status: StatusCode, code: &str, message: &str) -> Response {
         Json(json!({"error": {"code": code, "message": message, "retryable": false}})),
     )
         .into_response()
+}
+
+/// The Stop button: stops the running computer-use task (Labs) before its
+/// next action.
+async fn task_stop() -> Json<Value> {
+    Json(json!({"stopped": desktop::stop_task()}))
 }
 
 async fn method_error() -> Response {

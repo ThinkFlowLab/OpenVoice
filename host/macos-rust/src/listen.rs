@@ -213,6 +213,8 @@ pub(crate) struct Options {
     history: Vec<Turn>,
     selected_text: String,
     output_language: Option<&'static str>,
+    /// Respond only (Labs): whether the model may do tasks in the Mac's apps.
+    computer: crate::desktop::Computer,
 }
 
 fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
@@ -287,6 +289,7 @@ impl Options {
             selected_text: self.selected_text.clone(),
             output_language: self.output_language,
             speakers: false,
+            computer: self.computer.clone(),
         }
     }
 
@@ -312,7 +315,7 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     if options.is_some_and(|opts| {
         opts.keys().any(|k| match k.as_str() {
             "mode" | "request_id" | "replacements" | "speed" | "dictionary" | "language"
-            | "history" | "context" => false,
+            | "history" | "context" | "computer" => false,
             "form" => !summarizing,
             "output_language" => !translating && !responding,
             "clean_up" => !translating,
@@ -420,6 +423,9 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             .ok_or(BAD)?,
     };
     let context = Context::parse(value.get("context")).ok_or(BAD)?;
+    // Computer use (Labs): checked as the prototype checks it; it has an effect
+    // only in respond mode, on a host with the engine.
+    let computer = crate::desktop::Computer::parse(value.get("computer")).ok_or(BAD)?;
     let style = context.style();
     // Python infers a style only for polish; translate's clean-up has none.
     let hinted = if mode == Mode::Polish {
@@ -441,6 +447,7 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
         style,
         settings,
         history: context::history(value.get("history")),
+        computer,
         selected_text: context.selected_text,
         output_language,
     })
@@ -871,8 +878,19 @@ impl<'a> Session<'a> {
                 }
                 if message["type"] == "confirm" {
                     if let Some(id) = message["id"].as_str() {
-                        respond::resolve(id, message["approve"] == true);
+                        // A computer-use task's question takes a choice.
+                        match message["choice"].as_str() {
+                            Some(choice) if respond::CHOICES.contains(&choice) => {
+                                respond::choose(id, choice)
+                            }
+                            _ => respond::resolve(id, message["approve"] == true),
+                        };
                     }
+                    return Ok(());
+                }
+                if message == json!({"type":"task_stop"}) {
+                    // The Stop button: stops the computer-use task, if one runs.
+                    crate::desktop::stop_task();
                     return Ok(());
                 }
                 if message != json!({"type":"stop"}) {

@@ -4,15 +4,41 @@
     "type": "entry",
     "description": "$string:module_desc",
     "mainElement": "BootstrapAbility",
-    "deviceTypes": ["2in1"],
+    "deviceTypes": [
+      "2in1"
+    ],
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
-    "requestPermissions": [{
-      "name": "ohos.permission.MICROPHONE",
-      "reason": "$string:microphone_permission_reason",
-      "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
-    }],
+    "executableBinaryPaths": [
+      {
+        "path": "libs/arm64-v8a/openvoice-python"
+      },
+      {
+        "path": "libs/arm64-v8a/llama-server"
+      }
+    ],
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET"
+      },
+      {
+        "name": "ohos.permission.MICROPHONE",
+        "reason": "$string:microphone_permission_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
+      },
+      {
+        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
+      },
+      {
+        "name": "ohos.permission.WINDOW_TOPMOST"
+      }
+    ],
     "abilities": [
       {
         "name": "BootstrapAbility",
@@ -23,15 +49,58 @@
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
-        "skills": [{
-          "entities": ["entity.system.home"],
-          "actions": ["ohos.want.action.home"]
-        }]
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "ohos.want.action.home"
+            ]
+          }
+        ]
       },
       {
         "name": "EntryAbility",
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "description": "$string:module_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:app_name",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": false,
+        "launchType": "singleton",
+        "backgroundModes": [
+          "audioRecording"
+        ]
+      },
+      {
+        "name": "OverlayAbility",
+        "srcEntry": "./ets/entryability/OverlayAbility.ets",
+        "description": "$string:module_desc",
+        "icon": "$media:app_icon",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:start_window_background",
+        "label": "$string:app_name",
+        "exported": false,
+        "launchType": "singleton",
+        "supportWindowMode": [
+          "floating"
+        ]
+      },
+      {
+        "name": "TranslateAbility",
+        "srcEntry": "./ets/entryability/TranslateAbility.ets",
+        "icon": "$media:app_icon",
+        "label": "$string:app_name",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": false,
+        "launchType": "singleton"
+      },
+      {
+        "name": "AgentAbility",
+        "srcEntry": "./ets/entryability/AgentAbility.ets",
         "icon": "$media:app_icon",
         "label": "$string:app_name",
         "startWindowIcon": "$media:app_icon",

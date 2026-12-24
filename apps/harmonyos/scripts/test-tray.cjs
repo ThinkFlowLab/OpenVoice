@@ -65,9 +65,18 @@ function harness(failAt, releaseFails = false) {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
     }).outputText;
     vm.runInNewContext(`(function(require, module, exports) { ${js}\n})`, {
-      AppStorage: { setOrCreate: (key, value) => storage.set(key, value) }
+      AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) }
     })(name => {
       if (name === '../TranslationPreferences') return { initializeTargetLanguage: () => '' };
+      if (name === '../DictateSession') return { initializeDictation() {}, setDictationStateListener() {}, async shutdownDictation() {}, async requestDictation() {} };
+      if (name === '../Hotkeys') return { ModeHotkeys: class { unregister() { return []; } } };
+      if (name === '../AudioCapture') return { audioCapture: { async shutdown() {} } };
+      if (name === '../OverlayState') return {};
+      if (name === '../TextInsertion') return { refreshTextInjectionAuthorization() {} };
+      if (name === './TranslateAbility') return { openTranslate() {} };
+      if (name === './AgentAbility') return { openAgent() {} };
+      if (name === '../InsertionPreferences') return { initializeInsertMode: () => '' };
+      if (name === '../HostRuntime') return { hostRuntime: { initialize() {}, shutdown() {} } };
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ets'));
       assert.ok(name in kits, name);
       return kits[name];
@@ -81,6 +90,7 @@ function harness(failAt, releaseFails = false) {
   return { ability, events, logs, listeners, storage, context,
     EntryAbility: load(path.join(source, 'entryability/EntryAbility.ets')).default,
     state: load(path.join(source, 'TrayState.ets')).trayState,
+    modelTabIndex: load(path.join(source, 'ConfigurationTabs.ets')).MODEL_TAB_INDEX,
     settingsTabIndex: load(path.join(source, 'ConfigurationTabs.ets')).SETTINGS_TAB_INDEX };
 }
 
@@ -101,7 +111,9 @@ test('tray Settings switches to the Settings tab while a normal restore keeps th
   assert.equal(h.storage.get('clientTab'), 1);
   h.listeners.get('rightMenuClick')({ data: { menuCode: 'settings' } });
   assert.equal(h.storage.get('clientTab'), h.settingsTabIndex);
-  assert.deepEqual(h.events, ['show', 'show']);
+  h.listeners.get('rightMenuClick')({ data: { menuCode: 'host' } });
+  assert.equal(h.storage.get('clientTab'), h.modelTabIndex);
+  assert.deepEqual(h.events, ['show', 'show', 'show']);
 });
 
 // This source check pins the mapping; it does not render the ArkUI tabs.
@@ -111,8 +123,8 @@ test('the shared Settings index matches the Index default and tab order', () => 
   const entry = fs.readFileSync(path.join(source, 'entryability/EntryAbility.ets'), 'utf8');
   const labels = Array.from(index.matchAll(/\.tabBar\('([^']+)'\)/g), match => match[1]);
   assert.equal(h.settingsTabIndex, 4);
-  assert.match(entry, /import \{ SETTINGS_TAB_INDEX \} from '\.\.\/ConfigurationTabs';/);
-  assert.match(entry, /AppStorage\.setOrCreate\('clientTab', SETTINGS_TAB_INDEX\);/);
+  assert.equal(labels[h.modelTabIndex], 'Model');
+  assert.match(entry, /mode === 'host' \? MODEL_TAB_INDEX : SETTINGS_TAB_INDEX/);
   assert.match(index, /import \{ SETTINGS_TAB_INDEX \} from '\.\.\/ConfigurationTabs';/);
   assert.match(index, /@StorageLink\('clientTab'\)\s+tab: number = SETTINGS_TAB_INDEX;/);
   assert.deepEqual(labels, ['Vocabulary', 'History', 'Notes & Tools', 'Model', 'Settings']);

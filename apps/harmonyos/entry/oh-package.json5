@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "OpenVoice PC window",
   "dependencies": {
-    "libtextinject.so": "file:./src/main/cpp/types/libtextinject"
+    "libtextinject.so": "file:./src/main/cpp/types/libtextinject",
+    "libhostruntime.so": "file:./src/main/cpp/types/libhostruntime"
   }
 }

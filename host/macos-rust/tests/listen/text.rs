@@ -79,6 +79,98 @@ fn failed(response: (u16, Value), status: u16, code: &str) {
 }
 
 #[test]
+fn pair_rechecks_edited_text() {
+    let t = Text::launch();
+    for (index, (source, pair, target, name, answer)) in [
+        (
+            "请把这份文件发给我 by email, merci",
+            ["en", "zh"],
+            "en",
+            "English",
+            "Please email me the file.",
+        ),
+        (
+            "Please send it to me",
+            ["en", "zh"],
+            "zh",
+            "Simplified Chinese",
+            "请发给我",
+        ),
+        ("Hello world", ["zh", "en"], "en", "English", "Hello world"),
+        ("Bonjour", ["en", "zh"], "zh", "Simplified Chinese", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body = json!({"text":source,"translation_pair":pair});
+        let client = post(&t.host, "/v1/translate", &body.to_string());
+        if index == 0 {
+            let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
+            reply(stream, 200, r#"{"data":[]}"#);
+        }
+        let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        let prompt = payload["messages"][0]["content"].as_str().unwrap();
+        assert!(prompt.contains(&format!("into {name}.")));
+        assert!(prompt.ends_with(source));
+        reply(stream, 200, &completion(answer, "stop"));
+        let response = client.join().unwrap();
+        if answer.is_empty() {
+            failed(response, 502, "mt_failed");
+        } else {
+            let (status, result) = response;
+            assert_eq!(status, 200);
+            assert_eq!(result["source"], source);
+            assert_eq!(result["text"], answer);
+            assert_eq!(result["output_language"], target);
+        }
+    }
+    t.idle();
+}
+
+#[test]
+fn typed_pair_accepts_an_explicit_source_language() {
+    let t = Text::launch();
+    let body = json!({"text":"Bonjour","language":"fr","translation_pair":["de","fr"]});
+    let client = post(&t.host, "/v1/translate", &body.to_string());
+    let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
+    reply(stream, 200, r#"{"data":[]}"#);
+    let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        payload["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("into German.")
+    );
+    reply(stream, 200, &completion("Hallo", "stop"));
+    let (status, result) = client.join().unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(result["output_language"], "de");
+    assert_eq!(result["text"], "Hallo");
+    t.idle();
+}
+
+#[test]
+fn rejects_invalid_typed_pairs_before_translation() {
+    let t = Text::launch();
+    for (pair, code) in [
+        (json!(["en", "en"]), "unsupported_option"),
+        (json!("en-zh"), "bad_request"),
+    ] {
+        let body = json!({"text":"Hello","translation_pair":pair});
+        failed(
+            post(&t.host, "/v1/translate", &body.to_string())
+                .join()
+                .unwrap(),
+            400,
+            code,
+        );
+    }
+    t.idle();
+}
+
+#[test]
 fn translate_typed_text_as_translate_mode() {
     let t = Text::launch();
     let answer = post(
@@ -155,9 +247,12 @@ fn invalid_typed_requests_never_reach_a_model() {
         "[]",
         "not json",
         r#"{"output_language":"fr"}"#,
+        r#"{"text":"Hi"}"#,
         r#"{"text":"","output_language":"fr"}"#,
         &format!(r#"{{"text":"{long}","output_language":"fr"}}"#),
         r#"{"text":"Hi","output_language":"fr","extra":1}"#,
+        r#"{"text":"Hi","output_language":"fr","language":"en"}"#,
+        r#"{"text":"Hi","translation_pair":["en","fr"],"language":null}"#,
         r#"{"text":"Hi","output_language":"f"}"#,
         r#"{"text":"Hi","output_language":"fr","dictionary":"OpenVoice"}"#,
         &format!(
@@ -183,18 +278,31 @@ fn invalid_typed_requests_never_reach_a_model() {
         400,
         "bad_request",
     );
-    // A well-formed language this host doesn't translate into.
+    // The request must choose a single target or a pair.
     failed(
         post(
             &t.host,
             "/v1/translate",
-            r#"{"text":"Hi","output_language":"xx"}"#,
+            r#"{"text":"Hi","output_language":"en","translation_pair":["en","fr"]}"#,
         )
         .join()
         .unwrap(),
         400,
         "unsupported_option",
     );
+    // A well-formed language this host doesn't translate into.
+    let response = post(
+        &t.host,
+        "/v1/translate",
+        r#"{"text":"Hi","output_language":"xx"}"#,
+    )
+    .join()
+    .unwrap();
+    assert_eq!(
+        response.1["error"]["message"],
+        "Unsupported output_language."
+    );
+    failed(response, 400, "unsupported_option");
     for body in [
         r#"{"text":"Hi","form":"list"}"#,
         r#"{"text":"Hi","form":null}"#,

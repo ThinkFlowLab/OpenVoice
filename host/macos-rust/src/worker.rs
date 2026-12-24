@@ -656,6 +656,7 @@ impl Worker {
         fast: bool,
         prompt: Option<&str>,
         requested: &str,
+        paired_translation: bool,
     ) -> Result<(String, String), &'static str> {
         let file = Part::bytes(wav(pcm))
             .file_name("input.wav")
@@ -685,6 +686,9 @@ impl Worker {
             language = match name.trim() {
                 "English" => "en",
                 "Chinese" => "zh",
+                label if paired_translation => {
+                    crate::translate::code_for_name(label).unwrap_or(language)
+                }
                 _ => language,
             };
         }

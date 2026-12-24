@@ -443,10 +443,61 @@ with these options.
 {"mode":"translate","output_language":"fr"}
 ```
 
-`output_language` must name one of those targets exactly. A missing,
-empty or unknown target is `unsupported_option`. A value that is not a
-string, or not a language tag, is `bad_request`. A target on any other mode
-is rejected. Partials are plain recognized text, never translated.
+For a fixed target, `output_language` must name one of those targets
+exactly. For paired translation, send `translation_pair` instead. Sending
+both or neither in translate mode returns `unsupported_option` on the
+speech routes. Partials are plain recognized text, never translated.
+
+### Paired translation
+
+With MT enabled, `GET /v1/capabilities` lists the supported
+`translation_pairs`. Choose any two distinct codes from `output_languages`.
+For example, to switch between French and German within a listening session,
+use these options with voice detection enabled.
+
+```json
+{"mode":"translate","language":"auto","translation_pair":["fr","de"]}
+```
+
+The second language in the pair is the fallback. Reversing the order
+changes the fallback but keeps both translation directions available.
+
+Each utterance gets one translation. When the host recognizes one member
+of the pair, it translates into the other. With the example above, French
+goes to German and German goes to French. Uncertain speech or a third
+language goes to German. With voice detection off, pauses do not split
+the recording. For nonempty speech, `result.language` reports the source
+and `result.output_language` reports the chosen target, even on
+`translate_failed`. The same options work on `POST /v1/dictate`.
+
+The host uses the recognizer's language code or a recognized name in a
+prefix such as `language French<asr_text>`. If the recognizer supplies no
+language, the existing transcript detector can infer English or Chinese.
+For other languages, switching directions depends on the recognizer
+supplying a matching code. The target list describes the translation model's
+outputs. Speech recognition support depends on the configured recognizer.
+
+For the English ⇄ Chinese pair, mixed speech uses the transcript before
+cleanup and replacements. A recognizer label outside the pair takes
+precedence and selects the fallback. Otherwise, when both scripts occur,
+the host counts Han characters and runs of ASCII letters. A tie or more Han
+characters selects English. With more Latin runs, the host needs enough
+common English words to select Chinese. Otherwise it uses the fallback.
+French words also count as Latin runs. For example, “请把这份文件发给我
+by email, merci” has nine Han characters and three Latin runs, so the
+whole passage goes to English unless the recognizer reports a third language.
+
+For `POST /v1/translate`, send `text` and `translation_pair`.
+In pair mode, the optional `language` field identifies
+the source. For example, this request translates French into German.
+
+```json
+{"text":"Bonjour","language":"fr","translation_pair":["fr","de"]}
+```
+
+With `language` omitted or set to `auto`, the host infers the source from
+the text each time. Short English such as “Hello world” can be uncertain.
+The response reports the chosen target in `output_language`.
 
 The source is prepared as in Python:
 
@@ -602,10 +653,12 @@ with `bad_request`.
 
 Typed text in, as the Python host's endpoints of the same name: the same
 model, prompt and checks as translate and summarize modes, without audio.
-The body is JSON with Python's strict fields: `text` (1 to 8,000
-characters), optional `request_id` (at most 64) and `dictionary`, plus
-`output_language` for translate or `form` (`paragraph` or `bullets`) for
-summarize. Any other key, type or length is `400 bad_request`.
+The JSON body includes `text` (1 to 8,000 characters) and optionally
+`request_id` (at most 64) and `dictionary`. Translate requires
+either `output_language` or `translation_pair`. In
+[pair mode](#paired-translation), `language` can specify the source.
+Summarize accepts `form`
+(`paragraph` or `bullets`). Any other key, type or length is `400 bad_request`.
 
 - Translate: a target outside the 35 languages, or a host without a
   translation model, is `400 unsupported_option`. A model failure, a cut-off
@@ -624,8 +677,9 @@ Send `multipart/form-data` with an `audio` file part and an optional
 processing are exactly those of a `/v1/listen` utterance (the same code),
 so the sections below apply: `transcribe`, plus `polish`, `translate` and
 `summarize` when their flags and stubs are configured, with `request_id`,
-`replacements`, `form`, `output_language` and `clean_up` as described
-there. The response is a `DictateResult`. Without a chat stub, an omitted
+`replacements`, `form`, `output_language`, `translation_pair` and
+`clean_up` as described above. See [paired translation](#paired-translation)
+for the direction rules. The response is a `DictateResult`. Without a chat stub, an omitted
 mode (polish) fails with `400 unsupported_option`.
 
 - Audio must be RIFF WAVE, PCM16, 16 kHz, mono (other chunks are skipped).

@@ -1,3 +1,4 @@
+import { stopDictation } from '../DictateSession';
 import { fitOverlay } from '../OverlayState';
 import { RecordingOverlayPresentation } from '../RecordingOverlayPresentation';
 import { RecordingOverlayStatus } from '../RecordingOverlayModel';
@@ -47,6 +48,7 @@ struct OverlayPreview {
       shortcut: AppStorage.get<string>(this.mode + 'Shortcut') ?? '',
       statusText: this.label(),
       contentText: this.content(),
+      actions: { onStop: (): void => { void stopDictation(); } },
       onHeightChange: fitOverlay
       })
     }.width('100%').height('100%')

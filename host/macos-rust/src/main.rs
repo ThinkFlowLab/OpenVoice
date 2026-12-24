@@ -13,12 +13,14 @@ use tokio::net::TcpListener;
 
 mod casefold;
 mod context;
+mod diarizer;
 mod dictate;
 mod dictionary;
 mod jobs;
 mod listen;
 mod mcp;
 mod noise;
+mod notes;
 mod polish;
 mod replacements;
 mod respond;
@@ -26,6 +28,7 @@ mod sre_case;
 mod summary;
 mod text;
 mod tools;
+mod transcriptions;
 mod translate;
 mod worker;
 
@@ -93,7 +96,7 @@ async fn main() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("Invalid OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS"))?;
     // --app: the model servers the macOS app starts (#318). The contract
     // flags configure the runner's stubs instead; the two never mix.
-    let worker = if app_mode {
+    let mut worker = if app_mode {
         if bridge || polish || mt || summarize {
             return Err(io::Error::other("--app excludes the --contract-* flags"));
         }
@@ -101,21 +104,26 @@ async fn main() -> io::Result<()> {
     } else {
         worker::Worker::configured(bridge, polish, mt, summarize, seconds, timeout)?
     };
+    let notes = notes::Notes::start(worker.as_mut())?;
     if let Some(worker) = &worker {
         worker.warm_all();
     }
-    respond::install(respond_tools().await?);
+    if let Some(notes) = &notes {
+        notes.keep();
+    }
+    respond::install(respond_tools(notes.clone()).await?);
     listen::silero::load();
+    diarizer::configure();
     let jobs = jobs(worker.as_ref())?;
     let listener = TcpListener::bind(addr).await?;
     let local = listener.local_addr()?;
     eprintln!("Experimental OpenVoice host listening on {local}");
-    axum::serve(listener, app(local.port(), token, worker, jobs)).await
+    axum::serve(listener, app(local.port(), token, worker, jobs, notes)).await
 }
 
 // As Python: OPENVOICE_TOOLS=1 turns the web lookups on, and OPENVOICE_MCP
 // names the MCP servers' file.
-async fn respond_tools() -> io::Result<respond::Tools> {
+async fn respond_tools(notes: Option<notes::Notes>) -> io::Result<respond::Tools> {
     let web = if setting("OPENVOICE_TOOLS", "")? == "1" {
         Some(tools::client()?)
     } else {
@@ -127,7 +135,7 @@ async fn respond_tools() -> io::Result<respond::Tools> {
     } else {
         mcp::Mcp::start(std::path::Path::new(&path)).await
     };
-    Ok(respond::Tools { web, mcp })
+    Ok(respond::Tools { web, mcp, notes })
 }
 
 // Only `OPENVOICE_JOBS=1` turns jobs on, as in Python. Unlike Python, the
@@ -153,8 +161,15 @@ fn jobs(worker: Option<&worker::Worker>) -> io::Result<jobs::Jobs> {
     jobs::Jobs::start(data, max_seconds, worker)
 }
 
-fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Jobs) -> Router {
+fn app(
+    port: u16,
+    token: String,
+    worker: Option<worker::Worker>,
+    jobs: jobs::Jobs,
+    notes: Option<notes::Notes>,
+) -> Router {
     let discovery = capabilities(worker.as_ref(), &jobs);
+    let (notes_caps, notes_terms, notes_reindex) = (notes.clone(), notes.clone(), notes);
     let (list, create, one, gone, cancel, retry) = (
         jobs.clone(),
         jobs.clone(),
@@ -166,6 +181,7 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
     // As Python's `slot()`: at most four HTTP requests run a model at once.
     let slots = Arc::new(tokio::sync::Semaphore::new(4));
     let dictate = dictate::Dictate::new(worker.clone(), slots.clone());
+    let openai = dictate.clone();
     let (translate_text, summarize_text, respond_text) = (
         text::Text::new(worker.clone(), slots.clone()),
         text::Text::new(worker.clone(), slots.clone()),
@@ -182,6 +198,10 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
                     "Only POST is supported.",
                 )
             }),
+        )
+        .route(
+            "/v1/audio/transcriptions",
+            post(move |req: Request| openai.clone().transcriptions(req)),
         )
         .route(
             "/v1/translate",
@@ -220,7 +240,34 @@ fn app(port: u16, token: String, worker: Option<worker::Worker>, jobs: jobs::Job
         )
         .route(
             "/v1/capabilities",
-            get(move || async move { discovery }).head(method_error),
+            get(move || async move {
+                let mut response = discovery.0;
+                response["notes"] = notes::Notes::capabilities(notes_caps.as_ref());
+                Json(response)
+            })
+            .head(method_error),
+        )
+        .route(
+            "/v1/notes/terms",
+            get(move || async move {
+                match notes_on(notes_terms.as_ref()) {
+                    Ok((notes, settings)) => Json(notes.term_list(&settings)).into_response(),
+                    Err(response) => response,
+                }
+            })
+            .head(method_error),
+        )
+        .route(
+            "/v1/notes/reindex",
+            post(move || async move {
+                match notes_on(notes_reindex.as_ref()) {
+                    Ok((notes, _)) => {
+                        notes.reindex();
+                        (StatusCode::ACCEPTED, Json(json!({"started": true}))).into_response()
+                    }
+                    Err(response) => response,
+                }
+            }),
         )
         .method_not_allowed_fallback(method_error)
         .fallback(async || error(StatusCode::NOT_FOUND, "bad_request", "Unknown route."))
@@ -268,7 +315,9 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
         }
         let mut response = json!({
             "contract": "0.9", "modes": modes, "audio_formats":["pcm_s16le"],
-            "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false},
+            "listen": {"available":true,"vad":"silero","vad_models":["silero","level","off"],
+                       "speakers":diarizer::available(),
+                       "speaker_model":diarizer::available().then_some(diarizer::MODEL_ID)},
             "max_audio_seconds": worker.seconds(), "jobs": jobs.capabilities(),
             "speeds": if worker.has_fast() { json!(["accurate","fast"]) } else { json!(["accurate"]) },
             "max_dictionary_terms": 500, "languages": ["auto", "en", "zh"],
@@ -284,6 +333,20 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
         "contract": "0.9", "modes": [], "listen": {"available": false},
         "max_audio_seconds": 0, "jobs": jobs.capabilities()
     }))
+}
+
+/// Python's `notes_on()`: the notes and their settings, else 409.
+#[allow(clippy::result_large_err)]
+fn notes_on(
+    notes: Option<&notes::Notes>,
+) -> Result<(&notes::Notes, Arc<notes::Settings>), Response> {
+    notes.and_then(|n| Some((n, n.settings()?))).ok_or_else(|| {
+        error(
+            StatusCode::CONFLICT,
+            "notes_off",
+            "Notes are off: set OPENVOICE_NOTES to a valid settings file.",
+        )
+    })
 }
 
 fn error(status: StatusCode, code: &str, message: &str) -> Response {

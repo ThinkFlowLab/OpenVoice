@@ -1,5 +1,5 @@
 use reqwest::{
-    Client,
+    Client, Method,
     multipart::{Form, Part},
     redirect::Policy,
 };
@@ -15,25 +15,23 @@ use std::{
 #[derive(Clone)]
 pub struct Worker {
     client: Client,
-    endpoint: String,
+    asr: Route,
     /// The faster speech model (`speed: "fast"`, and live partials), if any.
-    fast: Option<String>,
-    chat: Option<String>,
-    /// Python's `contexts`: what each model's server reports as its
-    /// context (`max_model_len`), once a lookup has worked.
-    contexts: Arc<Mutex<HashMap<(String, String), Value>>>,
+    fast: Option<Route>,
+    chat: Option<Route>,
+    /// Context lengths once looked up. Credentials can change what a
+    /// server lists, even when two stages name the same model.
+    contexts: Arc<Mutex<HashMap<(&'static str, String), Value>>>,
     polish: bool,
     summarize: bool,
-    mt: Option<String>,
+    mt: Option<Route>,
+    /// The embedding model's endpoint, while notes are on.
+    embed: Option<Route>,
     seconds: usize,
     models: Arc<Models>,
     /// `--app` only, unless OPENVOICE_WARM_UP=0: when each stage was last
     /// warmed.
     warmed: Option<Arc<Mutex<HashMap<&'static str, Instant>>>>,
-    /// Each stage's API key and its server's base URL with a final slash,
-    /// longest first, as Python's `Keys`: a request gets the key of the
-    /// first base it starts with, and only that one.
-    keys: Arc<Vec<(String, String)>>,
 }
 
 // Python's warm-up: a model warmed this recently is not warmed again when a
@@ -45,6 +43,7 @@ const WARM_TRIES: usize = 120;
 
 /// The model each request names: the configured ones with `--app`, the
 /// runner's stub names otherwise.
+#[derive(Clone)]
 pub struct Models {
     pub asr: String,
     /// The fast speech model, named only when there is a fast endpoint.
@@ -54,6 +53,8 @@ pub struct Models {
     /// Summaries: the text model with `--app`, its own stub name otherwise.
     pub summary: String,
     pub mt: String,
+    /// Notes' embeddings, while notes are on.
+    pub embed: String,
 }
 
 impl Models {
@@ -64,6 +65,7 @@ impl Models {
             llm: "experimental-polish-stub".into(),
             summary: crate::summary::MODEL.into(),
             mt: crate::translate::MODEL.into(),
+            embed: String::new(),
         }
     }
 }
@@ -75,6 +77,11 @@ const LLM_URL: &str = "http://127.0.0.1:8101";
 const LLM_MODEL: &str = "mlx-community/Qwen3-4B-Instruct-2507-4bit";
 const ASR_FAST_URL: &str = "http://127.0.0.1:8103";
 const ASR_FAST_MODEL: &str = "Qwen3-ASR-1.7B-4bit";
+const EMBED_URL: &str = "http://127.0.0.1:8106";
+const EMBED_MODEL: &str = "Qwen/Qwen3-Embedding-0.6B";
+/// An embedding reply's size limit. Python reads any size; 32 passages of
+/// a 4,096-wide model are about 3 MB.
+const EMBEDDINGS: usize = 64 << 20;
 /// A chat request's size limit before the dictionary's terms are added.
 const CHAT_BODY: usize = 8192;
 /// A model list's size limit (`/v1/health`, and the context lookups).
@@ -87,10 +94,25 @@ const REPLY: usize = 4 << 20;
 
 /// One stage as the Python host reads it (host/router): its server's base
 /// URL (without `/v1`), model and API key.
-struct Route {
+#[derive(Clone, PartialEq, Eq)]
+pub struct Route {
     base: String,
     model: String,
     key: Option<String>,
+}
+
+impl Route {
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn request(&self, client: &Client, method: Method, path: &str) -> reqwest::RequestBuilder {
+        let request = client.request(method, format!("{}{path}", self.base));
+        match &self.key {
+            Some(key) => request.bearer_auth(key),
+            None => request,
+        }
+    }
 }
 
 /// OPENVOICE_<STAGE>_URL, _MODEL and _KEY, with defaults, as Python reads
@@ -203,15 +225,14 @@ impl Worker {
         }
         let asr = app_route("ASR", ASR_URL, ASR_MODEL, None)?;
         let llm = app_route("LLM", LLM_URL, LLM_MODEL, None)?;
-        // Translation defaults to the text model, with its key when it uses
-        // the text model's server.
-        let same =
-            env::var("OPENVOICE_MT_URL").map_or(true, |url| url.trim_end_matches('/') == llm.base);
+        // An explicitly configured MT URL has its own credentials, even
+        // when it equals the text URL.
+        let inherit_key = env::var_os("OPENVOICE_MT_URL").is_none();
         let mt = app_route(
             "MT",
             &llm.base,
             &llm.model,
-            llm.key.as_deref().filter(|_| same),
+            llm.key.as_deref().filter(|_| inherit_key),
         )?;
         // As Python: on by default at 8103; "none" turns it off.
         let fast = if env::var_os("OPENVOICE_ASR_FAST_URL").is_some_and(|v| v == "none") {
@@ -219,58 +240,98 @@ impl Worker {
         } else {
             Some(app_route("ASR_FAST", ASR_FAST_URL, ASR_FAST_MODEL, None)?)
         };
-        let mut keys: Vec<(String, String)> = [Some(&asr), Some(&llm), Some(&mt), fast.as_ref()]
-            .into_iter()
-            .flatten()
-            .filter_map(|r| Some((format!("{}/", r.base), r.key.clone()?)))
-            .collect();
-        keys.sort_by_key(|(base, _)| std::cmp::Reverse(base.len()));
-        let transcriptions = |r: &Route| format!("{}/v1/audio/transcriptions", r.base);
-        let chat = |r: &Route| format!("{}/v1/chat/completions", r.base);
+        let models = Models {
+            asr: asr.model.clone(),
+            fast: fast.as_ref().map(|r| r.model.clone()).unwrap_or_default(),
+            summary: llm.model.clone(),
+            llm: llm.model.clone(),
+            mt: mt.model.clone(),
+            embed: String::new(),
+        };
         Ok(Self {
             client: client(timeout)?,
-            endpoint: transcriptions(&asr),
-            fast: fast.as_ref().map(transcriptions),
-            chat: Some(chat(&llm)),
+            asr,
+            fast,
+            chat: Some(llm),
             contexts: Arc::default(),
             polish: true,
             summarize: true,
-            mt: Some(chat(&mt)),
+            mt: Some(mt),
+            embed: None,
             seconds,
             warmed: (env::var_os("OPENVOICE_WARM_UP").is_none_or(|v| v != "0")).then(Arc::default),
-            keys: Arc::new(keys),
-            models: Arc::new(Models {
-                asr: asr.model,
-                fast: fast.map(|r| r.model).unwrap_or_default(),
-                summary: llm.model.clone(),
-                llm: llm.model,
-                mt: mt.model,
-            }),
+            models: Arc::new(models),
         })
-    }
-
-    /// A request to one of the stages' servers, with that server's key.
-    fn post(&self, url: &str) -> reqwest::RequestBuilder {
-        self.authorized(self.client.post(url), url)
-    }
-
-    fn get(&self, url: &str) -> reqwest::RequestBuilder {
-        self.authorized(self.client.get(url), url)
-    }
-
-    fn authorized(&self, request: reqwest::RequestBuilder, url: &str) -> reqwest::RequestBuilder {
-        match self
-            .keys
-            .iter()
-            .find(|(base, _)| url.starts_with(base.as_str()))
-        {
-            Some((_, key)) => request.bearer_auth(key),
-            None => request,
-        }
     }
 
     pub fn models(&self) -> &Models {
         &self.models
+    }
+
+    /// Python's `embed` route: OPENVOICE_EMBED_URL, _MODEL and _KEY.
+    pub fn embed_route() -> io::Result<Route> {
+        app_route("EMBED", EMBED_URL, EMBED_MODEL, None)
+    }
+
+    /// Notes are on: embeddings join the stages (health, warm-up).
+    pub fn add_embed(&mut self, route: Route) {
+        Arc::make_mut(&mut self.models)
+            .embed
+            .clone_from(&route.model);
+        self.embed = Some(route);
+    }
+
+    /// Python's `embed(texts)`: the vectors, in the order of the texts. An
+    /// error names what Python raises.
+    pub async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, &'static str> {
+        let Some(route) = &self.embed else {
+            return Err("KeyError");
+        };
+        let body = json!({"model": self.models.embed, "input": texts});
+        let mut response = route
+            .request(&self.client, Method::POST, "/v1/embeddings")
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    "ReadTimeout"
+                } else {
+                    "ConnectError"
+                }
+            })?;
+        if !response.status().is_success() {
+            return Err("HTTPStatusError");
+        }
+        let mut bytes = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if bytes.len() + chunk.len() <= EMBEDDINGS => {
+                    bytes.extend_from_slice(&chunk)
+                }
+                Ok(Some(_)) => return Err("ValueError"),
+                Ok(None) => break,
+                Err(_) => return Err("ReadError"),
+            }
+        }
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| "JSONDecodeError")?;
+        let rows = value["data"].as_array().ok_or("TypeError")?;
+        let mut indexed = Vec::with_capacity(rows.len());
+        for row in rows {
+            let index = row.get("index").and_then(Value::as_f64).ok_or("KeyError")?;
+            let vector = row
+                .get("embedding")
+                .and_then(Value::as_array)
+                .ok_or("KeyError")?
+                .iter()
+                .map(|x| x.as_f64().map(|x| x as f32).ok_or("ValueError"))
+                .collect::<Result<Vec<f32>, _>>()?;
+            indexed.push((index, vector));
+        }
+        // As Python's sorted: stable.
+        indexed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Ok(indexed.into_iter().map(|(_, v)| v).collect())
     }
 
     pub fn configured(
@@ -312,39 +373,52 @@ impl Worker {
             (true, None, Some(base)) => port(base, true)?,
             _ => return Err(io::Error::other("Conflicting or disabled ASR settings")),
         };
-        let chat_url = |base: &std::ffi::OsStr| -> io::Result<String> {
+        let route = |base: &std::ffi::OsStr, model: &str| -> io::Result<Route> {
             let p = port(base, true)?;
             if p == asr {
                 return Err(io::Error::other("Conflicting worker ports"));
             }
-            Ok(format!("http://127.0.0.1:{p}/v1/chat/completions"))
+            Ok(Route {
+                base: format!("http://127.0.0.1:{p}"),
+                model: model.to_owned(),
+                key: None,
+            })
         };
+        let models = Models::stubs();
         let chat = match llm {
-            Some(base) if needs_llm => Some(chat_url(&base)?),
+            Some(base) if needs_llm => {
+                let model = if polish { &models.llm } else { &models.summary };
+                Some(route(&base, model)?)
+            }
             None if needs_llm => return Err(io::Error::other("Missing LLM endpoint")),
             _ => None,
         };
         let mt = if translate {
-            Some(chat_url(
+            Some(route(
                 mt.as_deref()
                     .ok_or_else(|| io::Error::other("Missing MT endpoint"))?,
+                &models.mt,
             )?)
         } else {
             None
         };
         Ok(Some(Self {
             client: client(timeout)?,
-            endpoint: format!("http://127.0.0.1:{asr}/v1/audio/transcriptions"),
+            asr: Route {
+                base: format!("http://127.0.0.1:{asr}"),
+                model: models.asr.clone(),
+                key: None,
+            },
             fast: None,
             chat,
             contexts: Arc::default(),
             polish,
             summarize,
             mt,
+            embed: None,
             seconds,
             warmed: None,
-            keys: Arc::default(),
-            models: Arc::new(Models::stubs()),
+            models: Arc::new(models),
         }))
     }
 
@@ -352,67 +426,51 @@ impl Worker {
     /// (`GET /v1/models`, 3 s), and a stage is up when its model is listed.
     /// Speech is what the host cannot do without, so the host is `down`
     /// without it; without the text model only the modes that need it
-    /// suffer (`degraded`). Translation is listed only when it is another
-    /// model than the text one.
+    /// suffer (`degraded`). Translation is listed separately when its
+    /// URL, model or key differs from the text route.
     pub async fn health(&self) -> Value {
-        let base = |endpoint: &str| {
-            endpoint
-                .strip_suffix("/v1/audio/transcriptions")
-                .or_else(|| endpoint.strip_suffix("/v1/chat/completions"))
-                .unwrap_or(endpoint)
-                .to_owned()
-        };
-        // Without polish, the text endpoint serves only summaries.
-        let text = if self.polish {
-            &self.models.llm
-        } else {
-            &self.models.summary
-        };
-        let mut stages = vec![("asr", base(&self.endpoint), self.models.asr.as_str())];
-        if let Some(chat) = &self.chat {
-            stages.push(("llm", base(chat), text));
-        }
-        if let Some(fast) = &self.fast {
-            stages.push(("asr_fast", base(fast), &self.models.fast));
-        }
-        if let Some(mt) = &self.mt
-            && (Some(mt), &self.models.mt) != (self.chat.as_ref(), text)
-        {
-            stages.push(("mt", base(mt), &self.models.mt));
-        }
+        let mut stages = vec![("asr", &self.asr)];
+        stages.extend(
+            ["llm", "asr_fast", "embed", "mt"]
+                .into_iter()
+                .filter(|name| *name != "mt" || self.separate_mt())
+                .filter_map(|name| Some((name, self.stage(name)?))),
+        );
         let probe = |i: usize| {
             let stage = stages.get(i);
             async move {
-                let Some((name, url, model)) = stage else {
+                let Some((name, route)) = stage else {
                     return false;
                 };
-                let model = model.to_string();
                 if self
-                    .listed(&format!("{url}/v1/models"))
+                    .listed(route, "/v1/models")
                     .await
-                    .contains(&model)
+                    .contains(&route.model)
                 {
                     return true;
                 }
-                // Some cloud servers (OpenRouter) keep speech models in a
-                // list of their own; a server on this Mac lists them all.
-                name.starts_with("asr")
-                    && !local(url)
-                    && self
-                        .listed(&format!("{url}/v1/audio/transcriptions/models"))
-                        .await
-                        .contains(&model)
+                // Some cloud servers (OpenRouter) keep speech and
+                // embedding models in a list of their own; a server on this
+                // Mac lists them all.
+                let separate = if name.starts_with("asr") {
+                    "/v1/audio/transcriptions/models"
+                } else if *name == "embed" {
+                    "/v1/embeddings/models"
+                } else {
+                    return false;
+                };
+                !local(&route.base) && self.listed(route, separate).await.contains(&route.model)
             }
         };
         // Concurrently, as Python's gather: one slow server costs 3 s at most.
-        let (a, b, c, d) = tokio::join!(probe(0), probe(1), probe(2), probe(3));
-        let found = [a, b, c, d];
+        let (a, b, c, d, e) = tokio::join!(probe(0), probe(1), probe(2), probe(3), probe(4));
+        let found = [a, b, c, d, e];
         let mut backends = serde_json::Map::new();
         // Where each runs: its server's host name, never its path or key.
-        for ((name, url, model), ok) in stages.iter().zip(&found) {
+        for ((name, route), ok) in stages.into_iter().zip(found) {
             backends.insert(
-                (*name).into(),
-                json!({"ok":ok,"model":model,"local":local(url),"host":host(url)}),
+                name.into(),
+                json!({"ok":ok,"model":route.model,"local":local(&route.base),"host":host(&route.base)}),
             );
         }
         let up = |name: &str| backends.get(name).is_none_or(|b| b["ok"] == true);
@@ -429,8 +487,10 @@ impl Worker {
     /// The model names a server lists, as Python's `listed`: none when it
     /// fails, answers other than 2xx, or sends anything but `data` rows
     /// with an `id`.
-    async fn listed(&self, url: &str) -> Vec<String> {
-        let request = self.get(url).timeout(Duration::from_secs(3));
+    async fn listed(&self, route: &Route, path: &str) -> Vec<String> {
+        let request = route
+            .request(&self.client, Method::GET, path)
+            .timeout(Duration::from_secs(3));
         let Ok(mut response) = request.send().await else {
             return Vec::new();
         };
@@ -466,26 +526,25 @@ impl Worker {
         names
     }
 
-    /// A stage's endpoint and model: `asr`, `asr_fast`, `llm` or `mt`.
-    fn stage(&self, name: &str) -> Option<(&str, &str)> {
+    fn stage(&self, name: &str) -> Option<&Route> {
         match name {
-            "asr" => Some((&self.endpoint, &self.models.asr)),
-            "asr_fast" => Some((self.fast.as_deref()?, &self.models.fast)),
-            "llm" => Some((self.chat.as_deref()?, &self.models.llm)),
-            "mt" => Some((self.mt.as_deref()?, &self.models.mt)),
+            "asr" => Some(&self.asr),
+            "asr_fast" => self.fast.as_ref(),
+            "llm" => self.chat.as_ref(),
+            "mt" => self.mt.as_ref(),
+            "embed" => self.embed.as_ref(),
             _ => None,
         }
     }
 
-    /// Translation on a model of its own, not the text one.
     fn separate_mt(&self) -> bool {
-        self.mt.is_some() && self.stage("mt") != self.stage("llm")
+        self.mt.is_some() && self.mt != self.chat
     }
 
     /// Python's start-up warm-up: every stage, in the background, retried
     /// while its server is not up yet.
     pub fn warm_all(&self) {
-        let mut names = vec!["asr", "asr_fast", "llm"];
+        let mut names = vec!["asr", "asr_fast", "llm", "embed"];
         if self.separate_mt() {
             names.push("mt");
         }
@@ -496,12 +555,16 @@ impl Worker {
 
     /// Python's `warm_for`: when a listen session opens, the models it will
     /// use, while the user starts to speak.
-    pub fn warm_session(&self, fast: bool, chat: bool, translate: bool) {
+    pub fn warm_session(&self, fast: bool, chat: bool, translate: bool, respond: bool) {
         self.warm(if fast { "asr_fast" } else { "asr" }, 1);
         if translate {
             self.warm(if self.separate_mt() { "mt" } else { "llm" }, 1);
         } else if chat {
             self.warm("llm", 1);
+        }
+        // Respond looks in the notes, while notes are on.
+        if respond {
+            self.warm("embed", 1);
         }
     }
 
@@ -510,10 +573,10 @@ impl Worker {
     /// has no weights here to page in, and each warm-up would be billed.
     fn warm(&self, name: &'static str, tries: usize) {
         let Some(warmed) = &self.warmed else { return };
-        let Some((endpoint, _)) = self.stage(name) else {
+        let Some(route) = self.stage(name) else {
             return;
         };
-        if !local(endpoint) {
+        if !local(&route.base) {
             return;
         }
         {
@@ -528,9 +591,10 @@ impl Worker {
     }
 
     async fn warm_up(&self, name: &str, tries: usize) {
-        let Some((endpoint, model)) = self.stage(name) else {
+        let Some(route) = self.stage(name) else {
             return;
         };
+        let model = &route.model;
         for attempt in 1..=tries {
             let request = if name.starts_with("asr") {
                 // 1 s of a quiet 4 kHz square wave, as Python's WARM_AUDIO.
@@ -540,14 +604,19 @@ impl Worker {
                 else {
                     return;
                 };
-                self.post(endpoint).multipart(
-                    Form::new()
-                        .text("model", model.to_owned())
-                        .part("file", file),
-                )
+                route
+                    .request(&self.client, Method::POST, "/v1/audio/transcriptions")
+                    .multipart(Form::new().text("model", model.clone()).part("file", file))
+            } else if name == "embed" {
+                let body = json!({"model":model,"input":["hi"]});
+                route
+                    .request(&self.client, Method::POST, "/v1/embeddings")
+                    .header("Content-Type", "application/json")
+                    .body(body.to_string())
             } else {
                 let body = json!({"model":model,"messages":[{"role":"user","content":"Hi"}],"max_tokens":1});
-                self.post(endpoint)
+                route
+                    .request(&self.client, Method::POST, "/v1/chat/completions")
                     .header("Content-Type", "application/json")
                     .body(body.to_string())
             };
@@ -592,22 +661,18 @@ impl Worker {
             .file_name("input.wav")
             .mime_str("audio/wav")
             .map_err(|_| FAILED)?;
-        let mut form = Form::new().text("model", self.asr_model(fast).to_owned());
+        let route = self.fast.as_ref().filter(|_| fast).unwrap_or(&self.asr);
+        let mut form = Form::new().text("model", route.model.clone());
         if requested != "auto" {
             form = form.text("language", requested.to_owned());
         }
         if let Some(prompt) = prompt {
             form = form.text("prompt", prompt.to_owned());
         }
-        let endpoint = match &self.fast {
-            Some(endpoint) if fast => endpoint,
-            _ => &self.endpoint,
-        };
-        let data = response_json(
-            self.post(endpoint).multipart(form.part("file", file)),
-            REPLY,
-        )
-        .await?;
+        let request = route
+            .request(&self.client, Method::POST, "/v1/audio/transcriptions")
+            .multipart(form.part("file", file));
+        let data = response_json(request, REPLY).await?;
         let mut text = data["text"].as_str().ok_or(FAILED)?;
         // As Python: real servers (llama-server, vLLM) send no `language`.
         // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
@@ -656,13 +721,14 @@ impl Worker {
     /// is kept, even when it names no context. `None` where Python's `min`
     /// raises (a context given as text, a list or an object): the request
     /// then fails, as Python's does.
-    pub(crate) async fn room(&self, endpoint: &str, model: &str, wanted: u64) -> Option<Value> {
-        let key = (endpoint.to_owned(), model.to_owned());
+    async fn room(&self, stage: &'static str, model: &str, wanted: u64) -> Option<Value> {
+        let route = self.stage(stage)?;
+        let key = (stage, model.to_owned());
         let known = self.contexts.lock().unwrap().get(&key).cloned();
         let context = match known {
             Some(context) => context,
             None => {
-                let Some(found) = self.context(endpoint, model).await else {
+                let Some(found) = self.context(route, model).await else {
                     return Some(json!(wanted));
                 };
                 self.contexts
@@ -680,10 +746,9 @@ impl Worker {
     /// r.json()["data"] if row["id"] == model), None)`, whatever the
     /// status. `None` where Python's raises: no JSON, no list of rows, or a
     /// row before the model's that is not an object with an `id`.
-    async fn context(&self, endpoint: &str, model: &str) -> Option<Value> {
-        let base = endpoint.strip_suffix("/chat/completions")?;
-        let mut response = self
-            .get(&format!("{base}/models"))
+    async fn context(&self, route: &Route, model: &str) -> Option<Value> {
+        let mut response = route
+            .request(&self.client, Method::GET, "/v1/models")
             .timeout(Duration::from_secs(3))
             .send()
             .await
@@ -713,12 +778,12 @@ impl Worker {
         if !self.can_summarize() {
             return None;
         }
-        let endpoint = self.chat.as_deref()?;
-        let limit = self.room(endpoint, &self.models.summary, 600).await?;
+        let route = self.chat.as_ref()?;
+        let limit = self.room("llm", &self.models.summary, 600).await?;
         let terms = dictionary.terms().collect::<Vec<_>>().join(", ");
         let body = crate::summary::request(source, form, limit, &self.models.summary, &terms);
         let data = self
-            .chat_response(endpoint, body, CHAT_BODY + 2 * terms.len())
+            .chat_response(route, body, CHAT_BODY + 2 * terms.len())
             .await?;
         let choice = &data["choices"][0];
         // Like Python, absent means stop. Explicit null or any other value fails.
@@ -756,7 +821,7 @@ impl Worker {
         dictionary: &crate::dictionary::Dictionary,
         kept: &[&str],
     ) -> Option<String> {
-        let endpoint = self.mt.as_ref()?;
+        let route = self.mt.as_ref()?;
         let language = crate::translate::name(target)?;
         let terms = dictionary
             .terms()
@@ -770,11 +835,11 @@ impl Worker {
             "model": self.models.mt,
             "messages": crate::translate::messages(source, language, &terms),
             "temperature": 0,
-            "max_tokens": self.room(endpoint, &self.models.mt, wanted).await?,
+            "max_tokens": self.room("mt", &self.models.mt, wanted).await?,
         })
         .to_string();
         let data = self
-            .chat_response(endpoint, body, CHAT_BODY + 2 * (terms.len() + source.len()))
+            .chat_response(route, body, CHAT_BODY + 2 * (terms.len() + source.len()))
             .await?;
         let choice = &data["choices"][0];
         // As Python: absent means stop.
@@ -796,7 +861,7 @@ impl Worker {
         settings: &str,
         dictionary: &crate::dictionary::Dictionary,
     ) -> Option<String> {
-        let endpoint = self.chat.as_ref()?;
+        let route = self.chat.as_ref()?;
         let body = json!({
             "model": self.models.llm,
             "messages": crate::polish::messages(raw, settings),
@@ -804,7 +869,7 @@ impl Worker {
         })
         .to_string();
         // The options are at most 1 MiB, so this bounds the request.
-        let data = self.chat_response(endpoint, body, 2 << 20).await?;
+        let data = self.chat_response(route, body, 2 << 20).await?;
         let choice = &data["choices"][0];
         if choice
             .get("finish_reason")
@@ -821,16 +886,17 @@ impl Worker {
     /// `room` for respond's model on the chat endpoint; `wanted` when
     /// there is none, and the request then fails as it is sent.
     pub async fn chat_room(&self, wanted: u64) -> Option<Value> {
-        match self.chat.as_deref() {
-            Some(endpoint) => self.room(endpoint, &self.models.llm, wanted).await,
-            None => Some(json!(wanted)),
+        if self.chat.is_some() {
+            self.room("llm", &self.models.llm, wanted).await
+        } else {
+            Some(json!(wanted))
         }
     }
 
     pub async fn chat_stream(&self, body: String) -> Option<reqwest::Response> {
-        let endpoint = self.chat.as_ref()?;
-        let response = self
-            .post(endpoint)
+        let route = self.chat.as_ref()?;
+        let response = route
+            .request(&self.client, Method::POST, "/v1/chat/completions")
             .header("Content-Type", "application/json")
             .body(body)
             .send()
@@ -841,12 +907,12 @@ impl Worker {
 
     /// `limit`: 8 KiB for the transcript's part, plus room for the terms
     /// (twice their size, for JSON escaping).
-    async fn chat_response(&self, endpoint: &str, body: String, limit: usize) -> Option<Value> {
+    async fn chat_response(&self, route: &Route, body: String, limit: usize) -> Option<Value> {
         if body.len() > limit {
             return None;
         }
-        let request = self
-            .post(endpoint)
+        let request = route
+            .request(&self.client, Method::POST, "/v1/chat/completions")
             .header("Content-Type", "application/json")
             .body(body);
         response_json(request, REPLY).await.ok()

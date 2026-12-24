@@ -271,6 +271,17 @@ small window in front of System Settings or from beside the button. macOS
 asks for your password and adds OpenVoice a few seconds later; the small
 window closes once the permission is granted (for Input Monitoring, after
 reopening, so close it yourself).
+On macOS 27.3 and later the lists take no dragged app, so the icon isn't
+offered: the steps say to click **+** under the list and choose OpenVoice in
+Applications. For Accessibility that list is called **System & App Protection
+Override**, and adding OpenVoice asks which apps it may control: the steps say
+to click **Choose Apps** and add the apps you want OpenVoice to paste into,
+each set to **At Any Time**. Choosing one app is enough for the step's
+checkmark. macOS then doesn't let OpenVoice send ⌘V, so it uses the chosen
+app's own Paste menu item. In other apps it copies what you said and offers to
+add the app, once per app until OpenVoice is reopened, or never again with
+**Don't show again**. The small window sits just below System Settings and
+follows it when it moves; you can drag it aside.
 
 Permissions granted later, even after **Continue without granting**, work
 without a relaunch, except Input Monitoring: macOS applies it only once
@@ -283,7 +294,7 @@ window of its own, without the walkthrough.
 | --- | --- |
 | Microphone | Streaming your voice to the host |
 | Input Monitoring | Seeing the hotkey while another app is focused |
-| Accessibility | Pasting at the cursor (posting ⌘V) |
+| Accessibility | Pasting at the cursor (posting ⌘V, or the app's Paste menu item) |
 
 ## Build and run
 
@@ -345,8 +356,9 @@ binaries takes under a minute. Downloaded once into
 Beside the Python host it carries the Rust host (`scripts/bundle-rust-host.sh`,
 needs [Rust](https://rustup.rs), #318): a release build of `host/macos-rust`
 for Apple silicon in `Contents/Resources/rust-host/openvoice-host`, about
-7 MB. The Python host stays the default, and the way back; the app starts
-the Rust host only when Settings asks for it.
+7 MB. The app runs the Rust host by default; the Python host stays the way
+back. Settings can pick Python, and the Python host takes over when the
+Rust host stops three times within a minute.
 
 For a development build with the host: `OPENVOICE_WITH_HOST=1
 ./scripts/build-app.sh`; with the runtime too: `OPENVOICE_WITH_RUNTIME=1`.

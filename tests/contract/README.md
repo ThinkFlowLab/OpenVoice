@@ -67,9 +67,10 @@ with `--silero-pcm` fails before any host starts. Omitting the option runs the
 previous suite and reports a skip for positive Silero speech. The runner never
 fetches or converts audio.
 
-Each run launches six host processes in sequence for anonymous HTTP, authenticated
-HTTP and WebSocket, model-backed API cases, ASR process exit, then jobs before and after a crash.
-Only the last two share a private temporary `OPENVOICE_DATA_DIR`. The runner
+Each run launches ten host processes in sequence for anonymous HTTP, authenticated
+HTTP and WebSocket, model-backed API cases, ASR process exit, backpressure, jobs before and
+after a crash, then notes on and off, and notes with a Chinese note and a PDF. Jobs' two
+processes share a private temporary `OPENVOICE_DATA_DIR`, and so do notes on and off. The runner
 removes each directory after its last host exits. It clears inherited `OPENVOICE_*`
 settings, sets `OPENVOICE_HOST=127.0.0.1`, chooses ephemeral ports via `OPENVOICE_PORT`,
 disables warm-up and sets `OPENVOICE_TOKEN` only for the authenticated process.
@@ -89,9 +90,11 @@ Both use `OPENVOICE_ASR_URL` and disable fast ASR. Both set
 | Positive Silero with `--silero-pcm` | In a separate transcribe session, speech must start and end before stop, with a span overlapping the recording, a matching transcript and final, done and close 1000. |
 | Recognition failures | ASR HTTP 500 gives asr_failed. ASR HTTP 503 and an incomplete HTTP 200 body give backend_unavailable. Listen emits retryable errors for utterances 1–3 and successfully transcribes utterance 4 on the same socket. Dictate checks the equivalent retryable HTTP 502 and 503 envelopes on one-second WAVs. |
 | ASR process exit | A separate process exits during recognition without sending HTTP response bytes. Listen must send a retryable recognition error for utterance 1. After service returns at the same address, utterance 2 must produce a transcript and final on the original socket, then stop must yield done and close 1000. |
+| Backpressure | A recognizer holds the first of ten level-detected utterances for 1.5 s while the client sends them all and stop. The session must not fail: as Python's `QUEUED_UTTERANCES`, it pauses reading instead. All ten end, are recognized once each and finish in order, then done and close 1000. |
 | Mode results | Speech start/end, transcript then final, matching utterance, English language and raw speech, exact mode, output and warnings, nonempty result ID and object-shaped models and timings. Transcribe matches a shortcut case-insensitively while preserving a longer word. Default polish, French translation and paragraph summary return fixed text. |
 | Warnings | Clean polish and short summary skip chat with polish_not_needed and summary_not_needed. Chat HTTP 500 gives polish_failed or translate_failed with raw text, or summarize_failed with the opening hesitation removed. The runner checks whether the text stub was called. |
 | Jobs | Enabled flag, HTTP 400 unsupported_option for respond without recognition, HTTP 202 transcribe submissions, five-second completed recording and 45-second interrupted recording. Both must survive restart, appear oldest first with matching IDs, mode, raw, text, complete progress and null error, then return bodyless 204 on delete and 404 on lookup. |
+| Notes | With `OPENVOICE_NOTES` and an embedding stub, three notes are indexed (files, passages, skipped and `indexing: "ready"` in capabilities), embedded one request each in path order with the heading leading its passage, and their terms listed with aliases, file counts, exclusions and extra terms. After an edit, reindex answers 202 and only the changed note is embedded again. A typed respond request is searched with the query instruction; the matching passage goes in the prompt under its folder's name, path and heading, and the result names its file, the embedding model and the lookup's time. A follow-up to that answer which matches no note is told so in the prompt. In a polish listen session, an utterance that matches a note is looked up after its final and the next utterance's recognizer prompt gets the note's terms after the user's dictionary; a two-letter utterance looks nothing up. A Chinese note and a one-page PDF are indexed: the PDF's text is embedded and the term list has the Chinese names jieba finds. Without `OPENVOICE_NOTES`, notes are off in capabilities, the index file is deleted, and both notes routes answer 409 notes_off. |
 | Host logs | Each successful host run checks captured stdout and stderr separately for transcript and audio markers. The runner reports byte counts, including empty streams. |
 
 ## Public speech fixture
@@ -234,13 +237,13 @@ Remaining work includes
 
 - Broader Silero speech, noise and accent coverage, deliberate dropped blips, fast ASR, partial cadence,
   additional start validation, query tokens, WebSocket origin rules, session limits,
-  timeout, cancellation by disconnect, internal close 1011 and backpressure.
+  timeout, cancellation by disconnect and internal close 1011.
 - Connection refusal, ASR process exit during HTTP dictate or a partial upload,
   text-worker death, queued-only and failed jobs
   across restart, multiple pending jobs, job cancellation, retry, long 503
   backoff, on-disk retention and power-loss durability.
 - Successful dictate and idempotency, compressed uploads, streaming HTTP, typed
   endpoints, full health and capabilities, other options and warnings, respond,
-  tools, notes, speaker labels and speech output.
+  tools, speaker labels and speech output.
 - Migration of remaining host tests, second-host and CI verification, performance
   baselines, real-model quality and release checks. No platform skips are encoded.

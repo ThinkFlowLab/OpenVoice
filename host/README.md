@@ -42,3 +42,4 @@ OPENVOICE_LABS=1 OPENVOICE_DIAR_LIB=$D/nemo-speech-0.3.1-macos-aarch64-cpu/lib/l
 `GET /v1/capabilities` then shows `listen.speakers: true`, and a listen session that sends `"speakers": true` gets
 `speaker` on each `transcript` and `final`: the person who talked most in that sentence, S1 to S8 in order of
 appearance, and `also` for anyone who spoke over them. Labels are advisory and never authorise an action.
+The experimental Rust host (`host/macos-rust`) reads the same three variables.

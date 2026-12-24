@@ -92,6 +92,11 @@ function harness(options = {}) {
     vm.runInNewContext(`(function(require, module, exports, AppStorage) { ${js}\n})`, {
       Number, String, Boolean, Error, Object, Array, Map, Set, Math, JSON
     })(name => {
+      if (name === '../DictateSession') return { initializeDictation() {}, setDictationStateListener() {}, async shutdownDictation() {}, async requestDictation() {} };
+      if (name === '../Hotkeys') return { ModeHotkeys: class { unregister() { return []; } } };
+      if (name === '../AudioCapture') return { audioCapture: { async shutdown() {} } };
+      if (name === '../OverlayState') return {};
+      if (name === '../TextInsertion') return { refreshTextInjectionAuthorization() {} };
       if (name === '../HostRuntime') return { hostRuntime: { initialize() {}, shutdown() {} } };
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ets'));
       assert.ok(name in kits, `unexpected import: ${name}`);

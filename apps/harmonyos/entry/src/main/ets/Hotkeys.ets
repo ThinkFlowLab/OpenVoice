@@ -21,7 +21,8 @@ export class ModeHotkeys {
       callback: () => { if (!this.stopped) { onTrigger(mode); } } };
   }
 
-  async register(onTrigger: (mode: HotkeyMode) => void): Promise<string[]> {
+  async register(onTrigger: (mode: HotkeyMode) => void,
+    modes: HotkeyMode[] = ['transcribe', 'translate', 'agent']): Promise<string[]> {
     if (this.pending || this.registered.length > 0) {
       throw new Error('Mode shortcuts are already registered or registration is pending');
     }
@@ -38,7 +39,7 @@ export class ModeHotkeys {
           [KeyCode.KEYCODE_CTRL_LEFT, KeyCode.KEYCODE_ALT_LEFT], onTrigger)
       ];
       const status: string[] = [];
-      shortcuts.forEach((item: Shortcut) => {
+      shortcuts.filter((item: Shortcut) => modes.includes(item.mode)).forEach((item: Shortcut) => {
         const label = item.mode + ' · ' + item.label;
         const keys = item.options.preKeys;
         if (systemHotkeys.some((h) => h.finalKey === item.options.finalKey &&

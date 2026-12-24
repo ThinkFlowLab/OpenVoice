@@ -89,6 +89,11 @@ test('restoring the configuration refreshes changed access without a foreground 
   let restored = false;
   h.context.showAbility = async () => { await Promise.resolve(); restored = true; };
   const kits = {
+    '../DictateSession': { initializeDictation() {}, setDictationStateListener() {}, async shutdownDictation() {}, async requestDictation() {} },
+    '../Hotkeys': { ModeHotkeys: class { unregister() { return []; } } },
+    '../AudioCapture': { audioCapture: { async shutdown() {} } },
+    '../OverlayState': {},
+    '../TextInsertion': { refreshTextInjectionAuthorization() {} },
     '../HostRuntime': { hostRuntime: { initialize() {}, shutdown() {} } },
     '@kit.AbilityKit': { UIAbility: class {} },
     '@kit.DeskTopExtensionKit': {},
@@ -162,7 +167,7 @@ test('Settings Permissions maps internal microphone states to readable labels', 
   assert.match(permissions, /Microphone access: ' \+ this\.microphoneStatusLabel\(\)/);
   assert.match(permissions, /Button\('Enable microphone'\)/);
   assert.match(permissions, /this\.microphoneError/);
-  assert.match(permissions, /Input injection is not integrated yet/);
+  assert.match(permissions, /Authorize input injection/);
 });
 
 test('the manifest declares the microphone rationale for EntryAbility', () => {

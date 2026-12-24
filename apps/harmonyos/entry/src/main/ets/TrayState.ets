@@ -1,3 +1,6 @@
+import { common } from '@kit.AbilityKit';
+import { statusBarManager } from '@kit.DeskTopExtensionKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 
 export function describeTrayError(error: Error): string {
@@ -6,8 +9,30 @@ export function describeTrayError(error: Error): string {
   return code === undefined ? message : `${message} (code ${code})`;
 }
 
+export function trayMenus(): statusBarManager.StatusBarGroupMenu[] {
+  const settings: statusBarManager.StatusBarMenuAction = { abilityName: 'EntryAbility', moduleName: 'entry', notifyOnly: true };
+  const recording: statusBarManager.StatusBarMenuAction = { abilityName: 'OverlayAbility', moduleName: 'entry', notifyOnly: true };
+  const menus: statusBarManager.StatusBarGroupMenu[] = [[{ title: 'Settings', menuCode: 'settings', menuAction: settings }]];
+  if (AppStorage.get<boolean>('recordingOverlayReady')) {
+    const phase = AppStorage.get<string>('dictationState');
+    const title = phase === 'recording' ? 'Stop Transcribe' : 'Transcribe';
+    const shortcut = AppStorage.get<string>('transcribeShortcut') ?? '';
+    menus.unshift([{ title: shortcut ? title + ' ? ' + shortcut : title, menuCode: 'transcribe', menuAction: recording }]);
+  }
+  return menus;
+}
+
 export class TrayState {
   registered: boolean = false;
+
+  refresh(context: common.Context): void {
+    if (!this.registered) return;
+    try {
+      statusBarManager.updateStatusBarMenu(context, trayMenus());
+    } catch (error) {
+      hilog.error(0, 'OpenVoice', 'Tray update failed: %{public}s', describeTrayError(error as Error));
+    }
+  }
 }
 
 export const trayState: TrayState = new TrayState();

@@ -1,3 +1,5 @@
+import { cancelDictation, requestDictation } from '../DictateSession';
+import { requestTextInjectionAuthorization } from '../TextInsertion';
 import { HostRuntimePanel } from '../HostRuntimePanel';
 import { common } from '@kit.AbilityKit';
 import { requestMicrophonePermission } from '../MicrophonePermission';
@@ -13,6 +15,13 @@ import {
 @Entry
 @Component
 struct Index {
+  @StorageLink('dictationState') private phase: string = 'idle';
+  @StorageLink('voiceMode') private voiceMode: string = 'transcribe';
+  @StorageLink('inputInjectionStatus') private injection: string = 'not-granted';
+  @StorageLink('clientNotice') private clientNotice: string = '';
+  @StorageLink('hostMessage') private hostMessage: string = 'Preparing the local Host?';
+  @StorageLink('hotkeyStatus') private hotkeyStatus: string = 'Registering shortcuts?';
+
   @StorageLink('microphonePermissionStatus') private microphoneStatus: string = 'unknown';
   @StorageLink('microphonePermissionError') private microphoneError: string = '';
 
@@ -49,6 +58,24 @@ struct Index {
       case 'request-failed': return "Couldn't request microphone access";
       case 'requesting': return 'Requesting microphone access';
       default: return 'Not checked';
+    }
+  }
+
+  private async startMode(): Promise<void> {
+    try {
+      if (this.phase !== 'recording' && this.phase !== 'connecting') await this.context().hideAbility();
+      await requestDictation(this.context());
+    } catch (error) {
+      this.clientNotice = (error as Error).message;
+    }
+  }
+
+  private inputAuthorization(): void {
+    try {
+      const result = requestTextInjectionAuthorization();
+      if (result !== 0) this.clientNotice = 'Input authorization returned ' + result.toString() + '.';
+    } catch (error) {
+      this.clientNotice = (error as Error).message;
     }
   }
 
@@ -102,13 +129,13 @@ struct Index {
   @Builder private settings() {
     Scroll() {
       Column({ space: 24 }) {
-        this.section('Hotkeys', 'Global hotkeys are not available yet.')
-        this.section('Transcribe', 'Speech transcription is not available yet.')
+        this.section('Hotkeys', this.hotkeyStatus)
+        this.section('Transcribe', 'Speech is captured and processed by the local Host.')
         this.section('Agent', 'Agent conversation is not available yet.')
         this.translationSettings()
         this.section('Pause Detection', 'Pause and silence controls are not available yet.')
         Divider()
-        this.section('Permissions', 'Microphone access is managed here. Input injection is not integrated yet.')
+        this.section('Permissions', 'Microphone access is managed here. Input injection sends Ctrl+V and replaces the clipboard.')
         Text('Microphone access: ' + this.microphoneStatusLabel()).fontSize(14)
         Button('Enable microphone').enabled(this.microphoneStatus !== 'requesting' &&
           this.microphoneStatus !== 'granted').onClick(() => {
@@ -118,6 +145,10 @@ struct Index {
           Text(this.microphoneError).fontSize(13)
         }
         Text('Input injection pastes transcribed or translated text into the active app. OpenVoice does not capture or record your screen.').fontSize(13)
+        Text('Input injection: ' + this.injection).fontSize(13)
+        Button('Authorize input injection')
+          .enabled(this.injection !== 'granted' && this.injection !== 'requesting')
+          .onClick(() => { this.inputAuthorization(); })
         this.section('Language', 'Application language selection is not available yet.')
       }.padding(24).width('100%').alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%')
@@ -131,10 +162,20 @@ struct Index {
       }.width('100%').padding({ left: 24, right: 24, top: 20 })
 
       Row({ space: 12 }) {
-        Button('Transcribe').enabled(false)
+        Button(this.phase === 'recording' && this.voiceMode === 'transcribe' ? 'Stop Transcribe' : 'Transcribe')
+          .enabled(this.phase !== 'finishing')
+          .onClick(() => { void this.startMode(); })
         Button('Translate').enabled(false)
         Button('Agent').enabled(false)
+        if (this.phase === 'recording' || this.phase === 'connecting' || this.phase === 'finishing') {
+          Button('Cancel').onClick(() => { void cancelDictation(); })
+        }
       }.width('100%').padding({ left: 24, right: 24 })
+
+      Text(this.hostMessage + ' ? ' + this.phase).fontSize(13).width('100%').padding({ left: 24, right: 24 })
+      if (this.clientNotice.length) {
+        Text(this.clientNotice).fontSize(13).fontColor('#B42318').width('100%').padding({ left: 24, right: 24 })
+      }
 
       Tabs({ barPosition: BarPosition.Start, index: this.tab }) {
         TabContent() { this.unavailable('Vocabulary', 'Personal words, aliases and shortcuts will appear here. No vocabulary is stored yet.') }

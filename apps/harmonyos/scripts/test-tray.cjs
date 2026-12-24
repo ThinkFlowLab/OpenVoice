@@ -65,9 +65,14 @@ function harness(failAt, releaseFails = false) {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
     }).outputText;
     vm.runInNewContext(`(function(require, module, exports) { ${js}\n})`, {
-      AppStorage: { setOrCreate: (key, value) => storage.set(key, value) }
+      AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) }
     })(name => {
       if (name === '../TranslationPreferences') return { initializeTargetLanguage: () => '' };
+      if (name === '../DictateSession') return { initializeDictation() {}, setDictationStateListener() {}, async shutdownDictation() {}, async requestDictation() {} };
+      if (name === '../Hotkeys') return { ModeHotkeys: class { unregister() { return []; } } };
+      if (name === '../AudioCapture') return { audioCapture: { async shutdown() {} } };
+      if (name === '../OverlayState') return {};
+      if (name === '../TextInsertion') return { refreshTextInjectionAuthorization() {} };
       if (name === '../HostRuntime') return { hostRuntime: { initialize() {}, shutdown() {} } };
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ets'));
       assert.ok(name in kits, name);

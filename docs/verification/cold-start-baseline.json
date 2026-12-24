@@ -1,0 +1,2941 @@
+{
+ "protocol": "apps/macos/scripts/measure-cold-start.py: launch to a correct result from the host's POST /v1/dictate; no microphone, no paste",
+ "date": "2026-12-18",
+ "build": {
+  "tag": "macos-v0.1.256",
+  "dmg_sha256": "73d3cd6672f1b9c7aab30125919bbbb0ad60f750b471298d85b1afba484bfa23",
+  "binary_sha256": "f7f5d364f367e86f59e5ea1d73b920e75631beb6eec4dd3641aa71514050659d"
+ },
+ "sets": [
+  {
+   "name": "process-cold",
+   "state": "process-cold",
+   "options": {
+    "mode": "polish",
+    "speed": "accurate"
+   },
+   "services": [
+    "asr",
+    "asr_fast",
+    "llm"
+   ],
+   "idle_wait_s": 30,
+   "until_correct": false,
+   "fixture": {
+    "expect": "The quick brown fox jumps over the lazy dog.",
+    "sha256": "bbb13747162346e3ade7740f9f45e2f02bf7d1375924c1e71feee26d32a5ddcf"
+   },
+   "runs": [
+    {
+     "run": 1,
+     "status": "ok",
+     "ready_ms": {
+      "host": 595,
+      "asr": 1638,
+      "asr_fast": 3908,
+      "llm": 11224
+     },
+     "first_dictation_ms": 1840,
+     "dictate_ms": 202,
+     "memory_idle_mib": {
+      "app": 30.9,
+      "asr": 4186.5,
+      "asr_fast": 1842.2,
+      "host": 60.4,
+      "llm": 4462.7,
+      "total": 10582.8
+     },
+     "memory_peak_mib": {
+      "app": 31.1,
+      "asr": 4482.6,
+      "asr_fast": 4368.8,
+      "host": 60.4,
+      "llm": 4754.9,
+      "total": 10875.0
+     },
+     "cpu_ms": {
+      "app": 162,
+      "asr": 2626,
+      "asr_fast": 2442,
+      "host": 431,
+      "llm": 9319,
+      "total": 14981
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 197,
+       "polish": 0,
+       "total": 198
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 2,
+     "status": "ok",
+     "ready_ms": {
+      "host": 595,
+      "asr": 1699,
+      "asr_fast": 3882,
+      "llm": 11245
+     },
+     "first_dictation_ms": 1897,
+     "dictate_ms": 197,
+     "memory_idle_mib": {
+      "app": 30.7,
+      "asr": 4187.4,
+      "asr_fast": 1841.7,
+      "host": 61.4,
+      "llm": 4476.2,
+      "total": 10597.3
+     },
+     "memory_peak_mib": {
+      "app": 30.8,
+      "asr": 4497.8,
+      "asr_fast": 4369.7,
+      "host": 61.4,
+      "llm": 4768.3,
+      "total": 10889.4
+     },
+     "cpu_ms": {
+      "app": 164,
+      "asr": 2676,
+      "asr_fast": 2392,
+      "host": 440,
+      "llm": 9316,
+      "total": 14988
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 195,
+       "polish": 0,
+       "total": 196
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 3,
+     "status": "ok",
+     "ready_ms": {
+      "host": 618,
+      "asr": 1696,
+      "asr_fast": 3900,
+      "llm": 11274
+     },
+     "first_dictation_ms": 1893,
+     "dictate_ms": 197,
+     "memory_idle_mib": {
+      "app": 31.1,
+      "asr": 4188.2,
+      "asr_fast": 1843.3,
+      "host": 61.8,
+      "llm": 4462.4,
+      "total": 10586.8
+     },
+     "memory_peak_mib": {
+      "app": 31.3,
+      "asr": 4753.5,
+      "asr_fast": 4406.0,
+      "host": 61.8,
+      "llm": 4754.5,
+      "total": 10879.0
+     },
+     "cpu_ms": {
+      "app": 173,
+      "asr": 2643,
+      "asr_fast": 2446,
+      "host": 436,
+      "llm": 9276,
+      "total": 14974
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 196,
+       "polish": 0,
+       "total": 196
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 4,
+     "status": "ok",
+     "ready_ms": {
+      "host": 636,
+      "asr": 1682,
+      "asr_fast": 3858,
+      "llm": 11265
+     },
+     "first_dictation_ms": 1876,
+     "dictate_ms": 195,
+     "memory_idle_mib": {
+      "app": 30.5,
+      "asr": 4186.2,
+      "asr_fast": 1841.3,
+      "host": 61.0,
+      "llm": 4477.7,
+      "total": 10596.6
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 5048.3,
+      "asr_fast": 4395.5,
+      "host": 61.0,
+      "llm": 4775.3,
+      "other": 1.0,
+      "total": 10893.9
+     },
+     "cpu_ms": {
+      "app": 154,
+      "asr": 2658,
+      "asr_fast": 2410,
+      "host": 440,
+      "llm": 9226,
+      "other": 0,
+      "total": 14889
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 193,
+       "polish": 0,
+       "total": 193
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 5,
+     "status": "ok",
+     "ready_ms": {
+      "host": 622,
+      "asr": 1737,
+      "asr_fast": 3854,
+      "llm": 11225
+     },
+     "first_dictation_ms": 1934,
+     "dictate_ms": 197,
+     "memory_idle_mib": {
+      "app": 30.4,
+      "asr": 4187.1,
+      "asr_fast": 1843.3,
+      "host": 61.7,
+      "llm": 4462.7,
+      "total": 10585.3
+     },
+     "memory_peak_mib": {
+      "app": 30.7,
+      "asr": 4558.7,
+      "asr_fast": 4359.3,
+      "host": 61.7,
+      "llm": 4761.0,
+      "total": 10883.3
+     },
+     "cpu_ms": {
+      "app": 160,
+      "asr": 2631,
+      "asr_fast": 2321,
+      "host": 429,
+      "llm": 9157,
+      "total": 14698
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 195,
+       "polish": 0,
+       "total": 195
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 6,
+     "status": "ok",
+     "ready_ms": {
+      "host": 557,
+      "asr": 1609,
+      "asr_fast": 3806,
+      "llm": 11211
+     },
+     "first_dictation_ms": 1801,
+     "dictate_ms": 191,
+     "memory_idle_mib": {
+      "app": 31.2,
+      "asr": 4188.1,
+      "asr_fast": 1841.3,
+      "host": 61.2,
+      "llm": 4464.2,
+      "total": 10586.1
+     },
+     "memory_peak_mib": {
+      "app": 31.5,
+      "asr": 4942.3,
+      "asr_fast": 4356.2,
+      "host": 61.2,
+      "llm": 4756.4,
+      "other": 3.9,
+      "total": 10878.2
+     },
+     "cpu_ms": {
+      "app": 135,
+      "asr": 2668,
+      "asr_fast": 2376,
+      "host": 398,
+      "llm": 9159,
+      "other": 0,
+      "total": 14737
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 189,
+       "polish": 0,
+       "total": 190
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 7,
+     "status": "ok",
+     "ready_ms": {
+      "host": 581,
+      "asr": 1677,
+      "asr_fast": 3889,
+      "llm": 11350
+     },
+     "first_dictation_ms": 1880,
+     "dictate_ms": 202,
+     "memory_idle_mib": {
+      "app": 30.4,
+      "asr": 4186.1,
+      "asr_fast": 1841.3,
+      "host": 61.3,
+      "llm": 4464.4,
+      "total": 10583.6
+     },
+     "memory_peak_mib": {
+      "app": 30.6,
+      "asr": 4496.9,
+      "asr_fast": 4404.5,
+      "host": 61.3,
+      "llm": 4756.6,
+      "total": 10875.6
+     },
+     "cpu_ms": {
+      "app": 155,
+      "asr": 2616,
+      "asr_fast": 2390,
+      "host": 433,
+      "llm": 9381,
+      "total": 14976
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 200,
+       "polish": 0,
+       "total": 201
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 8,
+     "status": "ok",
+     "ready_ms": {
+      "host": 638,
+      "asr": 1666,
+      "asr_fast": 3848,
+      "llm": 11233
+     },
+     "first_dictation_ms": 1861,
+     "dictate_ms": 195,
+     "memory_idle_mib": {
+      "app": 30.6,
+      "asr": 4186.5,
+      "asr_fast": 1842.5,
+      "host": 60.8,
+      "llm": 4486.6,
+      "total": 10607.0
+     },
+     "memory_peak_mib": {
+      "app": 30.7,
+      "asr": 5056.9,
+      "asr_fast": 4353.8,
+      "host": 60.8,
+      "llm": 4778.8,
+      "total": 10899.1
+     },
+     "cpu_ms": {
+      "app": 168,
+      "asr": 2619,
+      "asr_fast": 2374,
+      "host": 447,
+      "llm": 9203,
+      "total": 14811
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 193,
+       "polish": 0,
+       "total": 194
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 9,
+     "status": "ok",
+     "ready_ms": {
+      "host": 629,
+      "asr": 1650,
+      "asr_fast": 3827,
+      "llm": 11225
+     },
+     "first_dictation_ms": 1851,
+     "dictate_ms": 200,
+     "memory_idle_mib": {
+      "app": 32.8,
+      "asr": 4187.8,
+      "asr_fast": 1842.6,
+      "host": 61.3,
+      "llm": 4462.6,
+      "total": 10586.9
+     },
+     "memory_peak_mib": {
+      "app": 32.8,
+      "asr": 4833.6,
+      "asr_fast": 4359.1,
+      "host": 61.3,
+      "llm": 4754.8,
+      "total": 10877.3
+     },
+     "cpu_ms": {
+      "app": 280,
+      "asr": 2716,
+      "asr_fast": 2357,
+      "host": 433,
+      "llm": 9212,
+      "total": 14999
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 197,
+       "polish": 0,
+       "total": 198
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 10,
+     "status": "ok",
+     "ready_ms": {
+      "host": 650,
+      "asr": 1746,
+      "asr_fast": 3968,
+      "llm": 11643
+     },
+     "first_dictation_ms": 1946,
+     "dictate_ms": 199,
+     "memory_idle_mib": {
+      "app": 32.1,
+      "asr": 4186.7,
+      "asr_fast": 1840.2,
+      "host": 60.1,
+      "llm": 4468.8,
+      "total": 10587.9
+     },
+     "memory_peak_mib": {
+      "app": 32.2,
+      "asr": 4495.3,
+      "asr_fast": 4355.8,
+      "host": 60.1,
+      "llm": 4760.8,
+      "total": 10880.0
+     },
+     "cpu_ms": {
+      "app": 265,
+      "asr": 2604,
+      "asr_fast": 2535,
+      "host": 474,
+      "llm": 9555,
+      "total": 15433
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 197,
+       "polish": 0,
+       "total": 198
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "true-cold",
+   "state": "true-cold",
+   "options": {
+    "mode": "polish",
+    "speed": "accurate"
+   },
+   "services": [
+    "asr",
+    "asr_fast",
+    "llm"
+   ],
+   "idle_wait_s": 30,
+   "until_correct": false,
+   "fixture": {
+    "expect": "The quick brown fox jumps over the lazy dog.",
+    "sha256": "bbb13747162346e3ade7740f9f45e2f02bf7d1375924c1e71feee26d32a5ddcf"
+   },
+   "runs": [
+    {
+     "run": 1,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1559,
+      "asr": 3267,
+      "asr_fast": 5816,
+      "llm": 23798
+     },
+     "first_dictation_ms": 3501,
+     "dictate_ms": 233,
+     "memory_idle_mib": {
+      "app": 34.8,
+      "asr": 4184.9,
+      "asr_fast": 1842.0,
+      "host": 61.8,
+      "llm": 4480.0,
+      "total": 10603.5
+     },
+     "memory_peak_mib": {
+      "app": 35.0,
+      "asr": 4498.4,
+      "asr_fast": 4455.5,
+      "host": 61.8,
+      "llm": 4772.1,
+      "total": 10895.7
+     },
+     "cpu_ms": {
+      "app": 929,
+      "asr": 5306,
+      "asr_fast": 4895,
+      "host": 805,
+      "llm": 16761,
+      "total": 28697
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 231,
+       "polish": 0,
+       "total": 232
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     },
+     "excluded": "overlapped another measurement on the same Mac (setup fault); kept, not counted"
+    },
+    {
+     "run": 2,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1846,
+      "asr": 3568,
+      "asr_fast": 6041,
+      "llm": 14414
+     },
+     "first_dictation_ms": 3799,
+     "dictate_ms": 231,
+     "memory_idle_mib": {
+      "app": 30.9,
+      "asr": 4186.8,
+      "asr_fast": 1840.5,
+      "host": 60.4,
+      "llm": 4475.3,
+      "total": 10594.0
+     },
+     "memory_peak_mib": {
+      "app": 31.4,
+      "asr": 4556.2,
+      "asr_fast": 4411.1,
+      "host": 60.4,
+      "llm": 4774.2,
+      "total": 10893.0
+     },
+     "cpu_ms": {
+      "app": 775,
+      "asr": 2638,
+      "asr_fast": 2570,
+      "host": 508,
+      "llm": 9632,
+      "total": 16124
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 228,
+       "polish": 0,
+       "total": 229
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 3,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1773,
+      "asr": 3465,
+      "asr_fast": 6021,
+      "llm": 14266
+     },
+     "first_dictation_ms": 3700,
+     "dictate_ms": 234,
+     "memory_idle_mib": {
+      "app": 30.3,
+      "asr": 4187.1,
+      "asr_fast": 1840.3,
+      "host": 60.2,
+      "llm": 4466.1,
+      "total": 10584.0
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4497.8,
+      "asr_fast": 4352.8,
+      "host": 60.2,
+      "llm": 4764.8,
+      "total": 10882.9
+     },
+     "cpu_ms": {
+      "app": 693,
+      "asr": 2602,
+      "asr_fast": 2507,
+      "host": 459,
+      "llm": 9390,
+      "total": 15652
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 231,
+       "polish": 0,
+       "total": 232
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 4,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1798,
+      "asr": 3510,
+      "asr_fast": 6007,
+      "llm": 14290
+     },
+     "first_dictation_ms": 3741,
+     "dictate_ms": 230,
+     "memory_idle_mib": {
+      "app": 30.2,
+      "asr": 4186.3,
+      "asr_fast": 1842.2,
+      "host": 60.4,
+      "llm": 4476.7,
+      "total": 10595.9
+     },
+     "memory_peak_mib": {
+      "app": 30.3,
+      "asr": 4496.6,
+      "asr_fast": 4356.7,
+      "host": 60.4,
+      "llm": 4775.0,
+      "other": 2.9,
+      "total": 10894.2
+     },
+     "cpu_ms": {
+      "app": 698,
+      "asr": 2704,
+      "asr_fast": 2497,
+      "host": 473,
+      "llm": 9421,
+      "other": 0,
+      "total": 15793
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 228,
+       "polish": 0,
+       "total": 228
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 5,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1837,
+      "asr": 3535,
+      "asr_fast": 6042,
+      "llm": 14321
+     },
+     "first_dictation_ms": 3769,
+     "dictate_ms": 233,
+     "memory_idle_mib": {
+      "app": 30.2,
+      "asr": 4187.4,
+      "asr_fast": 1839.0,
+      "host": 59.6,
+      "llm": 4462.4,
+      "total": 10578.6
+     },
+     "memory_peak_mib": {
+      "app": 30.4,
+      "asr": 4498.8,
+      "asr_fast": 4404.7,
+      "host": 59.6,
+      "llm": 4760.7,
+      "total": 10877.1
+     },
+     "cpu_ms": {
+      "app": 727,
+      "asr": 2483,
+      "asr_fast": 2368,
+      "host": 359,
+      "llm": 9254,
+      "total": 15192
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 231,
+       "polish": 0,
+       "total": 231
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 6,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1867,
+      "asr": 3581,
+      "asr_fast": 6130,
+      "llm": 14363
+     },
+     "first_dictation_ms": 3809,
+     "dictate_ms": 227,
+     "memory_idle_mib": {
+      "app": 30.3,
+      "asr": 4186.8,
+      "asr_fast": 1841.3,
+      "host": 59.7,
+      "llm": 4474.9,
+      "total": 10593.1
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4497.6,
+      "asr_fast": 4381.3,
+      "host": 59.7,
+      "llm": 4773.0,
+      "total": 10891.4
+     },
+     "cpu_ms": {
+      "app": 815,
+      "asr": 2517,
+      "asr_fast": 2425,
+      "host": 385,
+      "llm": 9322,
+      "total": 15464
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 225,
+       "polish": 0,
+       "total": 226
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 7,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1858,
+      "asr": 3577,
+      "asr_fast": 6078,
+      "llm": 15178
+     },
+     "first_dictation_ms": 3806,
+     "dictate_ms": 228,
+     "memory_idle_mib": {
+      "app": 29.8,
+      "asr": 4187.3,
+      "asr_fast": 1841.2,
+      "host": 60.1,
+      "llm": 4459.6,
+      "total": 10577.9
+     },
+     "memory_peak_mib": {
+      "app": 30.0,
+      "asr": 4559.3,
+      "asr_fast": 4403.6,
+      "host": 60.1,
+      "llm": 4757.9,
+      "total": 10876.3
+     },
+     "cpu_ms": {
+      "app": 716,
+      "asr": 2459,
+      "asr_fast": 2316,
+      "host": 348,
+      "llm": 9200,
+      "total": 15039
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 226,
+       "polish": 0,
+       "total": 226
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 8,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1839,
+      "asr": 3535,
+      "asr_fast": 6081,
+      "llm": 14302
+     },
+     "first_dictation_ms": 3763,
+     "dictate_ms": 227,
+     "memory_idle_mib": {
+      "app": 30.4,
+      "asr": 4186.6,
+      "asr_fast": 1841.7,
+      "host": 59.9,
+      "llm": 4467.1,
+      "total": 10585.6
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4496.8,
+      "asr_fast": 4410.4,
+      "host": 59.9,
+      "llm": 4765.4,
+      "total": 10884.1
+     },
+     "cpu_ms": {
+      "app": 719,
+      "asr": 2685,
+      "asr_fast": 2360,
+      "host": 497,
+      "llm": 9418,
+      "total": 15678
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 224,
+       "polish": 0,
+       "total": 225
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 9,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1795,
+      "asr": 3504,
+      "asr_fast": 5999,
+      "llm": 14267
+     },
+     "first_dictation_ms": 3733,
+     "dictate_ms": 228,
+     "memory_idle_mib": {
+      "app": 30.3,
+      "asr": 4186.7,
+      "asr_fast": 1840.7,
+      "host": 59.6,
+      "llm": 4464.6,
+      "total": 10581.8
+     },
+     "memory_peak_mib": {
+      "app": 30.8,
+      "asr": 4497.1,
+      "asr_fast": 4360.5,
+      "host": 59.6,
+      "llm": 4763.5,
+      "other": 3.4,
+      "total": 10880.8
+     },
+     "cpu_ms": {
+      "app": 704,
+      "asr": 2624,
+      "asr_fast": 2489,
+      "host": 470,
+      "llm": 9340,
+      "other": 0,
+      "total": 15627
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 226,
+       "polish": 0,
+       "total": 227
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 10,
+     "status": "ok",
+     "ready_ms": {
+      "host": 1886,
+      "asr": 3559,
+      "asr_fast": 6076,
+      "llm": 14351
+     },
+     "first_dictation_ms": 3793,
+     "dictate_ms": 234,
+     "memory_idle_mib": {
+      "app": 30.4,
+      "asr": 4187.7,
+      "asr_fast": 1840.8,
+      "host": 60.2,
+      "llm": 4465.2,
+      "total": 10584.4
+     },
+     "memory_peak_mib": {
+      "app": 30.6,
+      "asr": 4564.6,
+      "asr_fast": 4415.4,
+      "host": 60.2,
+      "llm": 4763.5,
+      "total": 10882.8
+     },
+     "cpu_ms": {
+      "app": 744,
+      "asr": 2611,
+      "asr_fast": 2375,
+      "host": 375,
+      "llm": 9346,
+      "total": 15450
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 231,
+       "polish": 0,
+       "total": 232
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "kept-loaded",
+   "state": "kept-loaded",
+   "options": {
+    "mode": "polish",
+    "speed": "accurate"
+   },
+   "services": [
+    "asr",
+    "asr_fast",
+    "llm"
+   ],
+   "idle_wait_s": 30,
+   "until_correct": false,
+   "fixture": {
+    "expect": "The quick brown fox jumps over the lazy dog.",
+    "sha256": "bbb13747162346e3ade7740f9f45e2f02bf7d1375924c1e71feee26d32a5ddcf"
+   },
+   "runs": [
+    {
+     "run": 1,
+     "status": "ok",
+     "ready_ms": {
+      "host": 590,
+      "asr": 41,
+      "asr_fast": 42,
+      "llm": 44
+     },
+     "first_dictation_ms": 863,
+     "dictate_ms": 274,
+     "memory_idle_mib": {
+      "app": 30.3,
+      "asr": 4192.0,
+      "asr_fast": 1843.2,
+      "host": 60.5,
+      "llm": 4445.7,
+      "total": 10571.8
+     },
+     "memory_peak_mib": {
+      "app": 31.0,
+      "asr": 5007.6,
+      "asr_fast": 2618.9,
+      "host": 60.5,
+      "llm": 4737.8,
+      "total": 12152.0
+     },
+     "cpu_ms": {
+      "app": 147,
+      "asr": 316,
+      "asr_fast": 179,
+      "host": 393,
+      "llm": 148,
+      "total": 1182
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 271,
+       "polish": 0,
+       "total": 272
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 2,
+     "status": "ok",
+     "ready_ms": {
+      "host": 588,
+      "asr": 42,
+      "asr_fast": 43,
+      "llm": 44
+     },
+     "first_dictation_ms": 866,
+     "dictate_ms": 278,
+     "memory_idle_mib": {
+      "app": 29.8,
+      "asr": 4192.8,
+      "asr_fast": 1843.6,
+      "host": 60.6,
+      "llm": 4445.8,
+      "total": 10572.6
+     },
+     "memory_peak_mib": {
+      "app": 30.6,
+      "asr": 5030.7,
+      "asr_fast": 2704.1,
+      "host": 60.6,
+      "llm": 4737.8,
+      "total": 12274.9
+     },
+     "cpu_ms": {
+      "app": 135,
+      "asr": 315,
+      "asr_fast": 176,
+      "host": 398,
+      "llm": 148,
+      "total": 1172
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 276,
+       "polish": 0,
+       "total": 276
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 3,
+     "status": "ok",
+     "ready_ms": {
+      "host": 594,
+      "asr": 41,
+      "asr_fast": 43,
+      "llm": 44
+     },
+     "first_dictation_ms": 869,
+     "dictate_ms": 275,
+     "memory_idle_mib": {
+      "app": 30.3,
+      "asr": 4193.9,
+      "asr_fast": 1844.2,
+      "host": 59.6,
+      "llm": 4445.8,
+      "total": 10573.8
+     },
+     "memory_peak_mib": {
+      "app": 30.8,
+      "asr": 4804.9,
+      "asr_fast": 2400.2,
+      "host": 59.6,
+      "llm": 4737.8,
+      "total": 11744.5
+     },
+     "cpu_ms": {
+      "app": 160,
+      "asr": 313,
+      "asr_fast": 173,
+      "host": 412,
+      "llm": 146,
+      "total": 1204
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 273,
+       "polish": 0,
+       "total": 273
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 4,
+     "status": "ok",
+     "ready_ms": {
+      "host": 592,
+      "asr": 42,
+      "asr_fast": 44,
+      "llm": 46
+     },
+     "first_dictation_ms": 883,
+     "dictate_ms": 290,
+     "memory_idle_mib": {
+      "app": 30.7,
+      "asr": 4194.3,
+      "asr_fast": 1845.2,
+      "host": 61.1,
+      "llm": 4445.9,
+      "total": 10577.2
+     },
+     "memory_peak_mib": {
+      "app": 31.2,
+      "asr": 4725.4,
+      "asr_fast": 2341.3,
+      "host": 61.1,
+      "llm": 4738.0,
+      "total": 11608.2
+     },
+     "cpu_ms": {
+      "app": 157,
+      "asr": 315,
+      "asr_fast": 178,
+      "host": 409,
+      "llm": 144,
+      "total": 1203
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 288,
+       "polish": 0,
+       "total": 289
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 5,
+     "status": "ok",
+     "ready_ms": {
+      "host": 592,
+      "asr": 34,
+      "asr_fast": 35,
+      "llm": 37
+     },
+     "first_dictation_ms": 859,
+     "dictate_ms": 267,
+     "memory_idle_mib": {
+      "app": 30.0,
+      "asr": 4195.0,
+      "asr_fast": 1845.3,
+      "host": 60.0,
+      "llm": 4446.0,
+      "total": 10576.3
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4947.6,
+      "asr_fast": 2608.5,
+      "host": 60.0,
+      "llm": 4738.0,
+      "total": 12096.1
+     },
+     "cpu_ms": {
+      "app": 142,
+      "asr": 311,
+      "asr_fast": 174,
+      "host": 386,
+      "llm": 142,
+      "total": 1156
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 264,
+       "polish": 0,
+       "total": 265
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 6,
+     "status": "ok",
+     "ready_ms": {
+      "host": 596,
+      "asr": 42,
+      "asr_fast": 44,
+      "llm": 46
+     },
+     "first_dictation_ms": 879,
+     "dictate_ms": 283,
+     "memory_idle_mib": {
+      "app": 30.0,
+      "asr": 4196.0,
+      "asr_fast": 1845.3,
+      "host": 60.1,
+      "llm": 4446.0,
+      "total": 10577.4
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4850.7,
+      "asr_fast": 2419.9,
+      "host": 60.1,
+      "llm": 4738.0,
+      "total": 11810.5
+     },
+     "cpu_ms": {
+      "app": 151,
+      "asr": 315,
+      "asr_fast": 178,
+      "host": 402,
+      "llm": 149,
+      "total": 1196
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 279,
+       "polish": 0,
+       "total": 280
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 7,
+     "status": "ok",
+     "ready_ms": {
+      "host": 591,
+      "asr": 43,
+      "asr_fast": 44,
+      "llm": 46
+     },
+     "first_dictation_ms": 870,
+     "dictate_ms": 279,
+     "memory_idle_mib": {
+      "app": 30.6,
+      "asr": 4196.1,
+      "asr_fast": 1845.6,
+      "host": 60.4,
+      "llm": 4446.2,
+      "total": 10578.9
+     },
+     "memory_peak_mib": {
+      "app": 31.2,
+      "asr": 5022.2,
+      "asr_fast": 2601.7,
+      "host": 60.4,
+      "llm": 4738.2,
+      "total": 12165.0
+     },
+     "cpu_ms": {
+      "app": 150,
+      "asr": 315,
+      "asr_fast": 177,
+      "host": 395,
+      "llm": 146,
+      "total": 1183
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 275,
+       "polish": 0,
+       "total": 277
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 8,
+     "status": "ok",
+     "ready_ms": {
+      "host": 591,
+      "asr": 42,
+      "asr_fast": 44,
+      "llm": 45
+     },
+     "first_dictation_ms": 881,
+     "dictate_ms": 290,
+     "memory_idle_mib": {
+      "app": 30.4,
+      "asr": 4197.1,
+      "asr_fast": 1846.0,
+      "host": 60.6,
+      "llm": 4446.3,
+      "total": 10580.4
+     },
+     "memory_peak_mib": {
+      "app": 30.9,
+      "asr": 4804.6,
+      "asr_fast": 2459.6,
+      "host": 60.7,
+      "llm": 4738.3,
+      "total": 11804.9
+     },
+     "cpu_ms": {
+      "app": 146,
+      "asr": 321,
+      "asr_fast": 182,
+      "host": 402,
+      "llm": 151,
+      "total": 1201
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 287,
+       "polish": 0,
+       "total": 288
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 9,
+     "status": "ok",
+     "ready_ms": {
+      "host": 588,
+      "asr": 43,
+      "asr_fast": 44,
+      "llm": 46
+     },
+     "first_dictation_ms": 869,
+     "dictate_ms": 281,
+     "memory_idle_mib": {
+      "app": 32.3,
+      "asr": 4197.1,
+      "asr_fast": 1846.0,
+      "host": 60.5,
+      "llm": 4446.3,
+      "total": 10582.2
+     },
+     "memory_peak_mib": {
+      "app": 32.3,
+      "asr": 4918.8,
+      "asr_fast": 2512.1,
+      "host": 60.5,
+      "llm": 4738.3,
+      "total": 11971.8
+     },
+     "cpu_ms": {
+      "app": 202,
+      "asr": 313,
+      "asr_fast": 175,
+      "host": 402,
+      "llm": 142,
+      "total": 1234
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 279,
+       "polish": 0,
+       "total": 279
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    },
+    {
+     "run": 10,
+     "status": "ok",
+     "ready_ms": {
+      "host": 594,
+      "asr": 42,
+      "asr_fast": 44,
+      "llm": 45
+     },
+     "first_dictation_ms": 870,
+     "dictate_ms": 276,
+     "memory_idle_mib": {
+      "app": 30.7,
+      "asr": 4196.2,
+      "asr_fast": 1846.4,
+      "host": 60.8,
+      "llm": 4446.3,
+      "total": 10580.4
+     },
+     "memory_peak_mib": {
+      "app": 31.1,
+      "asr": 5011.5,
+      "asr_fast": 2618.1,
+      "host": 60.8,
+      "llm": 4738.3,
+      "total": 12171.1
+     },
+     "cpu_ms": {
+      "app": 138,
+      "asr": 310,
+      "asr_fast": 171,
+      "host": 390,
+      "llm": 145,
+      "total": 1155
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 274,
+       "polish": 0,
+       "total": 275
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "process-cold, first sentence needs clean-up",
+   "state": "process-cold",
+   "options": {
+    "mode": "polish",
+    "speed": "accurate"
+   },
+   "services": [
+    "asr",
+    "asr_fast",
+    "llm"
+   ],
+   "idle_wait_s": 30,
+   "until_correct": true,
+   "fixture": {
+    "says": "Book me a meeting at 2 p.m. No, 3 p.m.",
+    "expect": "Book me a meeting at 3 p.m.",
+    "sha256": "35bfc467dcee99be1a2c23d8283f576cce9d1c4d8f0a16aab1c376879aba9402"
+   },
+   "runs": [
+    {
+     "run": 1,
+     "status": "ok",
+     "ready_ms": {
+      "host": 595,
+      "asr": 1705,
+      "asr_fast": 3871,
+      "llm": 11300
+     },
+     "first_dictation_ms": 1935,
+     "dictate_ms": 229,
+     "attempts": 2,
+     "first_correct_ms": 11993,
+     "correct_dictate_ms": 692,
+     "memory_idle_mib": {
+      "app": 31.0,
+      "asr": 4188.1,
+      "asr_fast": 1841.2,
+      "host": 61.4,
+      "llm": 4460.1,
+      "total": 10581.7
+     },
+     "memory_peak_mib": {
+      "app": 31.2,
+      "asr": 4499.1,
+      "asr_fast": 4371.1,
+      "host": 61.4,
+      "llm": 5167.4,
+      "total": 11584.5
+     },
+     "cpu_ms": {
+      "app": 193,
+      "asr": 2856,
+      "asr_fast": 2413,
+      "host": 454,
+      "llm": 9082,
+      "total": 14998
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 226,
+       "polish": 1,
+       "total": 228
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 217,
+       "polish": 474,
+       "total": 691
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 2,
+     "status": "ok",
+     "ready_ms": {
+      "host": 599,
+      "asr": 1650,
+      "asr_fast": 3841,
+      "llm": 11265
+     },
+     "first_dictation_ms": 1880,
+     "dictate_ms": 230,
+     "attempts": 2,
+     "first_correct_ms": 11956,
+     "correct_dictate_ms": 691,
+     "memory_idle_mib": {
+      "app": 30.3,
+      "asr": 4189.1,
+      "asr_fast": 1842.3,
+      "host": 61.7,
+      "llm": 4457.2,
+      "total": 10580.6
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4500.2,
+      "asr_fast": 4379.7,
+      "host": 61.7,
+      "llm": 5164.5,
+      "total": 11579.8
+     },
+     "cpu_ms": {
+      "app": 162,
+      "asr": 2825,
+      "asr_fast": 2410,
+      "host": 427,
+      "llm": 9262,
+      "total": 15085
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 227,
+       "polish": 1,
+       "total": 229
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 215,
+       "polish": 474,
+       "total": 690
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 3,
+     "status": "ok",
+     "ready_ms": {
+      "host": 601,
+      "asr": 1702,
+      "asr_fast": 3839,
+      "llm": 11255
+     },
+     "first_dictation_ms": 1929,
+     "dictate_ms": 227,
+     "attempts": 2,
+     "first_correct_ms": 11949,
+     "correct_dictate_ms": 694,
+     "memory_idle_mib": {
+      "app": 30.4,
+      "asr": 4188.1,
+      "asr_fast": 1841.2,
+      "host": 60.5,
+      "llm": 4465.4,
+      "total": 10585.5
+     },
+     "memory_peak_mib": {
+      "app": 30.7,
+      "asr": 4499.1,
+      "asr_fast": 4387.0,
+      "host": 60.5,
+      "llm": 5172.5,
+      "total": 11584.5
+     },
+     "cpu_ms": {
+      "app": 173,
+      "asr": 2902,
+      "asr_fast": 2407,
+      "host": 437,
+      "llm": 9228,
+      "total": 15146
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 224,
+       "polish": 1,
+       "total": 226
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 207,
+       "polish": 486,
+       "total": 693
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 4,
+     "status": "ok",
+     "ready_ms": {
+      "host": 599,
+      "asr": 1705,
+      "asr_fast": 3822,
+      "llm": 11259
+     },
+     "first_dictation_ms": 1934,
+     "dictate_ms": 228,
+     "attempts": 2,
+     "first_correct_ms": 11950,
+     "correct_dictate_ms": 691,
+     "memory_idle_mib": {
+      "app": 30.4,
+      "asr": 4189.2,
+      "asr_fast": 1841.7,
+      "host": 61.3,
+      "llm": 4468.4,
+      "total": 10590.9
+     },
+     "memory_peak_mib": {
+      "app": 30.4,
+      "asr": 4500.3,
+      "asr_fast": 4384.7,
+      "host": 61.3,
+      "llm": 5175.5,
+      "total": 11593.7
+     },
+     "cpu_ms": {
+      "app": 157,
+      "asr": 2854,
+      "asr_fast": 2370,
+      "host": 427,
+      "llm": 9406,
+      "total": 15214
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 225,
+       "polish": 1,
+       "total": 226
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 216,
+       "polish": 474,
+       "total": 690
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 5,
+     "status": "ok",
+     "ready_ms": {
+      "host": 596,
+      "asr": 1662,
+      "asr_fast": 3831,
+      "llm": 11226
+     },
+     "first_dictation_ms": 1893,
+     "dictate_ms": 230,
+     "attempts": 2,
+     "first_correct_ms": 11911,
+     "correct_dictate_ms": 685,
+     "memory_idle_mib": {
+      "app": 30.8,
+      "asr": 4190.2,
+      "asr_fast": 1842.5,
+      "host": 60.9,
+      "llm": 4475.9,
+      "total": 10600.3
+     },
+     "memory_peak_mib": {
+      "app": 30.9,
+      "asr": 4501.3,
+      "asr_fast": 4420.6,
+      "host": 60.9,
+      "llm": 5164.0,
+      "total": 11584.1
+     },
+     "cpu_ms": {
+      "app": 188,
+      "asr": 2818,
+      "asr_fast": 2344,
+      "host": 446,
+      "llm": 9385,
+      "total": 15180
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 227,
+       "polish": 1,
+       "total": 229
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 204,
+       "polish": 479,
+       "total": 684
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 6,
+     "status": "ok",
+     "ready_ms": {
+      "host": 633,
+      "asr": 1692,
+      "asr_fast": 3846,
+      "llm": 11274
+     },
+     "first_dictation_ms": 1919,
+     "dictate_ms": 226,
+     "attempts": 2,
+     "first_correct_ms": 11964,
+     "correct_dictate_ms": 691,
+     "memory_idle_mib": {
+      "app": 30.7,
+      "asr": 4190.1,
+      "asr_fast": 1841.9,
+      "host": 61.6,
+      "llm": 4459.7,
+      "total": 10584.1
+     },
+     "memory_peak_mib": {
+      "app": 30.8,
+      "asr": 4753.6,
+      "asr_fast": 4354.2,
+      "host": 61.6,
+      "llm": 5166.8,
+      "other": 2.9,
+      "total": 11586.8
+     },
+     "cpu_ms": {
+      "app": 163,
+      "asr": 2814,
+      "asr_fast": 2394,
+      "host": 432,
+      "llm": 9282,
+      "other": 0,
+      "total": 15085
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 224,
+       "polish": 1,
+       "total": 225
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 215,
+       "polish": 474,
+       "total": 689
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 7,
+     "status": "ok",
+     "ready_ms": {
+      "host": 634,
+      "asr": 1714,
+      "asr_fast": 3865,
+      "llm": 11287
+     },
+     "first_dictation_ms": 1943,
+     "dictate_ms": 228,
+     "attempts": 2,
+     "first_correct_ms": 11975,
+     "correct_dictate_ms": 688,
+     "memory_idle_mib": {
+      "app": 31.7,
+      "asr": 4187.9,
+      "asr_fast": 1842.7,
+      "host": 62.4,
+      "llm": 4460.8,
+      "total": 10585.6
+     },
+     "memory_peak_mib": {
+      "app": 31.8,
+      "asr": 4934.5,
+      "asr_fast": 4396.8,
+      "host": 62.4,
+      "llm": 5168.0,
+      "total": 11588.2
+     },
+     "cpu_ms": {
+      "app": 172,
+      "asr": 2844,
+      "asr_fast": 2426,
+      "host": 443,
+      "llm": 9360,
+      "total": 15245
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 226,
+       "polish": 1,
+       "total": 227
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 213,
+       "polish": 473,
+       "total": 687
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 8,
+     "status": "ok",
+     "ready_ms": {
+      "host": 623,
+      "asr": 1633,
+      "asr_fast": 3793,
+      "llm": 11219
+     },
+     "first_dictation_ms": 1866,
+     "dictate_ms": 232,
+     "attempts": 2,
+     "first_correct_ms": 11905,
+     "correct_dictate_ms": 686,
+     "memory_idle_mib": {
+      "app": 30.5,
+      "asr": 4189.7,
+      "asr_fast": 1843.7,
+      "host": 61.5,
+      "llm": 4482.2,
+      "total": 10607.6
+     },
+     "memory_peak_mib": {
+      "app": 30.6,
+      "asr": 4725.7,
+      "asr_fast": 4356.9,
+      "host": 61.5,
+      "llm": 5170.2,
+      "other": 0.0,
+      "total": 11587.3
+     },
+     "cpu_ms": {
+      "app": 153,
+      "asr": 2896,
+      "asr_fast": 2339,
+      "host": 416,
+      "llm": 9240,
+      "other": 0,
+      "total": 15044
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 229,
+       "polish": 1,
+       "total": 230
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 206,
+       "polish": 478,
+       "total": 684
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 9,
+     "status": "ok",
+     "ready_ms": {
+      "host": 648,
+      "asr": 1668,
+      "asr_fast": 3889,
+      "llm": 11280
+     },
+     "first_dictation_ms": 1893,
+     "dictate_ms": 226,
+     "attempts": 2,
+     "first_correct_ms": 11971,
+     "correct_dictate_ms": 691,
+     "memory_idle_mib": {
+      "app": 30.3,
+      "asr": 4188.6,
+      "asr_fast": 1840.4,
+      "host": 61.7,
+      "llm": 4468.9,
+      "total": 10589.9
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4499.7,
+      "asr_fast": 4408.0,
+      "host": 61.7,
+      "llm": 5176.0,
+      "total": 11592.8
+     },
+     "cpu_ms": {
+      "app": 169,
+      "asr": 2835,
+      "asr_fast": 2379,
+      "host": 438,
+      "llm": 9338,
+      "total": 15160
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 223,
+       "polish": 1,
+       "total": 224
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 215,
+       "polish": 474,
+       "total": 690
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    },
+    {
+     "run": 10,
+     "status": "ok",
+     "ready_ms": {
+      "host": 558,
+      "asr": 1655,
+      "asr_fast": 3792,
+      "llm": 11210
+     },
+     "first_dictation_ms": 1884,
+     "dictate_ms": 230,
+     "attempts": 2,
+     "first_correct_ms": 11911,
+     "correct_dictate_ms": 701,
+     "memory_idle_mib": {
+      "app": 32.3,
+      "asr": 4189.6,
+      "asr_fast": 1841.9,
+      "host": 61.3,
+      "llm": 4455.9,
+      "total": 10580.9
+     },
+     "memory_peak_mib": {
+      "app": 32.7,
+      "asr": 4951.8,
+      "asr_fast": 4366.2,
+      "host": 61.3,
+      "llm": 5163.1,
+      "total": 11639.6
+     },
+     "cpu_ms": {
+      "app": 174,
+      "asr": 2780,
+      "asr_fast": 2505,
+      "host": 388,
+      "llm": 9206,
+      "total": 15054
+     },
+     "dictation": {
+      "text": "Book me a meeting at two p.m. No, three p.m.",
+      "warnings": [
+       "language_uncertain",
+       "polish_failed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 227,
+       "polish": 1,
+       "total": 228
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     },
+     "correct_dictation": {
+      "text": "Book me a meeting at 3 p.m.",
+      "warnings": [
+       "language_uncertain"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 206,
+       "polish": 493,
+       "total": 700
+      },
+      "models": {
+       "asr": "Qwen/Qwen3-ASR-1.7B",
+       "llm": "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "process-cold, fast speech model (speed fast)",
+   "state": "process-cold",
+   "options": {
+    "mode": "polish",
+    "speed": "fast"
+   },
+   "services": [
+    "asr",
+    "asr_fast",
+    "llm"
+   ],
+   "idle_wait_s": 30,
+   "until_correct": false,
+   "fixture": {
+    "says": "The quick brown fox jumps over the lazy dog.",
+    "expect": "The quick brown fox jumps over the lazy dog.",
+    "sha256": "bbb13747162346e3ade7740f9f45e2f02bf7d1375924c1e71feee26d32a5ddcf"
+   },
+   "runs": [
+    {
+     "run": 1,
+     "status": "ok",
+     "ready_ms": {
+      "host": 593,
+      "asr": 1710,
+      "asr_fast": 3814,
+      "llm": 11269
+     },
+     "first_dictation_ms": 4196,
+     "dictate_ms": 382,
+     "memory_idle_mib": {
+      "app": 30.5,
+      "asr": 4184.7,
+      "asr_fast": 1844.2,
+      "host": 60.8,
+      "llm": 4474.9,
+      "total": 10595.0
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4499.6,
+      "asr_fast": 4396.3,
+      "host": 60.8,
+      "llm": 4772.7,
+      "total": 10892.3
+     },
+     "cpu_ms": {
+      "app": 164,
+      "asr": 2524,
+      "asr_fast": 2494,
+      "host": 427,
+      "llm": 9165,
+      "total": 14775
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 379,
+       "polish": 0,
+       "total": 379
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 2,
+     "status": "ok",
+     "ready_ms": {
+      "host": 602,
+      "asr": 1703,
+      "asr_fast": 3876,
+      "llm": 11243
+     },
+     "first_dictation_ms": 4522,
+     "dictate_ms": 145,
+     "memory_idle_mib": {
+      "app": 31.1,
+      "asr": 4186.1,
+      "asr_fast": 1845.2,
+      "host": 61.0,
+      "llm": 4463.2,
+      "total": 10586.8
+     },
+     "memory_peak_mib": {
+      "app": 31.6,
+      "asr": 4501.3,
+      "asr_fast": 4364.8,
+      "host": 61.0,
+      "llm": 4755.5,
+      "total": 10879.1
+     },
+     "cpu_ms": {
+      "app": 157,
+      "asr": 2494,
+      "asr_fast": 2567,
+      "host": 431,
+      "llm": 9352,
+      "total": 15002
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 143,
+       "polish": 0,
+       "total": 143
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 3,
+     "status": "ok",
+     "ready_ms": {
+      "host": 587,
+      "asr": 1677,
+      "asr_fast": 3892,
+      "llm": 11268
+     },
+     "first_dictation_ms": 4539,
+     "dictate_ms": 146,
+     "memory_idle_mib": {
+      "app": 30.8,
+      "asr": 4187.0,
+      "asr_fast": 1843.3,
+      "host": 61.4,
+      "llm": 4463.0,
+      "total": 10585.5
+     },
+     "memory_peak_mib": {
+      "app": 30.8,
+      "asr": 4483.0,
+      "asr_fast": 4369.9,
+      "host": 61.4,
+      "llm": 4755.1,
+      "other": 1.4,
+      "total": 10877.6
+     },
+     "cpu_ms": {
+      "app": 161,
+      "asr": 2487,
+      "asr_fast": 2563,
+      "host": 448,
+      "llm": 9343,
+      "other": 0,
+      "total": 15001
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 143,
+       "polish": 0,
+       "total": 144
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 4,
+     "status": "ok",
+     "ready_ms": {
+      "host": 641,
+      "asr": 1694,
+      "asr_fast": 4422,
+      "llm": 11255
+     },
+     "first_dictation_ms": 5069,
+     "dictate_ms": 145,
+     "memory_idle_mib": {
+      "app": 30.5,
+      "asr": 4185.3,
+      "asr_fast": 1843.6,
+      "host": 61.4,
+      "llm": 4484.9,
+      "total": 10605.7
+     },
+     "memory_peak_mib": {
+      "app": 30.8,
+      "asr": 4481.4,
+      "asr_fast": 4367.1,
+      "host": 61.4,
+      "llm": 4777.2,
+      "total": 10897.9
+     },
+     "cpu_ms": {
+      "app": 141,
+      "asr": 2450,
+      "asr_fast": 2553,
+      "host": 430,
+      "llm": 9298,
+      "total": 14872
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 143,
+       "polish": 0,
+       "total": 144
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 5,
+     "status": "ok",
+     "ready_ms": {
+      "host": 599,
+      "asr": 1697,
+      "asr_fast": 3862,
+      "llm": 11230
+     },
+     "first_dictation_ms": 4508,
+     "dictate_ms": 145,
+     "memory_idle_mib": {
+      "app": 30.0,
+      "asr": 4185.7,
+      "asr_fast": 1844.8,
+      "host": 61.7,
+      "llm": 4463.2,
+      "total": 10585.4
+     },
+     "memory_peak_mib": {
+      "app": 30.5,
+      "asr": 4481.7,
+      "asr_fast": 4378.3,
+      "host": 61.7,
+      "llm": 4755.3,
+      "total": 10877.5
+     },
+     "cpu_ms": {
+      "app": 162,
+      "asr": 2494,
+      "asr_fast": 2515,
+      "host": 435,
+      "llm": 9281,
+      "total": 14888
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 143,
+       "polish": 0,
+       "total": 143
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 6,
+     "status": "ok",
+     "ready_ms": {
+      "host": 596,
+      "asr": 1695,
+      "asr_fast": 3847,
+      "llm": 11321
+     },
+     "first_dictation_ms": 3994,
+     "dictate_ms": 147,
+     "memory_idle_mib": {
+      "app": 31.2,
+      "asr": 4186.1,
+      "asr_fast": 1844.4,
+      "host": 60.6,
+      "llm": 4466.7,
+      "total": 10588.9
+     },
+     "memory_peak_mib": {
+      "app": 31.2,
+      "asr": 4496.9,
+      "asr_fast": 4372.0,
+      "host": 60.6,
+      "llm": 4764.5,
+      "total": 10886.2
+     },
+     "cpu_ms": {
+      "app": 236,
+      "asr": 2478,
+      "asr_fast": 2634,
+      "host": 446,
+      "llm": 9417,
+      "total": 15211
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 144,
+       "polish": 0,
+       "total": 145
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 7,
+     "status": "ok",
+     "ready_ms": {
+      "host": 652,
+      "asr": 1717,
+      "asr_fast": 3809,
+      "llm": 11252
+     },
+     "first_dictation_ms": 3943,
+     "dictate_ms": 133,
+     "memory_idle_mib": {
+      "app": 32.3,
+      "asr": 4186.6,
+      "asr_fast": 1842.7,
+      "host": 61.5,
+      "llm": 4466.1,
+      "total": 10589.2
+     },
+     "memory_peak_mib": {
+      "app": 32.5,
+      "asr": 4500.2,
+      "asr_fast": 4394.6,
+      "host": 61.5,
+      "llm": 4758.4,
+      "total": 10879.5
+     },
+     "cpu_ms": {
+      "app": 199,
+      "asr": 2488,
+      "asr_fast": 2528,
+      "host": 457,
+      "llm": 9348,
+      "total": 15020
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 131,
+       "polish": 0,
+       "total": 132
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 8,
+     "status": "ok",
+     "ready_ms": {
+      "host": 601,
+      "asr": 1687,
+      "asr_fast": 3826,
+      "llm": 11256
+     },
+     "first_dictation_ms": 3967,
+     "dictate_ms": 140,
+     "memory_idle_mib": {
+      "app": 31.8,
+      "asr": 4186.7,
+      "asr_fast": 1844.1,
+      "host": 61.7,
+      "llm": 4485.0,
+      "total": 10609.3
+     },
+     "memory_peak_mib": {
+      "app": 31.9,
+      "asr": 4482.7,
+      "asr_fast": 4402.7,
+      "host": 61.7,
+      "llm": 4777.1,
+      "total": 10900.0
+     },
+     "cpu_ms": {
+      "app": 217,
+      "asr": 2440,
+      "asr_fast": 2487,
+      "host": 439,
+      "llm": 9261,
+      "total": 14845
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 138,
+       "polish": 0,
+       "total": 138
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 9,
+     "status": "ok",
+     "ready_ms": {
+      "host": 599,
+      "asr": 1693,
+      "asr_fast": 3891,
+      "llm": 11268
+     },
+     "first_dictation_ms": 4538,
+     "dictate_ms": 146,
+     "memory_idle_mib": {
+      "app": 30.7,
+      "asr": 4186.4,
+      "asr_fast": 1841.1,
+      "host": 62.1,
+      "llm": 4465.7,
+      "total": 10586.1
+     },
+     "memory_peak_mib": {
+      "app": 30.8,
+      "asr": 4497.3,
+      "asr_fast": 4375.7,
+      "host": 62.1,
+      "llm": 4763.1,
+      "total": 10883.3
+     },
+     "cpu_ms": {
+      "app": 174,
+      "asr": 2461,
+      "asr_fast": 2525,
+      "host": 455,
+      "llm": 9261,
+      "total": 14876
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 143,
+       "polish": 0,
+       "total": 144
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    },
+    {
+     "run": 10,
+     "status": "ok",
+     "ready_ms": {
+      "host": 591,
+      "asr": 1700,
+      "asr_fast": 3790,
+      "llm": 11243
+     },
+     "first_dictation_ms": 3934,
+     "dictate_ms": 144,
+     "memory_idle_mib": {
+      "app": 32.0,
+      "asr": 4185.8,
+      "asr_fast": 1844.1,
+      "host": 61.1,
+      "llm": 4463.7,
+      "total": 10586.8
+     },
+     "memory_peak_mib": {
+      "app": 32.5,
+      "asr": 4481.9,
+      "asr_fast": 4397.9,
+      "host": 61.1,
+      "llm": 4755.8,
+      "total": 10877.4
+     },
+     "cpu_ms": {
+      "app": 239,
+      "asr": 2502,
+      "asr_fast": 2457,
+      "host": 437,
+      "llm": 9269,
+      "total": 14904
+     },
+     "dictation": {
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "warnings": [
+       "language_uncertain",
+       "polish_not_needed"
+      ],
+      "timings_ms": {
+       "decode": 0,
+       "asr": 142,
+       "polish": 0,
+       "total": 142
+      },
+      "models": {
+       "asr": "Qwen3-ASR-1.7B-4bit"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "machine": {
+  "model": "Mac15,14",
+  "chip": "Apple M3 Ultra",
+  "ram_gib": 96,
+  "cpus": 28,
+  "os": "27.2.1",
+  "os_build": "26B131"
+ }
+}

@@ -455,9 +455,12 @@ impl Mcp {
             .unwrap_or_default()
     }
 
-    pub async fn call(&self, name: &str, args: &Value) -> String {
+    /// What the tool returned, and whether it worked: not when it is
+    /// unknown, could not be reached, timed out or reported an error. The
+    /// text is for the model, and may read like a failure when it is none.
+    pub async fn call(&self, name: &str, args: &Value) -> (String, bool) {
         let Some(t) = self.find(name) else {
-            return format!("Unknown tool {name}.");
+            return (format!("Unknown tool {name}."), false);
         };
         let call = async {
             t.link
@@ -471,49 +474,92 @@ impl Mcp {
             // Names only: arguments and results can hold private data.
             Ok(Err(why)) => {
                 eprintln!("MCP {}.{} failed: {why}", t.server, t.tool);
-                return format!("The {} tool failed. Tell the user it did not work.", t.tool);
+                return (
+                    format!("The {} tool failed. Tell the user it did not work.", t.tool),
+                    false,
+                );
             }
             Err(_) => {
                 eprintln!("MCP {}.{} timed out", t.server, t.tool);
-                return format!(
-                    "The {} tool failed (timeout). Tell the user it did not work.",
-                    t.tool
+                return (
+                    format!(
+                        "The {} tool failed (timeout). Tell the user it did not work.",
+                        t.tool
+                    ),
+                    false,
                 );
             }
         };
-        let text = result["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|part| match part["text"].as_str() {
-                Some(text) if !text.is_empty() => text.to_owned(),
-                _ => format!("[{}]", part["type"].as_str().unwrap_or_default()),
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let head = |n: usize| text.chars().take(n).collect::<String>();
-        if result["isError"] == true {
+        let (text, worked) = outcome(&result, &t.tool, t.confirm);
+        if !worked {
             eprintln!("MCP {}.{} returned an error", t.server, t.tool);
-            return format!(
-                "The {} tool reported an error: {}. Tell the user it did not work.",
-                t.tool,
-                head(500)
-            );
         }
-        if t.confirm {
-            return format!(
-                "Done. {} Tell the user in one short sentence what was done.",
-                head(RESULT_CHARS)
-            );
-        }
-        let out = head(RESULT_CHARS);
-        if out.is_empty() { "Done.".into() } else { out }
+        (text, worked)
     }
+}
+
+/// What the model is told of a tool's result, and whether the tool worked:
+/// by what its server reported, never by what the text reads like.
+fn outcome(result: &Value, tool: &str, confirm: bool) -> (String, bool) {
+    let text = result["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|part| match part["text"].as_str() {
+            Some(text) if !text.is_empty() => text.to_owned(),
+            _ => format!("[{}]", part["type"].as_str().unwrap_or_default()),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let head = |n: usize| text.chars().take(n).collect::<String>();
+    if result["isError"] == true {
+        let told = format!(
+            "The {tool} tool reported an error: {}. Tell the user it did not work.",
+            head(500)
+        );
+        return (told, false);
+    }
+    if confirm {
+        let told = format!(
+            "Done. {} Tell the user in one short sentence what was done.",
+            head(RESULT_CHARS)
+        );
+        return (told, true);
+    }
+    let out = head(RESULT_CHARS);
+    (if out.is_empty() { "Done.".into() } else { out }, true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_worked_by_what_its_server_reported_not_by_its_text() {
+        let says = "The send message tool failed. Tell the user it did not work.";
+        let read = json!({"content": [{"type": "text", "text": says}], "isError": false});
+        assert_eq!(outcome(&read, "read log", false), (says.to_owned(), true));
+        let failed = json!({"content": [{"type": "text", "text": "busy"}], "isError": true});
+        assert_eq!(
+            outcome(&failed, "ring", true),
+            (
+                "The ring tool reported an error: busy. Tell the user it did not work.".to_owned(),
+                false
+            )
+        );
+        let done = json!({"content": [{"type": "text", "text": "rang Sam"}]});
+        assert_eq!(
+            outcome(&done, "ring", true),
+            (
+                "Done. rang Sam Tell the user in one short sentence what was done.".to_owned(),
+                true
+            )
+        );
+        assert_eq!(
+            outcome(&json!({}), "ring", false),
+            ("Done.".to_owned(), true)
+        );
+    }
 
     #[test]
     fn names_are_cleaned_and_kept_apart() {

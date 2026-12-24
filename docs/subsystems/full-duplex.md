@@ -86,13 +86,12 @@ Five conversations: two with a "yeah" and an interruption, three with an action 
 
 ## Echo
 
-The client removes its own playback from the microphone. The host only checks the words: sounds over the voice that are mostly the voice's own last words are not an interruption. A "no", "stop", "cannot" or any "n't" the voice is not saying is always the user's.
+The client removes its own playback from the microphone; the macOS app's talk window does it with the system's voice processing ([macOS app](../../apps/macos/README.md), Talk with Agent aloud). The host only checks the words: sounds over the voice that are mostly the voice's own last words are not an interruption. A "no", "stop", "cannot" or any "n't" the voice is not saying is always the user's.
 
 The same check guards a question about an action: while "Shall I go ahead?" plays, words that are the question's own do not answer it, so the voice can't say yes to itself. The action keeps waiting. "Yes" is the user's at any time, and so is "don't"; "go ahead" counts once the question is no longer playing.
 
 ## Not yet
 
-- A client: the macOS app does not talk yet.
 - The tone of voice (cheerful or gentle answers, matched to how the user sounds).
 - Computer use beside the conversation, with spoken progress.
 - The spoken question is English; "One moment." is English or Chinese.

@@ -28,16 +28,17 @@ To take an issue, say so in a comment. Read the comments first: someone may alre
 
 - Branch from `dev` and open the PR against `dev`, the default branch. Fill in the template.
 - Keep it under 200 changed lines. Split larger work into a stack, each PR saying `Depends on #N`.
-- Run the checks the change needs ([openvoice-verify](../.agents/skills/openvoice-verify/SKILL.md)) and report them
-  under **Checked:**.
+- Select checks using the [Contributor CI Matrix](contributor-ci-matrix.md) and report them under **Checked:**.
+  Coding agents follow [openvoice-verify](../.agents/skills/openvoice-verify/SKILL.md).
 - Keep the branch up to date with `dev`, and answer review comments in the PR.
 
 ## 4. Review and merge
 
 - Reviewers follow [openvoice-review](../.agents/skills/openvoice-review/SKILL.md) and
   [code-standards.md](code-standards.md#review).
-- A PR merges when `host`, `repo-rules`, `docs` and `app` pass on its head, the branch is up to date with `dev`, and
-  someone other than the author has approved. An approval from an AI reviewer's own account counts. After that the
+- A PR merges when `host`, `repo-rules`, `docs` and `app` satisfy their
+  [required status checks](contributor-ci-matrix.md#ci-jobs-and-blocking-policy) on its head, the branch is up to date
+  with `dev`, and someone other than the author has approved. An approval from an AI reviewer's own account counts. After that the
   author may merge. Repository admins may merge without an approval.
 - A standalone PR is squash-merged. A stack merges in order with merge commits.
 

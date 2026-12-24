@@ -92,8 +92,13 @@ struct ModelListingTests {
     @Test func theRowsFollowTheTypedText() {
         let models = (1...30).map { "m\($0)" }
         #expect(ModelListing.matching(models, typed: "").count == modelRowsLimit)
-        #expect(ModelListing.matching(models, typed: "m3") == ["m3", "m30"])
-        #expect(ModelListing.matching(models, typed: "m1").count == 11)
-        #expect(ModelListing.matching(models, typed: "m30").count == modelRowsLimit)
+        // A listed ID, as picking a row leaves the field: every model stays offered, so another one can be picked.
+        #expect(ModelListing.matching(models, typed: "m3") == Array(models.prefix(modelRowsLimit)))
+        #expect(ModelListing.matching(models, typed: "m30") == Array(models.prefix(modelRowsLimit)))
+        // Text that isn't a listed ID narrows to the models containing it, whatever its case, in the listed order.
+        #expect(ModelListing.matching(models, typed: "M3") == ["m3", "m30"])
+        #expect(ModelListing.matching(models, typed: "0") == ["m10", "m20", "m30"])
+        #expect(ModelListing.matching(models, typed: "m").count == modelRowsLimit)
+        #expect(ModelListing.matching(models, typed: "x").isEmpty)
     }
 }

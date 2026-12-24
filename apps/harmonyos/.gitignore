@@ -16,3 +16,6 @@ local.properties
 *.pfx
 *.csr
 build/
+/entry/libs/
+/entry/src/main/resources/rawfile/host-runtime.zip
+/.runtime-build/

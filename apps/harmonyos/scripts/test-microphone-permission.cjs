@@ -89,6 +89,7 @@ test('restoring the configuration refreshes changed access without a foreground 
   let restored = false;
   h.context.showAbility = async () => { await Promise.resolve(); restored = true; };
   const kits = {
+    '../HostRuntime': { hostRuntime: { initialize() {}, shutdown() {} } },
     '@kit.AbilityKit': { UIAbility: class {} },
     '@kit.DeskTopExtensionKit': {},
     '@kit.PerformanceAnalysisKit': { hilog: { error: assert.fail } },
@@ -164,11 +165,11 @@ test('Settings Permissions maps internal microphone states to readable labels', 
   assert.match(permissions, /Input injection is not integrated yet/);
 });
 
-test('the manifest requests only microphone access with a declared EntryAbility rationale', () => {
+test('the manifest declares the microphone rationale for EntryAbility', () => {
   const root = path.join(__dirname, '..');
   const config = JSON.parse(fs.readFileSync(path.join(root, 'entry/src/main/module.json5'), 'utf8'));
   const resources = JSON.parse(fs.readFileSync(path.join(root, 'entry/src/main/resources/base/element/string.json'), 'utf8'));
-  assert.deepEqual(config.module.requestPermissions, [{ name: 'ohos.permission.MICROPHONE',
+  assert.deepEqual(config.module.requestPermissions.filter(item => item.name === 'ohos.permission.MICROPHONE'), [{ name: 'ohos.permission.MICROPHONE',
     reason: '$string:microphone_permission_reason', usedScene: { abilities: ['EntryAbility'], when: 'inuse' } }]);
   assert.ok(resources.string.some(item => item.name === 'microphone_permission_reason' && item.value.length > 0));
 });

@@ -1,3 +1,4 @@
+import { hostRuntime } from '../HostRuntime';
 import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
 import { refreshMicrophonePermission } from '../MicrophonePermission';
 import { UIAbility, Want } from '@kit.AbilityKit';
@@ -9,6 +10,7 @@ import { initializeTargetLanguage } from '../TranslationPreferences';
 
 export default class EntryAbility extends UIAbility {
   onCreate(): void {
+    hostRuntime.initialize(this.context);
     AppStorage.setOrCreate('translationNotice', initializeTargetLanguage(this.context));
     statusBarManager.on('statusBarIconClick', () => { void this.showConfiguration(); });
     statusBarManager.on('rightMenuClick', (event) => {
@@ -28,6 +30,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    hostRuntime.shutdown();
     statusBarManager.off('statusBarIconClick');
     statusBarManager.off('rightMenuClick');
     trayState.registered = false;

@@ -8,7 +8,11 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
-    "requestPermissions": [{
+    "executableBinaryPaths": [
+      { "path": "libs/arm64-v8a/openvoice-python" },
+      { "path": "libs/arm64-v8a/llama-server" }
+    ],
+    "requestPermissions": [{ "name": "ohos.permission.INTERNET" }, {
       "name": "ohos.permission.MICROPHONE",
       "reason": "$string:microphone_permission_reason",
       "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }

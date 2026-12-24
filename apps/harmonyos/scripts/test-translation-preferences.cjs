@@ -92,6 +92,7 @@ function harness(options = {}) {
     vm.runInNewContext(`(function(require, module, exports, AppStorage) { ${js}\n})`, {
       Number, String, Boolean, Error, Object, Array, Map, Set, Math, JSON
     })(name => {
+      if (name === '../HostRuntime') return { hostRuntime: { initialize() {}, shutdown() {} } };
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ets'));
       assert.ok(name in kits, `unexpected import: ${name}`);
       return kits[name];

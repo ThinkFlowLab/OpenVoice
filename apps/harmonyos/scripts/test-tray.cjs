@@ -68,6 +68,7 @@ function harness(failAt, releaseFails = false) {
       AppStorage: { setOrCreate: (key, value) => storage.set(key, value) }
     })(name => {
       if (name === '../TranslationPreferences') return { initializeTargetLanguage: () => '' };
+      if (name === '../HostRuntime') return { hostRuntime: { initialize() {}, shutdown() {} } };
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ets'));
       assert.ok(name in kits, name);
       return kits[name];

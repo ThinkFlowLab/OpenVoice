@@ -1,3 +1,4 @@
+import { HostRuntimePanel } from '../HostRuntimePanel';
 import { common } from '@kit.AbilityKit';
 import { requestMicrophonePermission } from '../MicrophonePermission';
 import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
@@ -68,7 +69,8 @@ struct Index {
 
   @Builder private modelTab() {
     Column({ space: 16 }) {
-      this.section('Model', 'Planned local CPU models')
+      this.section('Model', 'Local CPU models')
+      HostRuntimePanel()
       Text('Speech · Qwen3-ASR-1.7B').fontSize(16)
       Text('Text · Qwen3-4B-Instruct-2507').fontSize(16)
       Text('Download, removal and provider configuration are not available yet.').fontSize(13)

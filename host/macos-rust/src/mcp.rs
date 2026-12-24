@@ -429,9 +429,14 @@ impl Mcp {
         self.find(name).is_some()
     }
 
-    /// The specs to offer. This host has no notes, so every server's.
-    pub fn specs(&self) -> Vec<Value> {
-        self.tools.iter().map(|t| t.spec.clone()).collect()
+    /// Python's `specs_for`: the specs to offer; with the user's notes in
+    /// the prompt, only servers allowed to see them.
+    pub fn specs_for(&self, notes: bool) -> Vec<Value> {
+        self.tools
+            .iter()
+            .filter(|t| !notes || t.notes)
+            .map(|t| t.spec.clone())
+            .collect()
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -448,12 +453,6 @@ impl Mcp {
         self.find(name)
             .map(|t| format!("{}: {}", t.server, t.tool))
             .unwrap_or_default()
-    }
-
-    /// Whether the server may see the user's notes (unused: no notes here).
-    #[allow(dead_code)]
-    pub fn sees_notes(&self, name: &str) -> bool {
-        self.find(name).is_some_and(|t| t.notes)
     }
 
     pub async fn call(&self, name: &str, args: &Value) -> String {
@@ -538,6 +537,20 @@ mod tests {
         assert!(mcp.needs_confirm("open_url"));
         assert!(!mcp.needs_confirm("web__open_url"));
         assert_eq!(mcp.label("open_url"), "mac: open.url");
-        assert_eq!(mcp.specs()[0]["function"]["description"], "open.url");
+        assert_eq!(
+            mcp.specs_for(false)[0]["function"]["description"],
+            "open.url"
+        );
+        // As Python's specs_for: with notes in the prompt, only servers
+        // that may see them.
+        mcp.add("notes", "search", "", None, link(), false, true);
+        let names = |specs: Vec<Value>| -> Vec<String> {
+            specs
+                .iter()
+                .map(|s| s["function"]["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(names(mcp.specs_for(false)).len(), 4);
+        assert_eq!(names(mcp.specs_for(true)), ["search"]);
     }
 }

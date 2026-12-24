@@ -72,7 +72,7 @@ fn cjk(c: char) -> bool {
 }
 
 /// The pieces' text as one: a space between words, none next to CJK.
-fn joined<'a>(texts: impl Iterator<Item = &'a str>) -> String {
+pub(crate) fn joined<'a>(texts: impl Iterator<Item = &'a str>) -> String {
     let mut out = String::new();
     for text in texts.map(str::trim).filter(|t| !t.is_empty()) {
         let close = out.chars().next_back().is_none_or(cjk) || text.starts_with(cjk);

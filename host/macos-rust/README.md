@@ -68,10 +68,14 @@ Each request names the configured model. As in Python
 ([cloud-provider](../../docs/subsystems/cloud-provider.md)), a stage may use
 any OpenAI-compatible server, on this Mac or off it: the URL is its base,
 without `/v1` and with any trailing slash dropped, and one server may serve
-several stages. `OPENVOICE_<STAGE>_KEY` goes as a bearer token to that stage's
-server and no other (the longest matching base wins; translation on the text
-model's server takes its key), never over plain http off this Mac: that stops
-startup. Unlike Python, a URL with credentials, a query or a fragment, and a
+several stages. `OPENVOICE_<STAGE>_KEY` goes as a bearer token only on that
+stage's requests, including model lists, context lookups, health and warm-up.
+Translation inherits the text key when both `OPENVOICE_MT_URL` and
+`OPENVOICE_MT_KEY` are unset. A model-only override keeps that connection.
+A key-only override uses the text URL. An explicit empty MT key disables
+authorization. An explicit MT URL uses its own optional key even when it equals
+the text URL. Startup rejects keys over plain HTTP off this Mac. Unlike Python,
+a URL with credentials, a query or a fragment, and a
 key with spaces, are refused. Errors never echo a setting's value. Requests
 use TLS (rustls, with the system's certificate trust), no proxy and no
 redirects. `--app` excludes the `--contract-*` flags and the experimental
@@ -83,7 +87,9 @@ seconds for up to 10 minutes while its server is not up yet, and left alone
 once it answers, even with an error. A listen session warms, when it opens,
 the speech model at its speed and the text or translation model its mode
 uses. A stage warmed within 30 seconds is not warmed again, and only servers
-on this Mac are warmed. `OPENVOICE_WARM_UP=0` turns warming off; the
+on this Mac are warmed. Translation gets its own health probe and local
+warm-up when its URL, model or key differs from the text route.
+`OPENVOICE_WARM_UP=0` turns warming off; the
 `--contract-*` stubs are never warmed.
 
 As in Python, `speed: "fast"` selects the fast speech model, live partials
@@ -108,8 +114,8 @@ are casual and mail formal, which the clean-up model is told. The
 `OPENVOICE_STYLES` file is not read. `history` is only for respond mode,
 which this host does not offer, so it is checked and ignored.
 
-Not yet read: notes, tools and MCP. The app may set them; they are ignored,
-so `/v1/health` reports no `embed` or `tts` stage.
+Not yet: speech output, so `/v1/health` reports no `tts` stage. While notes
+are on it reports the `embed` stage (see [Notes](#notes-openvoice_notes-318)).
 
 ### Opt-in bridge for the shared runner
 
@@ -223,8 +229,9 @@ Send the following JSON text frame with a configured stub.
 ```
 
 1. Wait for `ready` with a generated ID or the supplied nonblank
-   `options.request_id` (at most 64 characters). Optional `speakers: false`
-   and integer `vad.end_silence_ms` from 200 to 4000 are accepted.
+   `options.request_id` (at most 64 characters). Optional `speakers` (see
+   Speaker labels) and integer `vad.end_silence_ms` from 200 to 4000 are
+   accepted.
    The latter has no effect with VAD off. An omitted mode selects polish
    when configured. Otherwise an omitted mode allows empty start/stop
    only, and sending valid PCM fails with `unsupported_option`. Explicit
@@ -253,7 +260,7 @@ Four simultaneous sessions are allowed. Start and subsequent data messages
 have a 30-second deadline. As in Python, there is no other limit: a session
 takes audio for as long as the client keeps sending it. Memory stays
 bounded, since an utterance holds at most `max_audio_seconds` and at most
-eight wait for recognition. Ping and pong do not extend deadlines. The start
+four wait for recognition. Ping and pong do not extend deadlines. The start
 message is limited to 1 MiB, other JSON controls to 4 KiB. Sends
 time out after two seconds. A broken transport can prevent error delivery.
 
@@ -282,8 +289,7 @@ mode. A non-boolean value fails with `bad_request` before `ready`.
 
 Use the same start and configured modes with
 `"vad":{"model":"silero","partials":false}` or `"model":"level"`. An omitted
-model means Silero, as in Python. Speaker labels and unknown tuning keys
-remain unsupported.
+model means Silero, as in Python. Unknown tuning keys remain unsupported.
 Match events by `utterance`. Result IDs currently reuse the session ID.
 No suffix is required.
 
@@ -357,19 +363,19 @@ Every model, VAD off included, accepts nonempty even messages up to
 with `bad_request`. The same capture deadlines apply.
 Each of the four sessions runs at most one worker operation at a time
 for ended spans, plus at most one live partial.
-During capture, eight ended spans can wait behind it. A ninth span
-ending during capture ends the session with retryable
-`rate_limited` and close 1008, abandoning unfinished work. Python uses
-a smaller queue and pauses reads. A later start or end may precede an
-earlier result. Recognition failure gives a retryable utterance error
-and processing continues. Empty ASR still emits transcript then final.
-Stop can move the one active span to the back of the queue even when
-all eight places are full. That leaves at most nine waiting and one in
-flight (at most 10 spans at the span cap of PCM payload per session,
-excluding allocation overhead and transport and worker buffers).
-The host drains them in order before `done` and close 1000. Disconnect
-cancels pending work. Further data or controls such as a second stop
-during a worker wait fail with `bad_request` and close 1008.
+As in Python (`QUEUED_UTTERANCES`), four ended spans can wait behind it.
+Then the session stops reading the socket until recognition catches up
+(backpressure): the client's sends wait, nothing is dropped and the session
+goes on; the 30-second deadline applies only while it reads. A message read
+can end more than one span, so a few more may wait briefly. A later start or
+end may precede an earlier result. Recognition failure gives a retryable
+utterance error and processing continues. Empty ASR still emits transcript
+then final. The host drains the spans in order before `done` and close 1000.
+While it reads nothing it cannot see the client leave: as in Python, it
+goes on with the audio already sent as reading resumes, and stops at its end
+or at a failed send. Disconnect otherwise cancels pending work. Further data
+or controls such as a second stop during a worker wait fail with
+`bad_request` and close 1008.
 
 ## Bounded WebSocket summary
 
@@ -640,6 +646,38 @@ mode (polish) fails with `400 unsupported_option`.
   fifth gets `429 rate_limited` with `Retry-After: 1`. Other methods get
   `405`. Access checks are the same as for every route.
 
+## POST /v1/audio/transcriptions
+
+Dictation in the OpenAI speech-to-text shape, as the Python host's
+[route](../../docs/reference.md#post-v1audiotranscriptions), for apps that
+can only call that. Send `multipart/form-data` with a `file` part and
+`model`. The answer is `{"text": "..."}`, or the bare text as `text/plain`
+with `response_format=text`.
+
+- The text is what `/v1/dictate` gives in polish mode with default options;
+  a `model` of `transcribe` gives the plain transcript. Without a chat stub
+  any other `model` gets `400 unsupported_option`, as dictate's omitted mode.
+- Audio, limits, slots and errors are dictate's: WAV PCM16 16 kHz mono only
+  (there is no ffmpeg, so a compressed recording gets `415 bad_audio`), `413`
+  over `max_audio_seconds`, one of the four request slots, and `502` or `503`
+  when recognition fails. As in Python, an empty file is silence (`200` with
+  empty text), a second `file` or more than eight other fields is `400
+  bad_request`, the last of a repeated field counts and other OpenAI fields
+  are ignored.
+- A recording over 20 s is cut as Python's `vad.pieces` cuts it: in the
+  middle of the pauses Silero hears (512 ms of quiet), into pieces of about
+  15 s, with nothing dropped. A piece runs longer when one utterance does (up
+  to 30 s, where it is cut mid-speech unless quiet follows: then in the
+  middle of that quiet) or when it holds up to half of a long pause on each
+  side. `src/listen/segment.rs` runs Python's tests of it
+  (`host/sessions/test_vad.py`) with the level detector.
+- Three pieces are recognized at a time, inside the request's slot. Fillers
+  go by rule, and a piece goes to the clean-up model only when polish mode
+  would send it: a repeat or a spoken correction. The pieces' text is joined
+  as a job's. When a piece fails, no other piece starts, the running ones
+  are dropped and the request fails; a client that leaves cancels them too.
+  A long plain transcript (`transcribe`) is one request, as in Python.
+
 ## Durable jobs on /v1/jobs
 
 `src/jobs.rs` follows [durable-jobs](../../docs/subsystems/durable-jobs.md)
@@ -705,21 +743,126 @@ call the model writes as text, and `tidy` on the answer. A cut-off answer
   waits up to 60 s for `POST /v1/confirm`, a listen session's
   `{"type":"confirm"}` message or a spoken yes or no. A request that cannot
   ask (`/v1/dictate`, `/v1/respond` without `?stream=1`) declines it.
+- While an action waits, every utterance is a reply, recognised alongside
+  any others still being recognised, as Python's reply tasks: a yes or no
+  answers it, nothing recognised (a cough) leaves it waiting, and anything
+  else declines it and becomes a new request. Replies being recognised
+  count toward the four utterances a session holds before it pauses
+  reading; Python doesn't count them.
 - A listen session keeps the conversation (the last 20 turns), sends
   `delta`, `tool` and `confirm` events with the utterance's number, and
   answers `{"type":"reset"}` with `{"type":"reset"}` after the utterances
   queued before it.
 
-Unlike Python: no notes, so no passages and no `notes` flag in effect; a
+Unlike Python: a
 `"python"` command is run as written (the app writes an absolute path);
 and a busy
 host refuses `?stream=1` with 429 before the stream starts.
 
+## Notes (`OPENVOICE_NOTES`, #318)
+
+As Python's `host/sessions/notes.py`: the index, answers from it and terms in
+dictation.
+`OPENVOICE_NOTES` names the settings file (`host/notes.example.json`), read as
+pydantic reads it (strict types, no extra keys, the same limits) and again
+whenever it changes; an invalid edit keeps the last valid settings. Unset, notes
+are off and `notes.sqlite` in the data folder (`OPENVOICE_DATA_DIR`, default
+`~/.openvoice`) is deleted.
+
+Each pass walks the folders as `os.walk` does (no hidden files or folders, no
+symbolic links, the size and count limits, Word and PDF files 20 times larger),
+splits each note into passages of at most 800 characters at headings,
+paragraphs and sentence ends, finds its terms, and embeds new and changed notes
+32 passages at a time through the `embed` route (`OPENVOICE_EMBED_URL`,
+`_MODEL`, `_KEY`; default `http://127.0.0.1:8106`,
+`Qwen/Qwen3-Embedding-0.6B`). A pass runs at start-up, every `rescan_minutes`
+and on `POST /v1/notes/reindex` (202). A failing embedding server fails the pass
+(`indexing: "failed"`); the next pass retries what is left.
+
+The index file is Python's: the same tables, terms as Python's JSON, vectors as
+normalized little-endian float32, the file `0600` in a `0700` folder, started
+again when damaged or when the embedding model changes. Either host reads what
+the other indexed without embedding it again. `/v1/capabilities` reports
+`notes` (files, passages, skipped, indexing), `GET /v1/notes/terms` lists the
+terms by how many files use them, and both routes answer 409 `notes_off`
+without valid settings. While notes are on, `/v1/health` lists the `embed`
+stage and warm-up includes it (a respond session warms it too).
+`tests/fixtures/notes_parity.py` writes what Python gives for settings,
+passages, terms (Chinese names jieba-rs finds as Python), aliases, decoding,
+Word and PDF files and the term list.
+
+Chinese names are terms as the `jieba-rs` crate finds them, for Python's
+jieba: the words its dictionary tags as people, places, organisations and
+other proper nouns. Names in the dictionary come out as Python's; a name it
+lacks (a colleague's, say) can be cut or tagged otherwise, since Python's
+jieba cuts and tags such runs in one pass, and jieba-rs's dictionary differs a
+little. So the two hosts can list different terms for the same note, and give
+different spelling hints in dictation; answers, which use the passages'
+vectors, are the same. The dictionary loads at the first Chinese note.
+
+PDF text comes from the `pdf-extract` crate, not pypdf: each page's text, a
+blank line between pages, "" for an encrypted PDF and for one the reader
+can't read. Its layout can differ from pypdf's: a line with no text between
+two lines is a blank line here, which pypdf drops, so such a PDF's passages
+can split at other places, and either host indexes a PDF changed since the
+other did as it reads it. An unchanged PDF the other host indexed is kept.
+
+In respond mode (`/v1/respond` and listen sessions) the request is embedded
+with Python's query instruction (2 s at most, then no notes) and up to four
+passages that score at least `min_score`, about 3,000 characters, go in the
+prompt, labelled with their folder's name and path, unless text is selected or
+`use_for.answers` is off. With notes in the prompt the web lookups are not
+offered and MCP servers only with `"notes": true`. An answer written from notes
+is remembered by its hash (the `noted` table, the newest 10,000), so a
+follow-up that matches no note keeps the same limits and is told to say what it
+does not know. Results gain `timings_ms.notes` and `models.embed`, and `notes`,
+the files used.
+
+In a listen session in polish, translate or summarize mode, each utterance
+of at least three words (or six Han characters) is looked up in the
+background after its final, unless `use_for.dictation` is off: the terms of
+its best three passages, and the `extra_terms` they mention, less
+`exclude_terms` and the user's dictionary, join the session's terms (the
+latest 20). The recognizer gets them after the dictionary's terms, case
+ignored, for the session's next utterances and partials. A yes/no reply to a
+confirmation is recognized with the dictionary's terms, as Python's.
+`tests/fixtures/notes_parity.py` also checks which utterances are looked up
+and the terms they give.
+
+## Speaker labels (Labs)
+
+As Python's `diarizer.py`, and set up the same way ("Labs: speaker labels"
+in [host/README.md](../README.md)): with `OPENVOICE_LABS=1`,
+`OPENVOICE_DIAR_LIB` (NeMo-Speech.cpp's `libnemo_speech_asr_c`, loaded at
+run time) and `OPENVOICE_DIAR_MODEL` (the Q8 checkpoint, SHA-256 checked
+when the first labelled session opens), capabilities show
+`listen.speakers: true` and `speaker_model`, and a listen session that
+sends `"speakers": true` gets `speaker` on each `transcript` and `final`.
+Otherwise `speakers: true` gets `unsupported_option`, and a value that is
+not a boolean `bad_request`.
+
+Each labelled session streams all of its audio into its own diarizer stream,
+on its own thread. A sentence is labelled by its speech's time span, without
+the pause that ended it, and waits for its label at most 1.5 s; a late or
+failed label is left out. Labelling jobs across sessions are capped at the
+session limit. A spoken yes or no to an action acts as soon as it is
+recognised; only its transcript waits for the label. Unlike Python, whose
+queue has no bound, at most 30 s of a session's audio waits for its
+diarizer: past that the session goes on without labels. A library that
+cannot be opened is a host error (`internal`, retryable, close 1011), as in
+Python. In respond mode the model sees `[Speaker S1] ...` and its own
+earlier replies as `[To S1] ...`; the client gets the deltas and the answer
+without the tag. `tests/fixtures/speakers_parity.py` checks the label a
+sentence gets from the segments, the tag removal and the prompt against
+Python's own functions. With the real library and model, both hosts gave the
+same labels for a three-voice recording, overlaps included; only the order
+of the `speaker` object's keys differs. CI has neither, so the listen tests
+use a test labeller (`OPENVOICE_EXPERIMENTAL_SPEAKERS=fake`).
+
 ## Remaining gaps
 
-Notes (`OPENVOICE_NOTES`, `/v1/notes/*`, learned terms), speaker labels,
-speech output (`/v1/speak`), utterance backpressure (Python pauses reading
-at four queued utterances; this host refuses the ninth), the `instructions`
+Chinese names a dictionary lacks and PDF layout as Python finds them (see
+Notes), speech output (`/v1/speak`), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,
 `clean_up`), dictate streaming (`?stream=1`), result caching by
 `request_id`, compressed audio and browser CORS support. Jobs persist only

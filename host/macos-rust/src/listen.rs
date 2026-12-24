@@ -213,6 +213,8 @@ pub(crate) struct Options {
     history: Vec<Turn>,
     selected_text: String,
     output_language: Option<&'static str>,
+    /// Respond only (Labs): whether the model may do tasks in the Mac's apps.
+    computer: crate::desktop::Computer,
 }
 
 fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
@@ -287,6 +289,7 @@ impl Options {
             selected_text: self.selected_text.clone(),
             output_language: self.output_language,
             speakers: false,
+            computer: self.computer.clone(),
         }
     }
 
@@ -312,7 +315,7 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
     if options.is_some_and(|opts| {
         opts.keys().any(|k| match k.as_str() {
             "mode" | "request_id" | "replacements" | "speed" | "dictionary" | "language"
-            | "history" | "context" => false,
+            | "history" | "context" | "computer" => false,
             "form" => !summarizing,
             "output_language" => !translating && !responding,
             "clean_up" => !translating,
@@ -420,6 +423,9 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             .ok_or(BAD)?,
     };
     let context = Context::parse(value.get("context")).ok_or(BAD)?;
+    // Computer use (Labs): checked as the prototype checks it; it has an effect
+    // only in respond mode, on a host with the engine.
+    let computer = crate::desktop::Computer::parse(value.get("computer")).ok_or(BAD)?;
     let style = context.style();
     // Python infers a style only for polish; translate's clean-up has none.
     let hinted = if mode == Mode::Polish {
@@ -441,6 +447,7 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
         style,
         settings,
         history: context::history(value.get("history")),
+        computer,
         selected_text: context.selected_text,
         output_language,
     })
@@ -542,6 +549,10 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
     } else {
         None
     };
+    // Agent with computer use (Labs): the window feed runs for the session.
+    let _feed = (config.options.mode == Mode::Respond)
+        .then(|| crate::desktop::agent::session_feed(&config.options.computer))
+        .flatten();
     event(ws, json!({"type":"ready","request_id":config.options.id})).await?;
     let mut session = Session {
         ws,
@@ -556,6 +567,7 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         partial_from: 0,
         history: config.options.history.clone(),
         asking: None,
+        task: false,
         replies: Vec::new(),
         terms: Arc::default(),
         learning: Learning::default(),
@@ -610,7 +622,9 @@ async fn partial_done(slot: &mut Option<Partial<'_>>) -> (usize, Option<String>)
 struct Reply<'a> {
     n: usize,
     pcm: Vec<u8>,
-    id: String,
+    /// The action asked about; `None` for speech while this session's
+    /// computer-use task runs and nothing is asked.
+    id: Option<String>,
     /// The recognition, and the label it waits for.
     request: Heard<'a>,
 }
@@ -681,6 +695,10 @@ pub(crate) struct Session<'a> {
     history: Vec<Turn>,
     /// The action this session was last asked to confirm.
     asking: Option<String>,
+    /// Labs: a computer-use task this session started runs now, as
+    /// the prototype's `desk["owner"] is worker`. It lives in this session's own
+    /// request, so it ends with the session.
+    task: bool,
     /// Spoken answers to a waiting action, each recognised on its own, as
     /// Python's reply tasks.
     replies: Vec<Reply<'a>>,
@@ -784,9 +802,11 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// A spoken answer to the waiting action: a yes or no answers it;
-    /// anything else declines it and is processed as a new request. Nothing
-    /// recognised (a cough) leaves the action waiting.
+    /// A spoken answer to the waiting action: a yes, a no or the name of a
+    /// choice it offers answers it. Anything else declines an MCP action and
+    /// is processed as a new request; at a question of this session's task
+    /// it goes to the task, and the question waits on. Nothing recognised (a
+    /// cough) leaves the action waiting.
     async fn answered(
         &mut self,
         Reply { n, pcm, id, .. }: Reply<'_>,
@@ -801,16 +821,35 @@ impl<'a> Session<'a> {
         if heard.is_empty() {
             return Ok(());
         }
-        let said = respond::yes_or_no(heard);
-        respond::resolve(&id, said == Some(true));
+        let own = self.task;
+        // A stop word stops this session's task, not just its question.
+        let said = match &id {
+            Some(_) if own && crate::desktop::is_stop(heard) => None,
+            Some(id) => respond::hear(id, heard),
+            None => None,
+        };
         match said {
-            None => {
+            // The task ended while this was recognised: a new request.
+            None if !own => {
                 self.pending.push_back(Item::Utterance(n, pcm, label));
                 Ok(())
             }
-            Some(yes) => {
-                let mut value = json!({"type":"transcript","utterance":n,"raw":heard,
-                                       "answer":if yes {"yes"} else {"no"}});
+            said => {
+                // The prototype's `to_task`: speech while this session's task runs:
+                // a stop word stops it, anything else goes to its next step.
+                let mut value = json!({"type":"transcript","utterance":n,"raw":heard});
+                match said {
+                    // The choice the question got: for an app, a yes is "session".
+                    Some(choice) => value["answer"] = json!(choice),
+                    None if crate::desktop::is_stop(heard) => {
+                        crate::desktop::stop_task();
+                        value["task"] = json!("stop");
+                    }
+                    None => {
+                        crate::desktop::say(heard);
+                        value["task"] = json!("said");
+                    }
+                }
                 match label.take() {
                     // The session reads on while the label comes.
                     Some(mut label) => {
@@ -830,6 +869,9 @@ impl<'a> Session<'a> {
     async fn forward(&mut self, n: usize, (kind, data): (&'static str, Value)) -> Result<()> {
         if kind == "confirm" {
             self.asking = data["id"].as_str().map(str::to_owned);
+        }
+        if kind == "task" {
+            self.task = data["state"] == "started";
         }
         let mut value = json!({"type":kind,"utterance":n});
         if let (Some(out), Value::Object(fields)) = (value.as_object_mut(), data) {
@@ -871,12 +913,27 @@ impl<'a> Session<'a> {
                 }
                 if message["type"] == "confirm" {
                     if let Some(id) = message["id"].as_str() {
-                        respond::resolve(id, message["approve"] == true);
+                        // A computer-use task's question takes a choice.
+                        match message["choice"].as_str() {
+                            Some(choice) if respond::CHOICES.contains(&choice) => {
+                                respond::choose(id, choice)
+                            }
+                            _ => respond::resolve(id, message["approve"] == true),
+                        };
                     }
+                    return Ok(());
+                }
+                if message == json!({"type":"task_stop"}) {
+                    // The Stop button: stops the computer-use task, if one runs.
+                    crate::desktop::stop_task();
                     return Ok(());
                 }
                 if message != json!({"type":"stop"}) {
                     return Err(BAD);
+                }
+                if self.task {
+                    // The session ends: its task stops, then is answered.
+                    crate::desktop::stop_task();
                 }
                 self.stopped = true;
                 match &mut self.segmenter {
@@ -907,7 +964,10 @@ impl<'a> Session<'a> {
                     let kind = if let Some(audio) = pcm {
                         let label = self.label(start_ms, end_ms, config);
                         let asked = self.asking.clone().filter(|id| respond::waiting(id));
-                        if let (Some(id), Some(worker)) = (asked, self.worker) {
+                        // While this session's task runs, speech goes to it
+                        // on a side path: the queue waits for the task.
+                        let aside = asked.is_some() || self.task;
+                        if let (true, id, Some(worker)) = (aside, asked, self.worker) {
                             // The action asked about now, not whichever waits
                             // once the reply is recognised.
                             let fast = worker.has_fast();

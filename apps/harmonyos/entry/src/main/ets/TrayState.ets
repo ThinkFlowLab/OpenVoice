@@ -18,13 +18,19 @@ export function trayMenus(): statusBarManager.StatusBarGroupMenu[] {
     const mode = AppStorage.get<string>('voiceMode');
     const actionTitle = (key: string, name: string): string => {
       const shortcut = AppStorage.get<string>(key + 'Shortcut');
-      const prefix = phase === 'recording' && mode === key ? 'Stop ' : '';
+      const prefix = mode !== key ? '' : phase === 'recording' ? 'Stop ' : phase === 'draft' ? 'Insert ' : '';
       return prefix + name + (shortcut ? ' ? ' + shortcut : '');
     };
     menus.unshift([{ title: actionTitle('transcribe', 'Transcribe'), menuCode: 'transcribe', menuAction: recording },
       { title: actionTitle('translate', 'Translate'), menuCode: 'translate', menuAction: recording },
       { title: actionTitle('agent', 'Agent'), menuCode: 'agent', menuAction: recording }]);
-    menus.splice(1, 0, [{ title: 'Translate Window', menuCode: 'translations', menuAction: recording },
+    const host = AppStorage.get<string>('hostState') ?? 'preparing';
+    const permissionsReady = AppStorage.get<string>('microphonePermissionStatus') === 'granted' &&
+      AppStorage.get<string>('inputInjectionStatus') === 'granted';
+    menus.unshift([{ title: 'Host ? ' + host, menuCode: 'host', menuAction: settings },
+      { title: permissionsReady ? 'Permissions ? granted' : 'Permissions ? action required',
+        menuCode: 'permissions', menuAction: settings }]);
+    menus.splice(2, 0, [{ title: 'Translate Window', menuCode: 'translations', menuAction: recording },
       { title: 'Agent Window', menuCode: 'conversation', menuAction: recording }]);
   }
   return menus;

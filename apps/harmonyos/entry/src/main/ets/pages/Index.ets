@@ -1,3 +1,4 @@
+import { DEFAULT_INSERT_MODE, saveInsertMode } from '../InsertionPreferences';
 import { openAgent } from '../entryability/AgentAbility';
 import { openTranslate } from '../entryability/TranslateAbility';
 import { VoiceMode, cancelDictation, requestDictation } from '../DictateSession';
@@ -20,6 +21,8 @@ struct Index {
   @StorageLink('dictationState') private phase: string = 'idle';
   @StorageLink('voiceMode') private voiceMode: string = 'transcribe';
   @StorageLink('inputInjectionStatus') private injection: string = 'not-granted';
+  @StorageLink('insertionNotice') private insertionNotice: string = '';
+  @StorageLink('insertMode') private insertMode: string = DEFAULT_INSERT_MODE;
   @StorageLink('clientNotice') private clientNotice: string = '';
   @StorageLink('hostMessage') private hostMessage: string = 'Preparing the local Host?';
   @StorageLink('hotkeyStatus') private hotkeyStatus: string = 'Registering shortcuts?';
@@ -82,8 +85,10 @@ struct Index {
   }
 
   @Builder private modeButton(mode: VoiceMode, label: string) {
-    Button(this.phase === 'recording' && this.voiceMode === mode ? 'Stop ' + label : label)
-      .enabled(this.phase !== 'finishing' && (this.phase !== 'recording' || this.voiceMode === mode))
+    Button(this.voiceMode !== mode ? label : this.phase === 'recording' ? 'Stop ' + label :
+      this.phase === 'draft' ? 'Insert ' + label : label)
+      .enabled(this.phase !== 'finishing' && (
+        (this.phase !== 'recording' && this.phase !== 'draft' && this.phase !== 'connecting') || this.voiceMode === mode))
       .onClick(() => { void this.startMode(mode); })
   }
 
@@ -137,11 +142,27 @@ struct Index {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
   }
+  @Builder private insertionSettings() {
+    Column({ space: 8 }) {
+      Row({ space: 12 }) {
+        Toggle({ type: ToggleType.Switch, isOn: this.insertMode === 'afterConfirm' })
+          .onChange((on: boolean) => {
+            this.insertionNotice = saveInsertMode(this.context(), on ? 'afterConfirm' : 'asYouSpeak');
+          })
+        Text('Confirm before inserting transcriptions and translations')
+      }
+      if (this.insertionNotice.length) {
+        Text(this.insertionNotice).fontSize(13).fontColor('#B42318').width('100%')
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
   @Builder private settings() {
     Scroll() {
       Column({ space: 24 }) {
         this.section('Hotkeys', this.hotkeyStatus)
         this.section('Transcribe', 'Speech is captured and processed by the local Host.')
+        this.insertionSettings()
         this.section('Agent', 'Ask by voice. Answers stay in the conversation until you clear it or quit.')
         Button('Agent Window').onClick(() => {
           void openAgent(this.context()).catch((error: Error) => { this.clientNotice = error.message; });
@@ -179,7 +200,7 @@ struct Index {
         this.modeButton('transcribe', 'Transcribe')
         this.modeButton('translate', 'Translate')
         this.modeButton('agent', 'Agent')
-        if (this.phase === 'recording' || this.phase === 'connecting' || this.phase === 'finishing') {
+        if (this.phase === 'recording' || this.phase === 'connecting' || this.phase === 'finishing' || this.phase === 'draft') {
           Button('Cancel').onClick(() => { void cancelDictation(); })
         }
       }.width('100%').padding({ left: 24, right: 24 })

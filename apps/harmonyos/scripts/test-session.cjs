@@ -15,6 +15,7 @@ function harness({ connectFails = false, authorized = true, autoReady = true, au
   const sockets = [];
   const pasted = [];
   let input;
+  let injectResult = 0;
   let sendGate;
   let clipboardGate;
   let clipboard = 'original clipboard';
@@ -61,7 +62,7 @@ function harness({ connectFails = false, authorized = true, autoReady = true, au
     'libtextinject.so': { default: {
       getInjectionStatus() { return { result: authorizationQuery, status: authorized ? 2 : 0 }; },
       requestInjectionAuthorization(callback) { authorizationCallback = callback; ++authorizationRequests; return 0; },
-      injectCtrlV() { pasted.push(clipboard); return 0; }
+      injectCtrlV() { if (!injectResult) pasted.push(clipboard); return injectResult; }
     } },
     './entryability/AgentAbility': { async openAgent() {} },
     './AudioCapture': { audioCapture: {
@@ -97,6 +98,7 @@ function harness({ connectFails = false, authorized = true, autoReady = true, au
     { isWindowShowing: () => visible, async setWindowTouchable(value) { touchable = value; } });
   dependencies['./OverlayState'] = overlay;
   dependencies['./InitialAudioBuffer'] = load('InitialAudioBuffer');
+  dependencies['./ConfirmationDraft'] = load('ConfirmationDraft');
   const api = load('DictateSession');
   api.initializeDictation();
   return { api, insertion, values, sockets, pasted, timers,
@@ -107,6 +109,7 @@ function harness({ connectFails = false, authorized = true, autoReady = true, au
     },
     authorize() { authorized = true; authorizationCallback(2); },
     authorizationRequests: () => authorizationRequests,
+    setInjectResult: value => { injectResult = value; },
     audio: data => input(data), setSendGate: gate => { sendGate = gate; },
     setClipboardGate: gate => { clipboardGate = gate; }, clipboard: () => clipboard };
 }
@@ -190,6 +193,31 @@ function runtimeHarness() {
     console.log('PASS preview continuity, overlapping segments, feedback expiry and dropped speech');
   }
   {
+    const h = harness();
+    h.values.set('insertMode', 'afterConfirm');
+    await h.api.requestDictation({}); await flush();
+    const s = h.sockets[0];
+    ['Hello','world','你好','。'].forEach((text,n) => s.event(final(n+1,text)));
+    s.event({type:'done'}); await flush();
+    assert.equal(h.values.get('draftText'), 'Hello world你好。');
+    assert.equal(h.touchable(), true);
+    await h.api.requestDictation({}, 'agent');
+    assert.equal(h.sockets.length, 1);
+    assert.deepEqual(h.pasted, []);
+    await Promise.all([h.api.requestDictation({}), h.api.confirmDraft()]);
+    assert.deepEqual(h.pasted, ['Hello world你好。']);
+    await h.api.requestDictation({}, 'translate'); await flush();
+    const tr = h.sockets[1];
+    tr.event({type:'final',utterance:1,result:{request_id:'1',raw:'bad',text:'bad',warnings:['translate_failed']}});
+    tr.event({type:'final',utterance:2,result:{request_id:'2',raw:'好',text:'OK'}});
+    tr.event({type:'done'}); await flush();
+    assert.equal(h.values.get('draftText'), 'OK');
+    await h.api.cancelDictation(); await h.api.confirmDraft();
+    assert.deepEqual(h.pasted, ['Hello world你好。']);
+    assert.equal(h.values.get('draftText'), '');
+    console.log('PASS draft joining, mode exclusion, single confirmation, translation warning and discard');
+  }
+  {
     const h = harness({ authorized: false });
     await h.api.requestDictation({}, 'agent'); await flush();
     const s = h.sockets[0];
@@ -255,6 +283,21 @@ function runtimeHarness() {
     console.log('PASS translation language snapshot, next session and first session with restored setting');
     console.log('PASS translation authorization, exclusivity, warnings, dedup and cancellation');
   }
+  const retryDraft = harness();
+  retryDraft.values.set('insertMode', 'afterConfirm');
+  await retryDraft.api.requestDictation({}); await flush();
+  retryDraft.sockets[0].event(final(1, '????'));
+  retryDraft.sockets[0].event({type:'done'}); await flush();
+  retryDraft.setInjectResult(1);
+  await retryDraft.api.confirmDraft();
+  assert.equal(retryDraft.values.get('dictationState'), 'draft');
+  assert.equal(retryDraft.values.get('draftText'), '????');
+  retryDraft.setInjectResult(0);
+  await retryDraft.api.confirmDraft();
+  assert.deepEqual(retryDraft.pasted, ['????']);
+  assert.equal(retryDraft.values.get('draftText'), '');
+  console.log('PASS failed confirmation retains the draft for retry');
+
   const runtime = runtimeHarness();
   runtime.initialize(); await flush(); await flush();
   assert.equal(runtime.values.get('hostState'), 'loading', 'a PID does not establish readiness');
@@ -391,6 +434,12 @@ function runtimeHarness() {
   await flush();
   assert.deepEqual(e.pasted, []);
   assert.equal(e.values.get('dictationState'), 'error');
+  const detachFailure = harness();
+  await detachFailure.api.toggleDictation({});
+  detachFailure.sockets[0].off = () => { throw new Error('Socket already closed'); };
+  await detachFailure.api.cancelDictation();
+  assert.equal(detachFailure.values.get('audioCaptureState'), 'idle');
+  assert.equal(detachFailure.api.isDictationActive(), false);
   const offline = harness({ connectFails: true });
   await offline.api.toggleDictation({});
   assert.equal(offline.values.get('dictationState'), 'error');

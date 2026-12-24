@@ -1,4 +1,4 @@
-import { stopDictation } from '../DictateSession';
+import { cancelDictation, confirmDraft, stopDictation } from '../DictateSession';
 import { fitOverlay } from '../OverlayState';
 import { RecordingOverlayPresentation } from '../RecordingOverlayPresentation';
 import { RecordingOverlayStatus } from '../RecordingOverlayModel';
@@ -42,14 +42,18 @@ struct OverlayPreview {
   build() {
     Column() {
       RecordingOverlayPresentation({
-      status: this.status(),
-      modeTitle: this.mode === 'agent' ? 'OpenVoice ? Agent' :
-        this.mode === 'translate' ? 'OpenVoice ? Translate' : 'OpenVoice ? Transcribe',
-      shortcut: AppStorage.get<string>(this.mode + 'Shortcut') ?? '',
-      statusText: this.label(),
-      contentText: this.content(),
-      actions: { onStop: (): void => { void stopDictation(); } },
-      onHeightChange: fitOverlay
+        status: this.status(),
+        modeTitle: this.mode === 'agent' ? 'OpenVoice ? Agent' :
+          this.mode === 'translate' ? 'OpenVoice ? Translate' : 'OpenVoice ? Transcribe',
+        shortcut: AppStorage.get<string>(this.mode + 'Shortcut') ?? '',
+        statusText: this.label(),
+        contentText: this.content(),
+        actions: {
+          onStop: (): void => { void stopDictation(); },
+          onCancel: (): void => { void cancelDictation(); },
+          onConfirm: (): void => { void confirmDraft(); }
+        },
+        onHeightChange: fitOverlay
       })
     }.width('100%').height('100%')
   }

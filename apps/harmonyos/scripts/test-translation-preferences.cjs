@@ -99,6 +99,7 @@ function harness(options = {}) {
       if (name === '../TextInsertion') return { refreshTextInjectionAuthorization() {} };
       if (name === './TranslateAbility') return { openTranslate() {} };
       if (name === './AgentAbility') return { openAgent() {} };
+      if (name === '../InsertionPreferences') return { initializeInsertMode: () => '' };
       if (name === '../HostRuntime') return { hostRuntime: { initialize() {}, shutdown() {} } };
       if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ets'));
       assert.ok(name in kits, `unexpected import: ${name}`);

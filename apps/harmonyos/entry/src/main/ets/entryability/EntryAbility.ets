@@ -1,3 +1,4 @@
+import { initializeInsertMode } from '../InsertionPreferences';
 import { openAgent } from './AgentAbility';
 import { openTranslate } from './TranslateAbility';
 import { audioCapture } from '../AudioCapture';
@@ -6,7 +7,7 @@ import { ModeHotkeys } from '../Hotkeys';
 import { waitForOverlayWindow } from '../OverlayState';
 import { refreshTextInjectionAuthorization } from '../TextInsertion';
 import { hostRuntime } from '../HostRuntime';
-import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
+import { MODEL_TAB_INDEX, SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
 import { refreshMicrophonePermission } from '../MicrophonePermission';
 import { contextConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
@@ -20,6 +21,7 @@ export default class EntryAbility extends UIAbility {
   private destroyed: boolean = false;
 
   onCreate(): void {
+    AppStorage.setOrCreate('insertionNotice', initializeInsertMode(this.context));
     initializeDictation();
     setDictationStateListener(() => trayState.refresh(this.context));
     hostRuntime.onStateChange = () => trayState.refresh(this.context);
@@ -27,17 +29,17 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('translationNotice', initializeTargetLanguage(this.context));
     statusBarManager.on('statusBarIconClick', () => { void this.showConfiguration(); });
     statusBarManager.on('rightMenuClick', (event) => {
-      const mode = event.data?.['menuCode'];
+      const mode = event.data?.['menuCode'] as string | undefined;
       if (mode === 'transcribe' || mode === 'translate' || mode === 'agent') {
         void this.toggleMode(mode);
-      } else if (event.data?.['menuCode'] === 'translations') {
+      } else if (mode === 'translations') {
         void openTranslate(this.context).catch((error: Error) =>
           hilog.error(0, 'OpenVoice', 'Open Translate window failed: %{public}s', error.message));
-      } else if (event.data?.['menuCode'] === 'conversation') {
+      } else if (mode === 'conversation') {
         void openAgent(this.context).catch((error: Error) =>
           hilog.error(0, 'OpenVoice', 'Open Agent window failed: %{public}s', error.message));
-      } else if (event.data?.['menuCode'] === 'settings') {
-        AppStorage.setOrCreate('clientTab', SETTINGS_TAB_INDEX);
+      } else if (mode === 'settings' || mode === 'permissions' || mode === 'host') {
+        AppStorage.setOrCreate('clientTab', mode === 'host' ? MODEL_TAB_INDEX : SETTINGS_TAB_INDEX);
         void this.showConfiguration();
       }
     });
@@ -140,7 +142,9 @@ export default class EntryAbility extends UIAbility {
     } catch (error) {
       hilog.error(0, 'OpenVoice', 'Input authorization check failed: %{public}s', (error as Error).message);
     }
-    void refreshMicrophonePermission(this.context).catch((error: Error) => {
+    void refreshMicrophonePermission(this.context).then(() => {
+      if (!this.destroyed) trayState.refresh(this.context);
+    }).catch((error: Error) => {
       hilog.error(0, 'OpenVoice', 'Microphone permission check failed: %{public}s', error.message);
     });
   }

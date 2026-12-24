@@ -4,6 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { openAgent } from './entryability/AgentAbility';
 import { audioCapture } from './AudioCapture';
 import { InitialAudioBuffer } from './InitialAudioBuffer';
+import { clearDraft, collectDraft, initializeDraft, readDraft } from './ConfirmationDraft';
 import { refreshMicrophonePermission, requestMicrophonePermission } from './MicrophonePermission';
 import { BUILD_LABEL, LOG_DOMAIN, LOG_TAG } from './BuildInfo';
 import { clearOverlayFeedback, hasOverlayFeedback, hideOverlayWindow, refreshOverlayInteraction,
@@ -125,6 +126,35 @@ let stateListener: (() => void) | undefined;
 
 export function setDictationStateListener(listener: (() => void) | undefined): void { stateListener = listener; }
 
+export async function confirmDraft(): Promise<void> {
+  if (requesting || exiting || AppStorage.get<string>('dictationState') !== 'draft') { return; }
+  const text = readDraft();
+  if (!text) { return; }
+  if (resultWindowFocused()) {
+    await showOverlayFeedback('error', 'Focus your destination editor, then confirm again.');
+    return;
+  }
+  requesting = true;
+  cancelled = false;
+  clearOverlayFeedback();
+  AppStorage.set('dictationState', 'finishing');
+  stateListener?.();
+  let inserted = false;
+  try {
+    await insertTextToCurrentField(text, () => !cancelled && !exiting && !resultWindowFocused());
+    inserted = true;
+    if (!cancelled) { await showOverlayFeedback('result', text); }
+  } catch (error) {
+    if (!cancelled) { await showOverlayFeedback('error', (error as Error).message); }
+  } finally {
+    if (inserted || cancelled) clearDraft();
+    AppStorage.set('dictationState', cancelled ? 'idle' : inserted ? 'complete' : 'draft');
+    requesting = false;
+    stateListener?.();
+    if (cancelled) { await hideOverlayWindow(); }
+  }
+}
+
 // One entry for hotkey, tray and configuration actions.
 export async function requestDictation(context: common.UIAbilityContext, mode: VoiceMode = 'transcribe'): Promise<void> {
   if (exiting) return;
@@ -133,6 +163,11 @@ export async function requestDictation(context: common.UIAbilityContext, mode: V
     return;
   }
   if (requesting) return;
+  if (AppStorage.get<string>('dictationState') === 'draft') {
+    if (mode === AppStorage.get<string>('voiceMode')) { await confirmDraft(); }
+    else { await showOverlayFeedback('error', 'Insert or discard the current draft first.'); }
+    return;
+  }
   requesting = true;
   cancelled = false;
   try {
@@ -206,6 +241,7 @@ export async function shutdownDictation(): Promise<void> {
 
 export function initializeDictation(): void {
   exiting = false;
+  initializeDraft();
   AppStorage.setOrCreate('voiceMode', 'transcribe');
   AppStorage.setOrCreate<Answer[]>('answers', []);
   AppStorage.setOrCreate('question', '');
@@ -243,6 +279,14 @@ export async function toggleDictation(context: common.UIAbilityContext, mode: Vo
 export async function cancelDictation(): Promise<void> {
   cancelled = true;
   permissionRequest?.(false);
+  if (AppStorage.get<string>('dictationState') === 'draft') {
+    clearOverlayFeedback();
+    clearDraft();
+    AppStorage.set('dictationState', 'idle');
+    stateListener?.();
+    await hideOverlayWindow();
+    return;
+  }
   if (current) { await current.end('idle', 'Cancelled'); }
   else if (hasOverlayFeedback()) { clearOverlayFeedback(); await hideOverlayWindow(); }
 }
@@ -279,6 +323,7 @@ class ListenSession {
   private readonly trace: string[] = [];
 
   readonly mode: VoiceMode;
+  private readonly confirming: boolean = AppStorage.get<string>('insertMode') === 'afterConfirm';
   private readonly language: string = AppStorage.get<string>('targetLanguage') ?? 'en';
 
   constructor(context: common.UIAbilityContext, mode: VoiceMode) {
@@ -501,7 +546,7 @@ class ListenSession {
         this.utterances.add(event.utterance);
         const text = result.text.trim();
         const translationFailed = this.mode === 'translate' && (result.warnings?.includes('translate_failed') || !text);
-        if (currentPreview && (this.mode === 'agent' || translationFailed || !text)) {
+        if (currentPreview && (this.mode === 'agent' || this.confirming || translationFailed || !text)) {
           AppStorage.set('dictationPartial', '');
         }
         if (this.mode === 'agent') {
@@ -532,6 +577,10 @@ class ListenSession {
         if (text.length === 0) { break; }
         const previous = AppStorage.get<string>('dictationTranscript') ?? '';
         AppStorage.set('dictationTranscript', previous.length > 0 ? previous + '\n' + text : text);
+        if (this.confirming) {
+          collectDraft(text);
+          break;
+        }
         this.insertion = insertTextToCurrentField(text, () => this.active && !resultWindowFocused());
         try {
           await this.insertion;
@@ -617,15 +666,21 @@ class ListenSession {
     this.readyResolve = undefined;
     this.log(state);
     try {
-      this.socket.off('open');
-      this.socket.off('message');
-      this.socket.off('error');
-      this.socket.off('close');
-      void this.socket.close().catch(() => {});
-      await audioCapture.stop();
-      await this.insertion?.catch(() => {});
+      try {
+        void this.socket.close().catch(() => {});
+        this.socket.off('open');
+        this.socket.off('message');
+        this.socket.off('error');
+        this.socket.off('close');
+      } finally {
+        await audioCapture.stop();
+        await this.insertion?.catch(() => {});
+      }
       if (state === 'idle') { clearOverlayFeedback(); }
-      if (state !== 'error' && !hasOverlayFeedback()) { await hideOverlayWindow(); }
+      if (state === 'complete' && readDraft()) {
+        state = 'draft';
+      }
+      if (state !== 'draft' && state !== 'error' && !hasOverlayFeedback()) { await hideOverlayWindow(); }
     } catch (error) {
       state = 'error';
       message = 'Session cleanup failed: ' + String(error);
@@ -635,6 +690,7 @@ class ListenSession {
         AppStorage.set('answerPreview', '');
         AppStorage.set('question', '');
       }
+      if (state !== 'draft') { clearDraft(); }
       this.setPhase(state);
       AppStorage.set('dictationError', message);
       AppStorage.set('dictationPartial', '');

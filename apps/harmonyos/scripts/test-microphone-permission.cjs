@@ -96,6 +96,7 @@ test('restoring the configuration refreshes changed access without a foreground 
     '../TextInsertion': { refreshTextInjectionAuthorization() {} },
     './TranslateAbility': { openTranslate() {} },
     './AgentAbility': { openAgent() {} },
+    '../InsertionPreferences': { initializeInsertMode: () => '' },
     '../HostRuntime': { hostRuntime: { initialize() {}, shutdown() {} } },
     '@kit.AbilityKit': { UIAbility: class {} },
     '@kit.DeskTopExtensionKit': {},
@@ -103,7 +104,7 @@ test('restoring the configuration refreshes changed access without a foreground 
     '../MicrophonePermission': h.api,
     '../ConfigurationTabs': { SETTINGS_TAB_INDEX: 4 },
     '../TranslationPreferences': { initializeTargetLanguage: () => '' },
-    '../TrayState': {}
+    '../TrayState': { trayState: { refresh() {} } }
   };
   const entry = compile('entryability/EntryAbility.ets');
   vm.runInNewContext(`(function(require, module, exports) { ${entry}\n})`)(name => {

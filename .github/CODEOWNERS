@@ -3,7 +3,7 @@
 * @xiaopyyy
 
 # Shared host, ASR, translation and MCP
-/host/ @TinaZhang66 @YunyiZhuAlex
+/host/ @TinaZhang66
 /plugins/ @TinaZhang66 @YunyiZhuAlex
 /docs/subsystems/ @TinaZhang66 @YunyiZhuAlex
 
@@ -36,7 +36,9 @@
 /docs/subsystems/provider-router.md @xiaopyyy
 
 # CI, release tooling, agent instructions and this ownership map
-/.github/ @xiaopyyy
+/.github/ @xiaopyyy @YunyiZhuAlex
 /.agents/ @xiaopyyy
 /AGENTS.md @xiaopyyy
-/apps/macos/scripts/ @TinaZhang66 @xiaopyyy
+/apps/macos/scripts/ @TinaZhang66 @xiaopyyy @YunyiZhuAlex
+# The ownership map itself stays with the repository owner.
+/.github/CODEOWNERS @xiaopyyy

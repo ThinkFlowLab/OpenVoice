@@ -110,6 +110,16 @@ final class HostSupervisor: ObservableObject {
                   in: states, switching: switchingSpeed)
     }
 
+    /// Why a task can't run in the Mac's apps now: with the text model off this Mac, computer use stays on the
+    /// local one (StageEndpoints.environment), which may be missing or loading. Agent then only answers.
+    var computerUseWait: Wait? {
+        Self.computerUseWait(StageEndpoints.shared.endpoints, in: states)
+    }
+
+    nonisolated static func computerUseWait(_ endpoints: [Stage: StageEndpoint], in states: [Service: State]) -> Wait? {
+        StageEndpoints.waitsForTheLocalTextModel(.cua, endpoints) ? wait(for: [.llm], in: states) : nil
+    }
+
     /// Whether any model server is loading its model, for the menu bar.
     var loadingModels: Bool { states.contains { $0.key != .host && $0.value == .starting } }
 
@@ -157,7 +167,7 @@ final class HostSupervisor: ObservableObject {
     /// A dictation or Agent session is running: a restart would cut it off,
     /// so a settings change waits for it to end (`sessionEnded()`).
     @Published private(set) var sessionRunning = false
-    /// A Notes & tools change waits for the session to end.
+    /// A Notes & tools or computer-use change waits for the session to end.
     @Published private(set) var restartPending = false
     /// Which host runs now, when the app started it.
     @Published private(set) var runningHost: HostImplementation?
@@ -197,6 +207,8 @@ final class HostSupervisor: ObservableObject {
     private let switches = SerialTasks()
     /// One speech server is stopping and the other starting: no session starts (`wait`).
     var switchingSpeed: Bool { switches.busy }
+    /// Whether the text model the app runs, or the last quit kept, was started for computer use (textModelArguments).
+    private var textModelForComputerUse = false
 
     func sessionStarted() { sessionRunning = true }
 
@@ -220,6 +232,7 @@ final class HostSupervisor: ObservableObject {
         kept = Self.stillOurs(Dictionary(uniqueKeysWithValues: (last?.servers ?? [:]).compactMap { name, pid in
             Service(rawValue: name).map { ($0, pid) }
         }), ours: Set(Self.ourPythons()))
+        textModelForComputerUse = last?.computerUse ?? false
         Self.stopLeftovers(sparing: Set(kept.values))
         exits = [:]
         // One after the other: a server the last quit kept for the other speed stops before this one's model loads.
@@ -244,7 +257,7 @@ final class HostSupervisor: ObservableObject {
                 if let pid = processes[service]?.processIdentifier ?? adopted[service] { keep[service] = pid }
             }
             let servers = Dictionary(uniqueKeysWithValues: keep.map { ($0.key.rawValue, $0.value) })
-            try? KeptModels(version: KeptModels.appVersion, servers: servers).save()
+            try? KeptModels(version: KeptModels.appVersion, servers: servers, computerUse: textModelForComputerUse).save()
         }
         processes = [:]
         downloaders = [:]
@@ -337,8 +350,7 @@ final class HostSupervisor: ObservableObject {
         case .llm:
             model = Self.textModel
             guard Self.isDownloaded(model) else { return .notDownloaded }
-            extra = ["--max-model-len", "4096", "--max-num-seqs", "1", "--kv-cache-memory-bytes", "1073741824",
-                     "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
+            extra = Self.textModelArguments(computerUse: AppSettings.shared.computerUse.enabled)
         }
         environment["PYTHONPATH"] = paths.joined(separator: ":")
         return .run(executable: python, arguments: ["-s", "-m", "vllm.entrypoints.cli.main", "serve", model,
@@ -346,11 +358,24 @@ final class HostSupervisor: ObservableObject {
                     environment: environment)
     }
 
+    /// The local text model's settings, as start_local.sh's. A computer-use task never prunes its history (so the
+    /// server's prefix cache keeps working), so with computer use on it gets 16,384 tokens and its KV cache grows
+    /// with them (vLLM sizes the cache by bytes); the default stays 4,096 tokens and 1 GiB.
+    nonisolated static func textModelArguments(computerUse: Bool) -> [String] {
+        let tokens = computerUse ? 16384 : 4096
+        return ["--max-model-len", String(tokens), "--max-num-seqs", "1",
+                "--kv-cache-memory-bytes", String(tokens / 4096 * 1_073_741_824),
+                "--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
+    }
+
     private func start(_ service: Service) async {
         guard processes[service] == nil else { return }
         states[service] = .starting
         // Kept by the last quit for the other speed (or by a version that ran both): stopped, not adopted.
         if service != .host, launch(service) == .notNeeded, let pid = kept.removeValue(forKey: service) { await Self.end(pid) }
+        // Kept with the context of the other computer-use setting: stopped, and started anew.
+        if service == .llm, textModelForComputerUse != AppSettings.shared.computerUse.enabled,
+           let pid = kept.removeValue(forKey: service) { await Self.end(pid) }
         let found = await Self.probe(service)
         // Kept by the last quit but not answering: stopped, and started anew.
         if found != .ours, let pid = kept.removeValue(forKey: service) { await Self.end(pid) }
@@ -395,6 +420,7 @@ final class HostSupervisor: ObservableObject {
             return
         }
         processes[service] = process
+        if service == .llm { textModelForComputerUse = AppSettings.shared.computerUse.enabled }
         if service == .host { runningHost = executable == Self.bundledRustHost ? .rust : .python }
         let deadline = ContinuousClock.now + service.readyTimeout
         while processes[service] === process && ContinuousClock.now < deadline {
@@ -470,7 +496,8 @@ final class HostSupervisor: ObservableObject {
             python: host?.appending(path: "python/bin/python3").path,
             pythonPath: host.map { $0.appending(path: "site-packages").path + ":" + $0.appending(path: "src").path } ?? "")
         files.environment.merge(Self.hostEnvironment(speech: .chosen, fastOnly: Self.fastOnly(),
-                                                     endpoints: StageEndpoints.shared.environment())) { $1 }
+                                                     endpoints: StageEndpoints.shared.environment(),
+                                                     computer: AppSettings.shared.computerUse)) { $1 }
         return files
     }
 
@@ -479,11 +506,13 @@ final class HostSupervisor: ObservableObject {
     /// Only one speech server runs: with Accurate the host is told there is no fast one; with Fast both its speech
     /// routes go to the fast one.
     nonisolated static func hostEnvironment(speech: SpeechModel, fastOnly: Bool = false,
-                                            endpoints: [String: String]) -> [String: String] {
+                                            endpoints: [String: String],
+                                            computer: ComputerUseSettings = ComputerUseSettings()) -> [String: String] {
         let speed: [String: String] = speech.isCohere ? [:]
             : fastOnly ? ["OPENVOICE_ASR_URL": "http://127.0.0.1:\(Service.asrFast.port)", "OPENVOICE_ASR_MODEL": fastName]
             : ["OPENVOICE_ASR_FAST_URL": "none"]
         return speech.hostEnvironment.merging(speed) { $1 }.merging(endpoints) { $1 }
+            .merging(computer.hostEnvironment) { $1 }
     }
 
     nonisolated static let fastName = "Qwen3-ASR-1.7B-4bit"
@@ -592,6 +621,11 @@ final class HostSupervisor: ObservableObject {
         guard Self.hasBundledHost else { return }
         let settings = notesAndToolsSettings()
         restartPending = false
+        // The text model runs with more context while computer use is on: restart it when that changed.
+        if processes[.llm] != nil || adopted[.llm] != nil,
+           textModelForComputerUse != AppSettings.shared.computerUse.enabled {
+            if sessionRunning { restartPending = true } else { Task { await restart(.llm) } }
+        }
         guard processes[.host] != nil, let running = hostSettings else { return applyNotesModel() }
         // The host rereads the notes file by itself; the rest it reads only when it starts.
         if !Self.sameEnvironment(running.environment, settings.environment) || running.servers != settings.servers

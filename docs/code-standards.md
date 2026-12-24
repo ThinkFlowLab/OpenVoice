@@ -56,4 +56,4 @@ Agents read `AGENTS.md` in every session and the docs when they need them, so ev
 
 ## What CI enforces
 
-Use the [Contributor CI Matrix](contributor-ci-matrix.md#ci-jobs-and-blocking-policy) for job scope, triggers, local commands and evidence. Put machine-checkable rules in tests or CI and link the checks from contributor guidance.
+Use the [Contributor CI Matrix](contributor-ci-matrix.md#ci-jobs-and-blocking-policy) for job scope, triggers, local commands and evidence.

@@ -58,8 +58,8 @@ the optional pytest comparison with the shared Silero implementation.
 
 The client [ModeHotkeys](../../apps/harmonyos/entry/src/main/ets/Hotkeys.ets)
 provides the three fixed mode combinations, system-conflict reporting and
-callback cleanup. It does not start a voice session or register at app launch;
-the owning client must supply the action and unregister on exit. See the
+callback cleanup. The client registers them after the recording overlay is
+ready and unregisters them on exit. See the
 [usage and local checks](../../apps/harmonyos/README.md#mode-shortcuts).
 
 ## HarmonyOS microphone permission
@@ -78,3 +78,10 @@ UI state and the eventual session consumer; no audio leaves the process here.
 See the [lifecycle contract and local checks](../../apps/harmonyos/README.md#foreground-pcm-capture).
 EntryAbility owns an audioRecording continuous task for background capture. Stop,
 interruption and shutdown release both the capturer and the task.
+
+HarmonyOS sends ordered 16 kHz mono PCM16 over the existing `/v1/listen`
+socket. Capture can begin before `ready`; up to five seconds of copied PCM
+wait in the bounded send queue. Normal Stop drains the queue before sending
+`stop`. Cancellation invalidates pending sends and insertions. Eight seconds
+without speech ends capture. A successful final is inserted once or added
+to the confirmation draft.

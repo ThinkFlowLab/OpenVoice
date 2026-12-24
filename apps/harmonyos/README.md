@@ -1,7 +1,9 @@
 # OpenVoice for HarmonyOS PC
 
-This Stage application provides a system tray and one ArkUI window on a 2in1 PC. It does not require
-a Host or models. Microphone access is requested only from the configuration window.
+OpenVoice runs local Transcribe, Translate and Agent workflows on a HarmonyOS
+2in1 PC. ArkUI owns the tray, configuration and result windows. The signed HAP
+carries the Python Host and CPU inference runtime. Provision model weights
+separately in application storage.
 
 On Windows with DevEco Studio and SDK 26.0.1, prepare the local profile
 in this directory before opening the project:
@@ -14,7 +16,8 @@ if (-not (Test-Path -LiteralPath build-profile.json5)) {
 
 Open this directory in Studio and configure the default debug signature
 under Project Structure > Signing Configs. Keep the local profile private.
-Set DEVECO_HOME to the Studio installation directory and run:
+Set DEVECO_HOME to the Studio installation directory. Prepare the
+[CPU runtime](#initial-cpu-runtime-inputs) before building the app:
 
 ```powershell
 powershell -NoProfile -File .\scripts\build.ps1 -DevEcoHome $env:DEVECO_HOME
@@ -58,9 +61,8 @@ Set `OHOS_NATIVE_INCLUDE` to the SDK's `native/sysroot/usr/include` directory.
 The harness includes the production C++ file and simulates only N-API/InputKit;
 it verifies cleanup and replacement across two environments, not device behavior.
 
-The application window does not yet call these interfaces. Calling them requires
-a subsequent client integration; there are no test controls or clipboard writes
-in this shell. API acceptance alone does not confirm a paste in another app.
+Settings shows authorization status and offers a manual authorization control.
+A successful API call alone does not confirm a paste in another application.
 
 ## System tray and window lifecycle
 
@@ -96,9 +98,8 @@ conflict messages; `unregister()` cancels pending setup and removes owned
 callbacks, returning any cleanup errors for the caller to report and retry.
 Wait for pending registration to settle before registering again.
 
-The shell does not register these shortcuts yet. Session integration will supply
-the mode callback and call `unregister()` on exit; no keys are intercepted until
-`register()` is called. No additional permissions are required.
+The app registers shortcuts after its non-activating overlay is ready, reports
+conflicts in Settings and unregisters on exit. Only one mode can record at a time.
 
 Run the simulated-platform checks with the Studio-supplied Node and compiler
 (PowerShell, from this directory):
@@ -122,10 +123,10 @@ and the code attempts to restore the Preferences cache. This rollback is
 best-effort and does not guarantee that the disk value, cache and `AppStorage`
 remain synchronized.
 
-Translate Session integration is not yet connected in this shell: changing the
-target language does not trigger audio capture, Host startup, or translation
-requests. Once Translate Session integration lands, saved changes will apply to
-the next translation session without affecting an in-progress session.
+A translation session takes the saved target when it starts. Changing the
+setting applies to the next session. Open Translate Window to review source and
+translation pairs or edit and retranslate the source in the original target
+language. Retranslation updates the record without inserting it again.
 
 For simulated ArkData/AppStorage preference checks, run from this directory:
 
@@ -141,9 +142,9 @@ platform window lifecycle or replace device verification.
 ## Desktop navigation
 
 The configuration window opens on Settings and includes Vocabulary, History,
-Notes & Tools and Model tabs. Disabled mode buttons and tab descriptions show
-which features are pending. Tray Settings opens the Settings tab. Left-clicking
-the tray icon restores the last selected tab.
+Notes & Tools and Model tabs. Vocabulary, History, and Notes & Tools show
+placeholders. Tray Settings opens Settings, the Host item opens Model, and
+left-click restores the last selected tab.
 
 ## Initial CPU runtime inputs
 
@@ -159,13 +160,36 @@ with Python 3.12 or newer:
 python scripts/runtime_inputs.py --inputs <archive-directory> --wheels <wheel-directory>
 ```
 
-Verification reads local files and fails on the first missing or mismatched
-SHA-256. It does not download, extract or execute the inputs. Runtime building,
-HAP packaging, redistribution notices and model provisioning are separate steps;
-the application shell above does not yet use these dependencies.
+Verification fails on the first missing or mismatched SHA-256. For packaging,
+place the pinned archives and wheels in one external directory, using the
+filenames from the manifest. On Windows, from this directory:
 
-Run the offline checker tests with `python -m pytest -q scripts/test_runtime_inputs.py`
-from this directory (requires pytest).
+```powershell
+powershell -NoProfile -File .\scripts\build-runtime.ps1 -DevEcoHome $env:DEVECO_HOME -InputDirectory "<inputs>"
+powershell -NoProfile -File .\scripts\build.ps1 -DevEcoHome $env:DEVECO_HOME
+python scripts/prepare-runtime.py verify --hap entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+The verifier checks permissions, executable declarations, native libraries and
+the Python payload against the current source. Use the SDK's `hap-sign-tool.jar
+verify-app` separately to verify the signature. Keep generated runtime files
+and signing material local. The payload includes Python, llama.cpp and ONNX
+Runtime notices. See the [repository NOTICE](../../NOTICE) for Silero VAD.
+
+### Model provisioning and Host lifecycle
+
+Place these files in the app's private `filesDir` using your authorized device
+provisioning procedure:
+
+- `Qwen3-ASR-1.7B-Q8_0.gguf`
+- `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf`
+- `verified-Qwen3-4B-Instruct-2507-Q4_K_M.gguf`
+
+The Model page shows readiness, missing paths, Start / Retry, Stop and tails of
+`host.log` and `workers.log`. The app starts the Host automatically. A local
+`filesDir/host/config.json` can set `asr`, `encoder`, `llm` and `threads`.
+Relative model paths resolve beside the config file. Both CPU workers must
+pass the health check before a session starts. Quit ends the Host and workers.
 
 ## Clipboard text insertion
 
@@ -187,9 +211,11 @@ The previous contents are overwritten and are not restored; the inserted text
 remains on the clipboard. The module does not read or clear clipboard contents
 and does not request READ_PASTEBOARD. Its owner must disclose replacement to users.
 
-The shell does not invoke this module yet. Later client integration supplies
-permission controls, status display and the session cancellation predicate.
-No fixed-text controls or automatic paste are added to this shell.
+Transcribe and Translate use this module for direct and confirmed insertion.
+Enable Confirm before inserting in Settings to collect a draft. Confirm using
+the overlay, the same shortcut or the tray action while the destination editor
+has focus. Discard drops the draft. Agent displays responses in its own window
+and does not request paste access.
 
 Run the simulated-platform checks from this directory:
 
@@ -252,3 +278,28 @@ Run simulated AudioKit lifecycle checks from this directory:
 Device follow-up requires a carrier with microphone access: verify actual PCM
 format/volume, repeated start/stop, interruption and microphone release. Offline
 checks cannot establish device audio quality or OS interruption behavior.
+
+## Verify a deployed build
+
+Use the same signed identity and `hdc install -r` to retain app data. Confirm
+the installed version before testing. Launch `BootstrapAbility` using
+`hdc shell aa start -a BootstrapAbility -b dev.openvoice.pc`.
+
+- Check Model readiness and missing-file diagnostics, then run the local
+  `scripts/test-host.py --base-url <forwarded-loopback-url> --fixtures <external-fixtures>
+  --output <local-report>` check if device port forwarding is available. Keep
+  fixtures and any transcript-containing report outside Git.
+- In an editor, check both English and Chinese, first words, repeated capture,
+  Stop and Cancel, eight-second silence, and exact-once direct and draft insertion.
+- Check both tray restore paths and the three shortcuts. Verify the floating
+  window keeps the editor's focus. Open Translate and Agent windows twice
+  during active sessions and verify their contents survive closing and reopening.
+- Change the translation target between sessions, retranslate an existing pair,
+  and ask an Agent follow-up. Check that Agent answers and retranslation do not
+  paste. Quit during a session and check that capture and the Host stop.
+
+The simulated session and lifecycle tests use Studio's Node and TypeScript:
+
+```powershell
+& "$env:DEVECO_HOME\tools\node\node.exe" scripts/test-session.cjs $env:DEVECO_HOME
+```

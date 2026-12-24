@@ -1,5 +1,6 @@
+import { openTranslate } from './TranslateAbility';
 import { audioCapture } from '../AudioCapture';
-import { initializeDictation, requestDictation, setDictationStateListener, shutdownDictation } from '../DictateSession';
+import { VoiceMode, initializeDictation, requestDictation, setDictationStateListener, shutdownDictation } from '../DictateSession';
 import { ModeHotkeys } from '../Hotkeys';
 import { waitForOverlayWindow } from '../OverlayState';
 import { refreshTextInjectionAuthorization } from '../TextInsertion';
@@ -25,8 +26,12 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('translationNotice', initializeTargetLanguage(this.context));
     statusBarManager.on('statusBarIconClick', () => { void this.showConfiguration(); });
     statusBarManager.on('rightMenuClick', (event) => {
-      if (event.data?.['menuCode'] === 'transcribe') {
-        void this.toggleTranscribe();
+      const mode = event.data?.['menuCode'];
+      if (mode === 'transcribe' || mode === 'translate') {
+        void this.toggleMode(mode);
+      } else if (event.data?.['menuCode'] === 'translations') {
+        void openTranslate(this.context).catch((error: Error) =>
+          hilog.error(0, 'OpenVoice', 'Open Translate window failed: %{public}s', error.message));
       } else if (event.data?.['menuCode'] === 'settings') {
         AppStorage.setOrCreate('clientTab', SETTINGS_TAB_INDEX);
         void this.showConfiguration();
@@ -98,10 +103,15 @@ export default class EntryAbility extends UIAbility {
       if (this.destroyed) return;
       AppStorage.setOrCreate('recordingOverlayReady', true);
       trayState.refresh(this.context);
-      const shortcuts = await this.hotkeys.register(() => { void this.toggleTranscribe(); }, ['transcribe']);
+      const shortcuts = await this.hotkeys.register(mode => {
+        if (mode !== 'agent') void this.toggleMode(mode);
+      }, ['transcribe', 'translate']);
       if (this.destroyed) return;
       AppStorage.setOrCreate('hotkeyStatus', shortcuts.join(' ? '));
-      AppStorage.setOrCreate('transcribeShortcut', shortcuts.some(item => item.endsWith(' registered')) ? 'Alt+Space' : '');
+      AppStorage.setOrCreate('transcribeShortcut',
+        shortcuts.some(item => item.startsWith('transcribe') && item.endsWith(' registered')) ? 'Alt+Space' : '');
+      AppStorage.setOrCreate('translateShortcut',
+        shortcuts.some(item => item.startsWith('translate') && item.endsWith(' registered')) ? 'Alt+Shift+Space' : '');
       trayState.refresh(this.context);
     } catch (error) {
       if (!this.destroyed) {
@@ -111,10 +121,10 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
-  private async toggleTranscribe(): Promise<void> {
+  private async toggleMode(mode: VoiceMode): Promise<void> {
     if (this.destroyed) return;
     try {
-      await requestDictation(this.context);
+      await requestDictation(this.context, mode);
     } catch (error) {
       hilog.error(0, 'OpenVoice', 'Voice action failed: %{public}s', (error as Error).message);
     }

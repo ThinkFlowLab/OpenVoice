@@ -1,4 +1,5 @@
-import { cancelDictation, requestDictation } from '../DictateSession';
+import { openTranslate } from '../entryability/TranslateAbility';
+import { VoiceMode, cancelDictation, requestDictation } from '../DictateSession';
 import { requestTextInjectionAuthorization } from '../TextInsertion';
 import { HostRuntimePanel } from '../HostRuntimePanel';
 import { common } from '@kit.AbilityKit';
@@ -61,10 +62,10 @@ struct Index {
     }
   }
 
-  private async startMode(): Promise<void> {
+  private async startMode(mode: VoiceMode): Promise<void> {
     try {
       if (this.phase !== 'recording' && this.phase !== 'connecting') await this.context().hideAbility();
-      await requestDictation(this.context());
+      await requestDictation(this.context(), mode);
     } catch (error) {
       this.clientNotice = (error as Error).message;
     }
@@ -77,6 +78,12 @@ struct Index {
     } catch (error) {
       this.clientNotice = (error as Error).message;
     }
+  }
+
+  @Builder private modeButton(mode: VoiceMode, label: string) {
+    Button(this.phase === 'recording' && this.voiceMode === mode ? 'Stop ' + label : label)
+      .enabled(this.phase !== 'finishing' && (this.phase !== 'recording' || this.voiceMode === mode))
+      .onClick(() => { void this.startMode(mode); })
   }
 
   @Builder private unavailable(title: string, detail: string) {
@@ -113,9 +120,12 @@ struct Index {
         .selected($$this.selectedIndex)
         .value($$this.selectedLabel)
         .onSelect((index: number) => { this.selectLanguage(index); })
-      Text('Saved for the next translation session. Live translation is not connected in this release yet.')
+      Text('Saved for the next translation session.')
         .fontSize(12)
         .fontColor('#667085')
+      Button('Translate Window').onClick(() => {
+        void openTranslate(this.context()).catch((error: Error) => { this.clientNotice = error.message; });
+      })
       if (this.notice.length > 0) {
         Text(this.notice)
           .fontSize(13)
@@ -162,10 +172,8 @@ struct Index {
       }.width('100%').padding({ left: 24, right: 24, top: 20 })
 
       Row({ space: 12 }) {
-        Button(this.phase === 'recording' && this.voiceMode === 'transcribe' ? 'Stop Transcribe' : 'Transcribe')
-          .enabled(this.phase !== 'finishing')
-          .onClick(() => { void this.startMode(); })
-        Button('Translate').enabled(false)
+        this.modeButton('transcribe', 'Transcribe')
+        this.modeButton('translate', 'Translate')
         Button('Agent').enabled(false)
         if (this.phase === 'recording' || this.phase === 'connecting' || this.phase === 'finishing') {
           Button('Cancel').onClick(() => { void cancelDictation(); })

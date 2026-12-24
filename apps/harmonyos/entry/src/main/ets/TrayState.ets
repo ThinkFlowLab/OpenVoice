@@ -15,9 +15,15 @@ export function trayMenus(): statusBarManager.StatusBarGroupMenu[] {
   const menus: statusBarManager.StatusBarGroupMenu[] = [[{ title: 'Settings', menuCode: 'settings', menuAction: settings }]];
   if (AppStorage.get<boolean>('recordingOverlayReady')) {
     const phase = AppStorage.get<string>('dictationState');
-    const title = phase === 'recording' ? 'Stop Transcribe' : 'Transcribe';
-    const shortcut = AppStorage.get<string>('transcribeShortcut') ?? '';
-    menus.unshift([{ title: shortcut ? title + ' ? ' + shortcut : title, menuCode: 'transcribe', menuAction: recording }]);
+    const mode = AppStorage.get<string>('voiceMode');
+    const actionTitle = (key: string, name: string): string => {
+      const shortcut = AppStorage.get<string>(key + 'Shortcut');
+      const prefix = phase === 'recording' && mode === key ? 'Stop ' : '';
+      return prefix + name + (shortcut ? ' ? ' + shortcut : '');
+    };
+    menus.unshift([{ title: actionTitle('transcribe', 'Transcribe'), menuCode: 'transcribe', menuAction: recording },
+      { title: actionTitle('translate', 'Translate'), menuCode: 'translate', menuAction: recording },
+      { title: 'Translate Window', menuCode: 'translations', menuAction: recording }]);
   }
   return menus;
 }

@@ -94,6 +94,7 @@ test('restoring the configuration refreshes changed access without a foreground 
     '../AudioCapture': { audioCapture: { async shutdown() {} } },
     '../OverlayState': {},
     '../TextInsertion': { refreshTextInjectionAuthorization() {} },
+    './TranslateAbility': { openTranslate() {} },
     '../HostRuntime': { hostRuntime: { initialize() {}, shutdown() {} } },
     '@kit.AbilityKit': { UIAbility: class {} },
     '@kit.DeskTopExtensionKit': {},

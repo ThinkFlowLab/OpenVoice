@@ -10,7 +10,14 @@ import { clearOverlayFeedback, hasOverlayFeedback, hideOverlayWindow, refreshOve
 import { hasTextInjectionAuthorization, insertTextToCurrentField, requestTextInjectionAuthorization } from './TextInsertion';
 import { hostRuntime } from './HostRuntime';
 
-export type VoiceMode = 'transcribe';
+export type VoiceMode = 'transcribe' | 'translate';
+
+export interface Translation {
+  id: string;
+  source: string;
+  text: string;
+  language: string;
+}
 
 interface ListenResult {
   raw?: string;
@@ -44,6 +51,8 @@ interface ListenOptions {
   mode: string;
   language: string;
   speed: string;
+  output_language?: string;
+  clean_up?: boolean;
 }
 
 interface ListenVad {
@@ -168,6 +177,7 @@ export async function shutdownDictation(): Promise<void> {
 export function initializeDictation(): void {
   exiting = false;
   AppStorage.setOrCreate('voiceMode', 'transcribe');
+  AppStorage.setOrCreate<Translation[]>('translations', []);
   AppStorage.setOrCreate('dictationState', 'idle');
   AppStorage.setOrCreate('dictationError', '');
   AppStorage.setOrCreate('dictationPartial', '');
@@ -235,6 +245,7 @@ class ListenSession {
   private readonly trace: string[] = [];
 
   readonly mode: VoiceMode;
+  private readonly language: string = AppStorage.get<string>('targetLanguage') ?? 'en';
 
   constructor(context: common.UIAbilityContext, mode: VoiceMode) {
     this.context = context;
@@ -268,6 +279,12 @@ class ListenSession {
           options: { mode: 'polish', language: 'auto', speed: 'accurate' },
           vad: { model: 'silero', end_silence_ms: 512, partials: true }
         };
+        if (this.mode === 'translate') {
+          start.options.mode = 'translate';
+          start.options.output_language = this.language;
+          this.log('translate output_language=' + this.language);
+          start.options.clean_up = true;
+        }
         void this.socket.send(JSON.stringify(start)).then((sent: boolean) => {
           if (!sent) { void this.fail(new Error('Unable to initialize local Host session')); }
         }).catch((error: Error) => { void this.fail(error); });
@@ -421,8 +438,21 @@ class ListenSession {
         this.requests.add(result.request_id);
         this.utterances.add(event.utterance);
         const text = result.text.trim();
-        if (currentPreview && (!text)) {
+        const translationFailed = this.mode === 'translate' && (result.warnings?.includes('translate_failed') || !text);
+        if (currentPreview && (translationFailed || !text)) {
           AppStorage.set('dictationPartial', '');
+        }
+        if (this.mode === 'translate') {
+          const source = result.raw?.trim() ?? '';
+          if (source) {
+            const rows = AppStorage.get<Translation[]>('translations') ?? [];
+            const row: Translation = { id: result.request_id, source, text: translationFailed ? '' : text, language: this.language };
+            AppStorage.set('translations', rows.concat(row).slice(-200));
+          }
+          if (translationFailed) {
+            if (source) { await showOverlayFeedback('error', 'Translation failed. Nothing pasted: ' + source); }
+            break;
+          }
         }
         if (text.length === 0) { break; }
         const previous = AppStorage.get<string>('dictationTranscript') ?? '';

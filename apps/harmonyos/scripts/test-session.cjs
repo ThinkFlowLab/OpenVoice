@@ -189,6 +189,40 @@ function runtimeHarness() {
     await h.api.cancelDictation();
     console.log('PASS preview continuity, overlapping segments, feedback expiry and dropped speech');
   }
+  {
+    const h = harness({ authorized: false });
+    const start = h.api.requestDictation({}, 'translate');
+    await flush(); h.authorize(); await start; await flush();
+    const s = h.sockets[0];
+    assert.deepEqual(JSON.parse(s.sent[0]).options, { mode: 'translate', language: 'auto',
+      speed: 'accurate', output_language: 'en', clean_up: true });
+    await h.api.requestDictation({});
+    assert.equal(h.values.get('dictationState'), 'recording');
+    h.values.set('targetLanguage', 'zh');
+    for (const [id, raw, text] of [[1,'你好','Hello'],[1,'你好','Hello'],[2,'失败','失败'],[3,'再见','Bye']]) {
+      const f = final(id, text);
+      f.result.raw = raw;
+      f.result.warnings = id === 2 ? ['translate_failed'] : [];
+      s.event(f);
+    }
+    await flush();
+    await h.api.cancelDictation();
+    s.event(final(4,'late'));
+    await flush();
+    assert.deepEqual(h.pasted, ['Hello','Bye']);
+    assert.equal(h.values.get('translations')[1].text, '');
+    assert.equal(h.values.get('translations')[0].language, 'en');
+    await h.api.requestDictation({}, 'translate'); await flush();
+    assert.equal(JSON.parse(h.sockets[1].sent[0]).options.output_language, 'zh');
+    await h.api.cancelDictation();
+    const restored = harness();
+    restored.values.set('targetLanguage', 'zh');
+    await restored.api.requestDictation({}, 'translate'); await flush();
+    assert.equal(JSON.parse(restored.sockets[0].sent[0]).options.output_language, 'zh');
+    await restored.api.cancelDictation();
+    console.log('PASS translation language snapshot, next session and first session with restored setting');
+    console.log('PASS translation authorization, exclusivity, warnings, dedup and cancellation');
+  }
   const runtime = runtimeHarness();
   runtime.initialize(); await flush(); await flush();
   assert.equal(runtime.values.get('hostState'), 'loading', 'a PID does not establish readiness');

@@ -46,7 +46,8 @@ the literal `OPENVOICE_HOST=127.0.0.1` is accepted, even with a token.
   By default it reports no modes, listening unavailable and zero audio
   seconds. Access checks and an empty WebSocket lifecycle still work.
 - Setting `OPENVOICE_EXPERIMENTAL_ASR_PORT` to a nonzero TCP port enables
-  only `transcribe`, `pcm_s16le`, VAD `silero`, `level` and `off`, and a three-second limit.
+  only `transcribe`, the audio formats (`wav`, `pcm_s16le`, and `m4a`, `webm`
+  and `mp3` through ffmpeg), VAD `silero`, `level` and `off`, and a three-second limit.
   Availability describes configuration. Worker outages surface at recognition.
   Use a trusted disposable stub. The host cannot verify the identity of a
   process listening on a local port.
@@ -628,12 +629,23 @@ so the sections below apply: `transcribe`, plus `polish`, `translate` and
 there. The response is a `DictateResult`. Without a chat stub, an omitted
 mode (polish) fails with `400 unsupported_option`.
 
-- Audio must be RIFF WAVE, PCM16, 16 kHz, mono (other chunks are skipped).
-  There is no ffmpeg: anything else gets `415 bad_audio`. All-zero audio
+- A RIFF WAVE file in PCM16, 16 kHz, mono is read as it is (other chunks
+  are skipped). As in Python, anything else (m4a, webm, mp3, another WAV)
+  goes through the `ffmpeg` on the host's `PATH`, with Python's command:
+  only pipe input is permitted, the first audio stream is taken and the
+  output stops a second past the limit. A file ffmpeg cannot read gets `415
+  bad_audio`, and so does one that takes it longer than the audio limit (30 s
+  when the limit is shorter), or an m4a whose index is at its end, since a
+  pipe cannot seek. Unlike Python, which answers `500`, a host without
+  ffmpeg answers `415` too. ffmpeg is stopped when its time is up or the
+  client leaves. All-zero audio
   gives `200` with empty `raw` and `text`, without a worker call.
 - PCM over `max_audio_seconds` (600 s, 19,200,000 bytes, by default) gets `413
   audio_too_long`. So does a body over the audio plus 1 MiB for options and
   framing, refused from `Content-Length` before reading, or as it arrives.
+  Unlike Python, that holds for a file ffmpeg would shorten too: a 48 kHz
+  stereo WAV is six times the size of its 16 kHz mono PCM, so it is refused
+  past a sixth of the limit.
 - Malformed multipart, a repeated `audio` or `options` part, missing audio,
   or options that are not a JSON object get `400 bad_request`. Unknown
   parts are ignored. The body must arrive within 60 seconds, else `408
@@ -642,6 +654,12 @@ mode (polish) fails with `400 unsupported_option`.
 - ASR HTTP 503, disconnects, incomplete bodies and timeouts give `503
   backend_unavailable`. Other ASR failures give `502 asr_failed`. Both are
   retryable.
+- As in Python, a result is kept for 10 minutes under the `request_id` the
+  client sent, for at most 1,000 ids (the oldest goes first). A retry with
+  that id gets the kept result without a second recognition, whatever audio
+  and options it carries, and a request that arrives while the first is at
+  work waits for it. A failure is not kept. Unlike Python, a request without
+  an id is not kept: the id this host makes up for it cannot come again.
 - Four requests can run at once, separately from listening sessions. A
   fifth gets `429 rate_limited` with `Retry-After: 1`. Other methods get
   `405`. Access checks are the same as for every route.
@@ -657,10 +675,9 @@ with `response_format=text`.
 - The text is what `/v1/dictate` gives in polish mode with default options;
   a `model` of `transcribe` gives the plain transcript. Without a chat stub
   any other `model` gets `400 unsupported_option`, as dictate's omitted mode.
-- Audio, limits, slots and errors are dictate's: WAV PCM16 16 kHz mono only
-  (there is no ffmpeg, so a compressed recording gets `415 bad_audio`), `413`
-  over `max_audio_seconds`, one of the four request slots, and `502` or `503`
-  when recognition fails. As in Python, an empty file is silence (`200` with
+- Audio, limits, slots and errors are dictate's: the plain WAV or anything
+  ffmpeg reads, `413` over `max_audio_seconds`, one of the four request
+  slots, and `502` or `503` when recognition fails. As in Python, an empty file is silence (`200` with
   empty text), a second `file` or more than eight other fields is `400
   bad_request`, the last of a repeated field counts and other OpenAI fields
   are ignored.
@@ -692,12 +709,14 @@ and `host/jobs/__init__.py`, with the same routes, statuses and errors
   recording. Capabilities report `jobs: {enabled, modes, max_seconds}`, or
   `{enabled: false}`; `modes` lists `transcribe`, then `polish` and
   `translate` when configured.
-- **Submitting:** `POST /v1/jobs` takes the same multipart form and WAV as
+- **Submitting:** `POST /v1/jobs` takes the same multipart form and audio as
   dictate, up to the job limit, within 600 seconds. Options are parsed as
   for dictate; a mode other than transcribe, polish or translate gets `400
   unsupported_option`, and empty audio `400 bad_audio`. One upload runs at
-  a time (else `429`): the body is held in memory once, as in Python. The
-  answer is `202` with the job, after the folder is written.
+  a time (else `429`): the body is held in memory once, as in Python.
+  Reading and decoding it takes one of dictate's four request slots, as
+  Python's `slot()` (else `429`), so no fifth ffmpeg starts. The answer is
+  `202` with the job, after the folder is written.
 - **Storage:** `OPENVOICE_DATA_DIR/jobs/<32 hex>/` (0700) holds `audio.pcm`
   and `job.json` (0600), in Python's layout: `id`, `status`, `created`,
   the options as sent, `bounds` in samples, `pieces` (`raw` and `text`) and
@@ -758,6 +777,67 @@ Unlike Python: a
 `"python"` command is run as written (the app writes an absolute path);
 and a busy
 host refuses `?stream=1` with 429 before the stream starts.
+
+## Talking with the Agent (Labs)
+
+`"talk": true` in the `start` of a respond-mode `/v1/listen` session: the
+answers are spoken, and the user can talk over them
+([full-duplex](../../docs/subsystems/full-duplex.md), and "Talking" in the
+[reference](../../docs/reference.md)). The Python host does not have it; the
+turn rules come from a Python prototype that was never part of this
+repository.
+
+- On with `OPENVOICE_LABS=1` and `OPENVOICE_TTS_URL` (`_MODEL`, `_KEY`), in
+  either start-up form; capabilities then show `listen.talk: true`.
+  Otherwise `talk: true` gets `speak_off`. With `vad`, `speakers` or another
+  mode it is `bad_request`.
+- `src/talk.rs` holds the rules that need no model: what counts as a
+  listener's "yeah", when a sentence sounds unfinished, how an answer is
+  cut into pieces for the voice, figures in words, an action's question,
+  and what the user heard of an answer that was cut off. They come from
+  that prototype: `tests/fixtures/talk_prototype.py` holds its functions as
+  they were, and `tests/fixtures/talk_parity.py` runs them on 241 cases and
+  writes `talk-parity.json`, which the tests check. Rerun it after changing
+  the cases (`PYTHONPATH=. python3.12 host/macos-rust/tests/fixtures/talk_parity.py`,
+  with numpy).
+- `src/listen/converse.rs` is the session: the socket, the turns,
+  interruptions, the wait before an action and the history. Each answer,
+  its voice and each look at what was said over the voice is a task of its
+  own; they share one state that no task holds across a wait, and the tasks
+  end with the session. Recognition and the answer run through the same
+  `process` as other sessions.
+- `src/listen/converse/engine.rs` is the models, behind three calls: what
+  was said, the answer to a turn, and the voice for a piece of it. Today it
+  is a pipeline of three servers; a model that hears and speaks by itself
+  would be a second kind there, with the session unchanged.
+- Everything for the client goes through one queue with a limit. At most
+  5 s of voice waits for the socket: the voice, which is made faster than
+  it plays, then waits, and the host stops reading the speech server. A
+  client 1,024 messages behind is dropped. At most 32 pieces of an answer
+  wait for the voice; the text model then waits. `stop` drops what still
+  waits.
+- `respond` is told the answer is spoken (`Ask::spoken`): the prompt asks
+  for one or two plain sentences, the conversation is given as messages
+  with its tool calls, and before each tool call it sends `hold` and waits
+  until the host is sure the user has finished. `hold`, `trace` and
+  `tool_done` exist only for spoken answers.
+- With `--app` and warm-up on, a talk sends the text model its
+  instructions when it opens and keeps the speech and text models warm
+  every 5 s while nobody speaks.
+
+`tests/listen/talk.rs` runs the host against stub speech, text, voice and
+MCP servers: an answer spoken clause by clause, a "yeah" and an
+interruption over the voice, an answer taken back, a tool that must wait for
+the end of the request, a spoken yes, no and something else to an action,
+the warm-up (and a slow one, which is not asked again while it runs), a
+cough, two tools in a row that end while the user is still speaking, a reset
+while an answer is written, a voice without a sound, and a client that stops
+reading while eleven minutes of voice are offered. Not covered: live partials in a talk, a failing voice
+server, and timing.
+
+Not ported from the prototype: the tone of voice, computer use beside the
+conversation with spoken progress, and "Ah, yes" as a yes (`yes_or_no` is
+Python's, shared with every session).
 
 ## Notes (`OPENVOICE_NOTES`, #318)
 
@@ -862,10 +942,9 @@ use a test labeller (`OPENVOICE_EXPERIMENTAL_SPEAKERS=fake`).
 ## Remaining gaps
 
 Chinese names a dictionary lacks and PDF layout as Python finds them (see
-Notes), speech output (`/v1/speak`), the `instructions`
+Notes), speech output as a file (`/v1/speak`), the `instructions`
 and `stutter` options, options Python accepts in every mode (`style`,
-`clean_up`), dictate streaming (`?stream=1`), result caching by
-`request_id`, compressed audio and browser CORS support. Jobs persist only
+`clean_up`), dictate streaming (`?stream=1`) and browser CORS support. Jobs persist only
 their own folder. Unsupported requests have no success stubs. Passing these
 focused checks and the [shared black-box suite](../../tests/contract/README.md)
 establishes neither parity nor architecture acceptance.

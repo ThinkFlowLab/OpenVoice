@@ -7,7 +7,7 @@ use super::*;
 const SLOW: Duration = Duration::from_secs(30);
 
 /// A multipart form: the `file`, then text fields.
-fn form(file: Option<&[u8]>, fields: &[(&str, &str)]) -> Vec<u8> {
+pub(super) fn form(file: Option<&[u8]>, fields: &[(&str, &str)]) -> Vec<u8> {
     let mut body = Vec::new();
     if let Some(file) = file {
         body.extend(format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n").bytes());
@@ -54,7 +54,7 @@ fn send(addr: SocketAddr, method: &str, body: &[u8]) -> (u16, String, String) {
     )
 }
 
-fn post(addr: SocketAddr, body: &[u8]) -> (u16, Value) {
+pub(super) fn post(addr: SocketAddr, body: &[u8]) -> (u16, Value) {
     let (status, _, body) = send(addr, "POST", body);
     (status, serde_json::from_str(&body).unwrap())
 }
@@ -194,8 +194,8 @@ fn utterances(count: usize) -> Vec<u8> {
 }
 
 /// The next speech request, however long the cutting took: its connection
-/// and the length of its PCM.
-fn piece(stub: &TcpListener) -> (TcpStream, usize) {
+/// and the PCM it carries.
+fn piece(stub: &TcpListener) -> (TcpStream, Vec<u8>) {
     let end = Instant::now() + SLOW;
     let stream = loop {
         match stub.accept() {
@@ -210,8 +210,8 @@ fn piece(stub: &TcpListener) -> (TcpStream, usize) {
     deadlines(&stream);
     let (stream, body) = read_request(stream, "POST", "/v1/audio/transcriptions", 2 << 20);
     let wav = body.windows(4).position(|w| w == b"RIFF").unwrap();
-    let size = u32::from_le_bytes(body[wav + 40..wav + 44].try_into().unwrap());
-    (stream, size as usize)
+    let size = u32::from_le_bytes(body[wav + 40..wav + 44].try_into().unwrap()) as usize;
+    (stream, body[wav + 44..wav + 44 + size].to_vec())
 }
 
 fn long(seconds: &str) -> Polish {
@@ -226,9 +226,17 @@ const PIECES: [usize; 3] = [184_832, 353_280, 518_656];
 /// The three speech requests of `utterances(3)`, in the recording's order.
 fn three(stub: &TcpListener) -> Vec<TcpStream> {
     let mut pending: Vec<_> = (0..3).map(|_| piece(stub)).collect();
-    pending.sort_by_key(|(_, size)| *size);
-    let sizes: Vec<_> = pending.iter().map(|(_, size)| *size).collect();
+    pending.sort_by_key(|(_, pcm)| pcm.len());
+    let sizes: Vec<_> = pending.iter().map(|(_, pcm)| pcm.len()).collect();
     assert_eq!(sizes, PIECES, "nothing is dropped: they sum to the upload");
+    let reconstructed: Vec<_> = pending
+        .iter()
+        .flat_map(|(_, pcm)| pcm.iter().copied())
+        .collect();
+    assert!(
+        reconstructed == utterances(3),
+        "recognition must receive every sample in order"
+    );
     pending.into_iter().map(|(stream, _)| stream).collect()
 }
 
@@ -302,8 +310,8 @@ fn a_long_plain_transcript_is_not_cut() {
         polish.host.addr,
         form(Some(&wav(&pcm, 1)), &[("model", "transcribe")]),
     );
-    let (stream, size) = piece(&polish.host.stub);
-    assert_eq!(size, pcm.len());
+    let (stream, received) = piece(&polish.host.stub);
+    assert!(received == pcm);
     heard(stream, "um all of it");
     assert_eq!(
         client.join().unwrap(),

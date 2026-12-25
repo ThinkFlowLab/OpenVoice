@@ -214,7 +214,13 @@ struct ModelsView: View {
         }
         if let service, saved == nil { progress(of: service) }
         if cloudEditors.contains(stage) {
-            StageEndpointEditor(stage: stage, saveDisabled: speechLocked) { _ = cloudEditors.remove(stage) }
+            // Speech lists two catalogs and browses them; the text model and translation rows narrow one list
+            // under their row as the model is typed.
+            if stage == .asr {
+                StageEndpointEditor(stage: stage, saveDisabled: speechLocked) { _ = cloudEditors.remove(stage) }
+            } else {
+                InlineEndpointEditor(stage: stage) { _ = cloudEditors.remove(stage) }
+            }
         }
     }
 

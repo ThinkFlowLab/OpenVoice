@@ -217,7 +217,11 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   runs. Text and Translation: the
   built-in Qwen3 4B or a model Ollama or LM Studio serves on this Mac
   (`LocalServers.swift`). Every stage can also go to another server,
-  after the user agrees to what it sends. Below: every downloaded model,
+  after the user agrees to what it sends. Text and Translation name
+  theirs under their row: the server's base URL, an API key if it needs
+  one, and the model, picked from the list the server gives or typed.
+  Speech names its own under its row, with a list to browse.
+  Below: every downloaded model,
   chosen or not, with its size and Remove, and whether each of the
   host's models answers.
 - **Settings**: the four hotkeys (or **Use hotkeys** off, to start modes

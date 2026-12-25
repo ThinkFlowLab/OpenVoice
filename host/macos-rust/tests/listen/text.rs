@@ -147,6 +147,40 @@ fn translate_failure_is_mt_failed_and_ids_are_made_when_missing() {
 }
 
 #[test]
+fn translation_context_lookup_retries_then_caches() {
+    let source = r#"{"text":"Bonjour","output_language":"en"}"#;
+    for failure in [None, Some("{invalid"), Some("{}")] {
+        let t = Text::launch();
+        for (index, budget) in [78, 32, 32].into_iter().enumerate() {
+            let client = post(&t.host, "/v1/translate", source);
+            if index == 0 {
+                let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
+                if let Some(body) = failure {
+                    reply(stream, 200, body);
+                } else {
+                    drop(stream);
+                }
+            } else if index == 1 {
+                let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
+                reply(
+                    stream,
+                    200,
+                    r#"{"data":[{"id":"experimental-mt-stub","max_model_len":32}]}"#,
+                );
+            }
+            let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
+            let sent: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(sent["max_tokens"], budget);
+            reply(stream, 200, &completion("Hello.", "stop"));
+            let (status, result) = client.join().unwrap();
+            assert_eq!(status, 200);
+            assert_eq!(result["text"], "Hello.");
+            t.idle();
+        }
+    }
+}
+
+#[test]
 fn invalid_typed_requests_never_reach_a_model() {
     let t = Text::launch();
     let long = "a".repeat(8001);

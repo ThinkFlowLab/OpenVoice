@@ -121,6 +121,27 @@ def test_cancel_stops_the_model_request_and_keeps_the_text_so_far(host):
     assert not (host / "jobs" / jid).exists()
 
 
+def test_a_delete_that_cannot_remove_the_folder_answers_500_and_can_be_repeated(host):
+    jobs = Jobs(host / "jobs")
+    job = jobs.create(speech(5), dict(mode="transcribe"))
+    jobs.end(job, "failed")  # a failed job keeps its audio, and start-up doesn't resume one
+    jid, folder = job["id"], host / "jobs" / job["id"]
+    with TestClient(create_app(recognizer([])), base_url="http://127.0.0.1") as c:
+        folder.chmod(0o500)  # read-only: nothing inside can be removed
+        try:
+            r = c.delete(f"/v1/jobs/{jid}")
+            assert r.status_code == 500 and r.json()["error"]["code"] == "internal"
+            assert (folder / "audio.pcm").exists() and (folder / "job.json").exists()  # the truth, not a lie
+        finally:
+            folder.chmod(0o700)  # the permissions fixed, the same request now deletes
+        assert c.delete(f"/v1/jobs/{jid}").status_code == 204 and c.get(f"/v1/jobs/{jid}").status_code == 404
+    assert not folder.exists()
+
+
+def test_deleting_a_job_whose_folder_is_already_gone_is_a_success(host):
+    Jobs(host / "jobs").delete("0" * 32)  # nothing there: a repeated delete stays a success
+
+
 def test_jobs_are_off_unless_turned_on_and_turning_them_off_deletes_them(host, monkeypatch):
     Jobs(host / "jobs").create(speech(5), dict(mode="transcribe"))
     monkeypatch.delenv("OPENVOICE_JOBS")

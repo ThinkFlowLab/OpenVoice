@@ -36,7 +36,7 @@ fn folder(name: &str) -> PathBuf {
 
 /// The embedding server: each request's texts, answered with a vector per
 /// text (in reverse order, by `index`) while `up`; 500 otherwise.
-struct Embedder {
+pub(super) struct Embedder {
     url: String,
     seen: Arc<Mutex<Vec<Vec<String>>>>,
     up: Arc<Mutex<bool>>,
@@ -47,7 +47,7 @@ fn embedder() -> Embedder {
 }
 
 /// A bag of words in 32 dimensions, of what follows "Query: " in a query.
-fn words(text: &str) -> Vec<f64> {
+pub(super) fn words(text: &str) -> Vec<f64> {
     let text = text.rsplit_once("Query: ").map_or(text, |(_, q)| q);
     let mut v = vec![0.0; 32];
     for word in text
@@ -63,7 +63,7 @@ fn words(text: &str) -> Vec<f64> {
     v
 }
 
-fn embedder_with(vector: fn(&str) -> Vec<f64>) -> Embedder {
+pub(super) fn embedder_with(vector: fn(&str) -> Vec<f64>) -> Embedder {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -465,6 +465,16 @@ fn post(host: &Host, path: &str, body: &Value) -> Value {
 /// A host with notes, web lookups and a text model, once its two notes are
 /// indexed.
 fn agent(dir: &Path, settings: &Path, embed: &Embedder) -> (Host, Arc<Mutex<Vec<Value>>>) {
+    agent_with(dir, settings, embed, |_| {})
+}
+
+/// The same, with `more` set on the host's command.
+pub(super) fn agent_with(
+    dir: &Path,
+    settings: &Path,
+    embed: &Embedder,
+    more: impl FnOnce(&mut Command),
+) -> (Host, Arc<Mutex<Vec<Value>>>) {
     let (llm, bodies) = chat();
     let (data, settings_path, embed_url) =
         (dir.join("data"), settings.to_owned(), embed.url.clone());
@@ -478,12 +488,13 @@ fn agent(dir: &Path, settings: &Path, embed: &Embedder) -> (Host, Arc<Mutex<Vec<
             .env("OPENVOICE_NOTES", settings_path)
             .env("OPENVOICE_EMBED_URL", embed_url)
             .env("OPENVOICE_EMBED_MODEL", "fixture/embed");
+        more(command);
     });
     notes_when(&host, |n| n["indexing"] == "ready" && n["files"] == 2);
     (host, bodies)
 }
 
-fn two_notes(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+pub(super) fn two_notes(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let dir = folder(name);
     let notes = dir.join("notes");
     std::fs::create_dir(&notes).unwrap();

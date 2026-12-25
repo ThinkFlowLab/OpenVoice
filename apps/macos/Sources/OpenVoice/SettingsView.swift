@@ -29,8 +29,10 @@ struct SettingsView: View {
                     .disabled(!settings.useHotkeys)
                 HotkeyField(mode: .summarize, hotkey: $settings.summaryHotkey, others: settings.otherHotkeys(than: .summarize))
                     .disabled(!settings.useHotkeys)
-                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. Summary listens through pauses until you tap again, then pastes a summary of everything you said (see below). To change a hotkey, click it, then tap a modifier key on its own (as above) or press a shortcut such as ⌥Space, ⌃⇧D or F5; Esc cancels. A shortcut needs ⌘, ⌥ or ⌃ unless it is an F key, and the system no longer sends it to the app in front. No two can be the same.",
-                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。摘要会一直听到你再按一次（停顿不会打断），然后粘贴你所说全部内容的摘要（见下方）。要更改热键，点一下它，然后单独轻按一个修饰键（如上），或按下快捷键，例如 ⌥Space、⌃⇧D 或 F5；按 Esc 取消。快捷键需要包含 ⌘、⌥ 或 ⌃（F 键除外），系统不会再把它发给前台应用。热键不能相同。"))
+                FnGlobeNotice(hotkeys: [settings.transcribeHotkey, settings.translateHotkey,
+                                        settings.respondHotkey, settings.summaryHotkey])
+                Text(tr("Tap a key to start listening hands-free — no need to hold it. It keeps transcribing sentence by sentence as you pause between them, until you tap the same key again (or press Esc) to stop. Transcribe pastes what you said, cleaned up unless you turn that off below. Translate always translates it (see below) before pasting. Agent answers what you said instead, in the Agent window, without pasting. Summary listens through pauses until you tap again, then pastes a summary of everything you said (see below). To change a hotkey, click it, then tap a modifier key on its own (as above) — the Fn (Globe) key too — or press a shortcut such as ⌥Space, ⌃⇧D or F5; Esc cancels. A shortcut needs ⌘, ⌥ or ⌃ unless it is an F key, and the system no longer sends it to the app in front. No two can be the same.",
+                        "按一下即可开始免提聆听，不需要按住。只要你停顿换气，它就会自动把刚说的那句识别并粘贴，然后继续听下一句，直到再按一次同一个键（或按 Esc）才停止。转写会粘贴你说的话（默认先做口语清理，可在下方关闭）；翻译会先翻译（见下方目标语言）再粘贴；Agent 会回答你说的内容，显示在 Agent 窗口里，不粘贴。摘要会一直听到你再按一次（停顿不会打断），然后粘贴你所说全部内容的摘要（见下方）。要更改热键，点一下它，然后单独轻按一个修饰键（如上，Fn（地球键）也可以），或按下快捷键，例如 ⌥Space、⌃⇧D 或 F5；按 Esc 取消。快捷键需要包含 ⌘、⌥ 或 ⌃（F 键除外），系统不会再把它发给前台应用。热键不能相同。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -269,6 +271,32 @@ struct SettingsView: View {
         }
     }
 
+}
+
+/// Says what macOS does with the Fn/Globe key while a mode uses it as a
+/// hotkey (#278): unless "Press 🌐 key to" is Do Nothing, the system acts on
+/// the key too, and the hotkey can't hear it reliably. The setting is read
+/// again when Settings appears or the app becomes active, so a change there
+/// shows without reopening the window.
+private struct FnGlobeNotice: View {
+    let hotkeys: [HotkeyOption]
+    @State private var action = GlobeAction.system()
+
+    var body: some View {
+        Group {
+            if hotkeys.contains(.fn), action.conflicts {
+                HStack(alignment: .top) {
+                    Text(action.conflictText).font(.caption).foregroundStyle(.orange)
+                    Button(tr("Keyboard settings", "打开键盘设置")) { GlobeAction.openKeyboardSettings() }
+                        .font(.caption)
+                }
+            }
+        }
+        .onAppear { action = GlobeAction.system() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            action = GlobeAction.system()
+        }
+    }
 }
 
 /// A hotkey to change: click, then tap a modifier key on its own or press a shortcut. Esc cancels.

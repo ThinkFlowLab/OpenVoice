@@ -69,6 +69,26 @@ struct TalkTests {
         #expect(sent == played && voice.isEmpty)
     }
 
+    /// #391: run on a Mac with a 48 kHz voice input and 44.1 kHz speakers.
+    /// Opt in locally because starting the engine opens the microphone.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENVOICE_TEST_TALK_AUDIO"] == "1"))
+    @MainActor func talkStartsAndPlaysSilenceOnTheDefaultDevices() async throws {
+        let audio = TalkAudio()
+        defer { audio.stop() }
+        let received = OSAllocatedUnfairLock(initialState: false)
+        var played = 0.0
+        try audio.start(onChunk: { data in
+            if !data.isEmpty { received.withLock { $0 = true } }
+        }, onPlayed: { played = $0 }, onStopped: { Issue.record("Audio devices changed during the test") })
+        audio.play(Data(count: 9_600)) // 200 ms of silent 24 kHz PCM
+        for _ in 0..<100 {
+            if received.withLock({ $0 }) && played >= 199 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(received.withLock { $0 })
+        #expect(played >= 199)
+    }
+
     /// Ending is safe wherever starting got to.
     @Test @MainActor func audioThatNeverStartedCanBeStopped() {
         let audio = TalkAudio()

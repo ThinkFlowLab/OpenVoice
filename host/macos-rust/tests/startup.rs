@@ -391,6 +391,25 @@ fn app_mode_takes_cloud_stages_as_python_does() {
             .env("OPENVOICE_MT_URL", "http://192.168.0.9:8000"),
     );
     accepted(app_command().env("OPENVOICE_LLM_KEY", ""));
+    for stage in ["ASR", "ASR_FAST", "LLM", "MT"] {
+        accepted(
+            app_command()
+                .env("OPENVOICE_WARM_UP", "0")
+                .env(
+                    format!("OPENVOICE_{stage}_URL"),
+                    "https://fixture.example/api/",
+                )
+                .env(format!("OPENVOICE_{stage}_KEY"), "fixture-key"),
+        );
+    }
+    for address in ["127.0.0.1", "localhost", "[::1]"] {
+        accepted(
+            app_command()
+                .env("OPENVOICE_WARM_UP", "0")
+                .env("OPENVOICE_ASR_URL", format!("http://{address}:8100"))
+                .env("OPENVOICE_ASR_KEY", "fixture-key"),
+        );
+    }
 }
 
 #[test]
@@ -408,6 +427,20 @@ fn app_mode_refuses_keys_in_the_clear_without_echoing_them() {
             &format!("{url} must use https to send its API key off this device."),
         );
     }
+    rejected_with(
+        app_command()
+            .env("OPENVOICE_ASR_URL", "http://localhost.example.com:8100")
+            .env("OPENVOICE_ASR_KEY", "fixture-key"),
+        "OPENVOICE_ASR_URL must use https",
+    );
+    // Embedding settings are used when notes are enabled, with the same guard.
+    rejected_with(
+        app_command()
+            .env("OPENVOICE_NOTES", "unused-settings.json")
+            .env("OPENVOICE_EMBED_URL", "http://fixture.example:8106")
+            .env("OPENVOICE_EMBED_KEY", "fixture-key"),
+        "OPENVOICE_EMBED_URL must use https",
+    );
     // Translation on the text model's server takes its key, so it must
     // be https too.
     rejected_with(

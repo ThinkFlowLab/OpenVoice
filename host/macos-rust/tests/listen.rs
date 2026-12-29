@@ -65,7 +65,9 @@ impl Host {
             .env("OPENVOICE_MAX_AUDIO_SECONDS", "3")
             .env("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "3000")
             // --app warms its models; only the warm-up tests want that.
-            .env("OPENVOICE_WARM_UP", "0");
+            .env("OPENVOICE_WARM_UP", "0")
+            // No ffmpeg, wherever this runs, unless a test supplies one.
+            .env("PATH", "/var/empty");
         configure(&mut command, stub.local_addr().unwrap());
         let mut child = command
             .stdout(Stdio::piped())
@@ -583,6 +585,54 @@ fn long_press_splits_at_the_span_cap_with_a_contiguous_tail() {
 }
 
 #[test]
+fn push_to_talk_preserves_samples_across_frame_sizes() {
+    let host = Host::configured(|cmd, addr| {
+        cmd.env("OPENVOICE_MAX_AUDIO_SECONDS", "1")
+            .env("OPENVOICE_EXPERIMENTAL_ASR_PORT", addr.port().to_string());
+    });
+    let pcm: Vec<u8> = (1..=32_000u16).flat_map(u16::to_le_bytes).collect();
+    for size in [638, 3200, 64000] {
+        let mut ws = host.ready();
+        for frame in pcm.chunks(size) {
+            ws.send(Message::binary(frame.to_vec())).unwrap();
+        }
+        stop(&mut ws);
+        for (n, from, to) in [(1, 0, 992), (2, 992, 1984), (3, 1984, 2000)] {
+            assert_eq!(
+                event(&mut ws, "speech_start"),
+                json!({"type":"speech_start","utterance":n,"start_ms":from})
+            );
+            assert_eq!(
+                event(&mut ws, "speech_end"),
+                json!({"type":"speech_end","utterance":n,"start_ms":from,"end_ms":to})
+            );
+        }
+        for (n, part) in pcm.chunks(31_744).enumerate() {
+            let n = n + 1;
+            let text = format!("Part {n}.");
+            reply(
+                host.upload(part),
+                200,
+                &json!({"text":text,"language":"en"}).to_string(),
+            );
+            let transcript = event(&mut ws, "transcript");
+            assert_eq!(transcript["utterance"], n);
+            assert_eq!(transcript["raw"], text);
+            let final_event = event(&mut ws, "final");
+            assert_eq!(final_event["utterance"], n);
+            let result = &final_event["result"];
+            assert_eq!(result["raw"], text);
+            assert_eq!(result["text"], text);
+        }
+        done(&mut ws);
+        assert_eq!(
+            host.stub.accept().unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+    }
+}
+
+#[test]
 fn worker_errors_are_retryable_and_scoped_to_utterance() {
     let host = Host::launch(false, true);
     enum Reply {
@@ -662,8 +712,8 @@ fn configured_discovery_advertises_silero_level_and_off() {
     let host = Host::launch(false, true);
     assert_eq!(
         capabilities(&host),
-        json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["pcm_s16le"],
-        "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false,"speaker_model":null},"max_audio_seconds":3,"jobs":{"enabled":false},
+        json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["wav","pcm_s16le","m4a","webm","mp3"],
+        "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false,"speaker_model":null,"talk":false},"max_audio_seconds":3,"jobs":{"enabled":false},
         "speeds":["accurate"],"max_dictionary_terms":500,"languages":["auto","en","zh"],
         "tools":{"enabled":false,"mcp":[]},"notes":{"enabled":false}})
     );
@@ -1054,6 +1104,121 @@ fn polish_rejects_incomplete_or_unsafe_edits() {
 }
 
 #[test]
+fn mixed_language_polish_preserves_raw_on_http_and_listen() {
+    let p = Polish::launch();
+    let raw = "[咳嗽] 嗯，我们 350 元的 open voice API 预算够吗？";
+    let source = "嗯，我们 350 元的 open voice API 预算够吗？";
+    let dictionary = json!([{"term":"OpenVoice","aliases":["", "open voice"]}]);
+    let options = json!({"mode":"polish","request_id":"case","dictionary":dictionary,
+        "replacements":[{"say":"API","write":"API-v2"}]});
+    let good = "我们 350 元的 OpenVoice API 预算够吗？";
+    let mut case = 0;
+    for (status, body, expected) in [
+        (
+            200,
+            completion(good, "stop"),
+            Some("我们 350 元的 OpenVoice API-v2 预算够吗？"),
+        ),
+        (200, completion("够了，350 元就可以。", "stop"), None),
+        (
+            200,
+            completion("我们 351 元的 OpenVoice API 预算够吗？", "stop"),
+            None,
+        ),
+        (
+            200,
+            completion("我们 350 元的 OpenVoice API 预算够吗", "stop"),
+            None,
+        ),
+        (200, completion(good, "length"), None),
+        (200, completion(" \n", "stop"), None),
+        (
+            200,
+            r#"{"choices":[{"message":{"content":null}}]}"#.into(),
+            None,
+        ),
+        (
+            200,
+            r#"{"choices":[{"message":{"content":{}}}]}"#.into(),
+            None,
+        ),
+        (200, r#"{"choices":[]}"#.into(), None),
+        (503, "{}".into(), None),
+    ] {
+        for listen in [false, true] {
+            let (client, mut ws) = if listen {
+                let mut ws = p.host.connect("", &[]);
+                let mut value = start();
+                value["options"] = options.clone();
+                ready(&mut ws, value);
+                (None, Some(send_audio(ws, &[vec![3; 640]])))
+            } else {
+                let addr = p.host.addr;
+                // An id of its own: a result is kept under its id.
+                case += 1;
+                let mut options = options.clone();
+                options["request_id"] = json!(format!("case {case}"));
+                let body = dictate::form(
+                    Some(&dictate::wav(&[3; 640], 1)),
+                    Some(&options.to_string()),
+                );
+                (
+                    Some(std::thread::spawn(move || dictate::post(addr, &body))),
+                    None,
+                )
+            };
+            let (stream, upload) = request(&p.host.stub, "/v1/audio/transcriptions", 99_999);
+            let hint = b"name=\"prompt\"\r\n\r\nOpenVoice\r\n";
+            assert!(upload.windows(hint.len()).any(|part| part == hint));
+            reply(
+                stream,
+                200,
+                &json!({"text":format!("language Chinese<asr_text>{raw}")}).to_string(),
+            );
+            if let Some(ws) = ws.as_mut() {
+                let transcript = event(ws, "transcript");
+                assert_eq!(transcript["utterance"], 1);
+                assert_eq!(transcript["raw"], raw);
+                assert_eq!(transcript["language"], "zh");
+            }
+            let (stream, sent) = request(&p.chat, "/v1/chat/completions", 1 << 20);
+            let sent: Value = serde_json::from_slice(&sent).unwrap();
+            let envelope: Value =
+                serde_json::from_str(sent["messages"][1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                envelope,
+                json!({"settings":{"dictionary":dictionary},"transcript":source})
+            );
+            reply(stream, status, &body);
+            let result = if let Some(client) = client {
+                let (status, result) = client.join().unwrap();
+                assert_eq!(status, 200, "{result}");
+                result
+            } else {
+                let mut ws = ws.unwrap();
+                let final_event = event(&mut ws, "final");
+                assert_eq!(final_event["utterance"], 1);
+                done(&mut ws);
+                final_event["result"].clone()
+            };
+            let text = expected.unwrap_or("嗯，我们 350 元的 open voice API-v2 预算够吗？");
+            assert_eq!(result["raw"], raw);
+            assert_eq!(result["text"], text);
+            assert_eq!(result["language"], "zh");
+            assert_eq!(
+                result["warnings"],
+                if expected.is_some() {
+                    json!(["noise_removed"])
+                } else {
+                    json!(["noise_removed", "polish_failed"])
+                }
+            );
+            p.no_extra_calls();
+        }
+    }
+}
+
+#[test]
 fn polish_failure_timeout_redirect_and_bounds_preserve_raw() {
     let p = Polish::launch();
     let raw = "um hi there";
@@ -1197,6 +1362,8 @@ mod keys;
 mod respond;
 #[path = "listen/speakers.rs"]
 mod speakers;
+#[path = "listen/talk.rs"]
+mod talk;
 #[path = "listen/text.rs"]
 mod text;
 #[path = "listen/transcriptions.rs"]

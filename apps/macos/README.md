@@ -184,6 +184,23 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   in the common `mcpServers` format); Reload applies an edit. A change
   restarts the built-in host, which takes a few seconds; the models keep
   running. A host the app didn't start keeps its own settings.
+- **Talk with Agent aloud (Labs)**, in Settings → Labs, off by default:
+  adds a **Talk** tab and a **Talk Window** row in the menu bar, which open
+  the talk window. It floats over other apps like the Agent window; Agent
+  answers with a voice, and you can talk over it. Words that interrupt stop
+  it, "yeah" doesn't. An action asks first, aloud and with buttons, and is
+  shown as done once its tool reports back. The talk lasts until **End**,
+  Esc in the window or closing it; dictation and the Agent hotkey wait until
+  then. macOS removes the Mac's own sound from the microphone (voice
+  processing), so speakers work, not only headphones.
+  - **Needs** the Rust host and three models: Qwen3-ASR and the text model,
+    which the app uses anyway, and the voice (Qwen3 TTS 0.6B, 2.5 GB,
+    downloaded in the Model tab). While this is on they run in one process
+    (`host/workers/mlx_agent.py`, port 8107) instead of a server each, and
+    the other modes use it too. With Accurate speech chosen, that server
+    runs as well.
+  - **Not yet:** typing in this window, a hotkey, and going on when the
+    microphone or speaker changes (the talk ends and says so).
 - **Model**: a dropdown for each stage, with Download and its state
   beside it. Speech: Qwen3-ASR 1.7B Accurate (the default) or Fast (the
   host's smaller model, sent as `options.speed`, installed here),
@@ -320,8 +337,8 @@ macOS would attribute its permission checks to the terminal.
 
 `swift build` and `swift run` work too, for a quick compile, but give a bare
 executable: it shows a Dock icon and its permission prompts go to the
-terminal. CI runs `swift build` and `swift test` on every pull request that
-changes the app (`.github/workflows/ci.yml`, job `app`, about 2 minutes).
+terminal. The conditional `app` job runs `swift build`, `swift test`, and the
+bundled Rust Host contract. See the [CI matrix](../../docs/contributor-ci-matrix.md#reproduce-job-selection) for its paths.
 
 ## Release
 
@@ -356,8 +373,9 @@ binaries takes under a minute. Downloaded once into
 Beside the Python host it carries the Rust host (`scripts/bundle-rust-host.sh`,
 needs [Rust](https://rustup.rs), #318): a release build of `host/macos-rust`
 for Apple silicon in `Contents/Resources/rust-host/openvoice-host`, about
-7 MB. The Python host stays the default, and the way back; the app starts
-the Rust host only when Settings asks for it.
+7 MB. The app runs the Rust host by default; the Python host stays the way
+back. Settings can pick Python, and the Python host takes over when the
+Rust host stops three times within a minute.
 
 For a development build with the host: `OPENVOICE_WITH_HOST=1
 ./scripts/build-app.sh`; with the runtime too: `OPENVOICE_WITH_RUNTIME=1`.

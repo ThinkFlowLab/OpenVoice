@@ -139,7 +139,8 @@ async fn web_search(client: &reqwest::Client, query: &str) -> Option<String> {
     })
 }
 
-pub async fn run(client: Option<&reqwest::Client>, name: &str, args: &Value) -> String {
+/// What a lookup found, and whether it was made.
+pub async fn run(client: Option<&reqwest::Client>, name: &str, args: &Value) -> (String, bool) {
     let arg = |key: &str| match &args[key] {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
@@ -148,7 +149,13 @@ pub async fn run(client: Option<&reqwest::Client>, name: &str, args: &Value) -> 
     let result = match (client, name) {
         (Some(client), "get_weather") => get_weather(client, &arg("location")).await,
         (Some(client), "web_search") => web_search(client, &arg("query")).await,
-        _ => return format!("Unknown tool {name}."),
+        _ => return (format!("Unknown tool {name}."), false),
     };
-    result.unwrap_or_else(|| format!("The {name} lookup failed. Say you could not look it up."))
+    match result {
+        Some(found) => (found, true),
+        None => (
+            format!("The {name} lookup failed. Say you could not look it up."),
+            false,
+        ),
+    }
 }

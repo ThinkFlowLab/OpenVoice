@@ -85,6 +85,63 @@ fn one_partial_at_a_time_after_enough_new_audio_and_misses_are_silent() {
 }
 
 #[test]
+fn failed_fast_preview_does_not_prevent_accurate_polish() {
+    let fast = TcpListener::bind("127.0.0.1:0").unwrap();
+    fast.set_nonblocking(true).unwrap();
+    let host = Host::configured(|cmd, addr| {
+        let url = format!("http://{addr}");
+        cmd.arg("--app")
+            .env("OPENVOICE_ASR_URL", &url)
+            .env("OPENVOICE_LLM_URL", &url)
+            .env(
+                "OPENVOICE_ASR_FAST_URL",
+                format!("http://{}", fast.local_addr().unwrap()),
+            );
+    });
+    for unavailable in [true, false] {
+        let mut ws = host.connect("", &[]);
+        let mut msg = start();
+        msg["vad"]["partials"] = json!(true);
+        msg["options"]["mode"] = json!("polish");
+        ready(&mut ws, msg);
+        let audio = loud(960);
+        send(&mut ws, &audio);
+        speech(&mut ws, "speech_start", 1);
+        let (preview, _) = request(&fast, "/v1/audio/transcriptions", 99_999);
+        if unavailable {
+            reply(preview, 503, "{}");
+        } else {
+            drop(preview);
+        }
+        // A failed preview is silent. The completed utterance still uses the accurate worker.
+        ws.get_ref()
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        assert!(
+            matches!(ws.read(), Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock))
+        );
+        deadlines(ws.get_ref());
+        stop(&mut ws);
+        speech(&mut ws, "speech_end", 1);
+        let raw = "Um, the final item is ready.";
+        reply(host.upload(&audio), 200, &text(raw));
+        assert_eq!(speech(&mut ws, "transcript", 1)["raw"], raw);
+        let (stream, _) = request(&host.stub, "/v1/chat/completions", 1 << 20);
+        reply(stream, 200, &completion("The final item is ready.", "stop"));
+        let final_event = speech(&mut ws, "final", 1);
+        assert_eq!(final_event["result"]["raw"], raw);
+        assert_eq!(final_event["result"]["text"], "The final item is ready.");
+        assert_eq!(final_event["result"]["warnings"], json!([]));
+        done(&mut ws);
+        assert_eq!(fast.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+        assert_eq!(
+            host.stub.accept().unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+    }
+}
+
+#[test]
 fn silence_and_disabled_partials_reach_no_worker() {
     let host = Host::launch(false, true);
     let mut ws = open(&host, json!({"model":"off"}));

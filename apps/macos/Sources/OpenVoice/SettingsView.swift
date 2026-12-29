@@ -132,6 +132,10 @@ struct SettingsView: View {
             }
             .onAppear { opensAtLogin = SMAppService.mainApp.status == .enabled }
 
+            Section(tr("Labs", "实验室")) {
+                labs
+            }
+
             Section(tr("Host", "Host")) {
                 host
             }
@@ -172,6 +176,14 @@ struct SettingsView: View {
         return Dictionary(uniqueKeysWithValues: all.filter { $0.key != mode }.map { ($0.key.label, $0.value) })
     }
 
+    @ViewBuilder private var labs: some View {
+        Toggle(tr("Talk with Agent aloud", "与 Agent 语音对话"), isOn: $settings.agentTalk)
+        Text(tr("Adds a Talk tab and a Talk Window row in the menu bar. Agent answers with a voice, and you can talk over it. Needs the Rust host and one more model (2.5 GB, in the Model tab).",
+                "添加「对话」标签页和菜单栏中的「对话窗口」。Agent 会用语音回答，你可以随时打断。需要 Rust host 和一个额外的模型（2.5 GB，见「模型」标签页）。"))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
     private func setOpensAtLogin(_ on: Bool) {
         guard on != (SMAppService.mainApp.status == .enabled) else { return }
         do {
@@ -204,8 +216,8 @@ struct SettingsView: View {
         }
         if HostSupervisor.canChooseHost {
             Picker(tr("Run the host with", "Host 运行方式"), selection: $settings.hostImplementation) {
+                Text(tr("Rust (default)", "Rust（默认）")).tag(HostImplementation.rust)
                 Text("Python").tag(HostImplementation.python)
-                Text(tr("Rust (experimental)", "Rust（实验性）")).tag(HostImplementation.rust)
             }
             if supervisor.rustHostFellBack {
                 HStack {

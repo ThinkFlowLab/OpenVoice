@@ -69,6 +69,72 @@ fn drop_then_endpoint_then_flush_during_failed_recognition() {
 }
 
 #[test]
+fn cleanup_failure_then_recognition_error_do_not_end_listening() {
+    let p = Polish::launch();
+    let data = [pcm(7000, 192), pcm(0, 512)].concat();
+    for (response, code) in [
+        (Some((503, "{}")), "backend_unavailable"),
+        (Some((200, r#"{"text":["invalid"]}"#)), "asr_failed"),
+        (None, "backend_unavailable"),
+    ] {
+        let mut ws = p.host.connect("", &[]);
+        let mut msg = start();
+        msg["options"]["mode"] = json!("polish");
+        msg["vad"]["model"] = json!("level");
+        ready(&mut ws, msg);
+        let first = "Um, first item is ready.";
+        audio(&mut ws, &data);
+        span(&mut ws, 1, 0, 704, "speech_end");
+        reply(
+            p.host.upload(&data),
+            200,
+            &json!({"text":first,"language":"en"}).to_string(),
+        );
+        assert_eq!(utterance(&mut ws, "transcript", 1)["raw"], first);
+        reply(p.pending(first), 503, "{}");
+        let final_result = utterance(&mut ws, "final", 1);
+        assert_eq!(final_result["result"]["raw"], first);
+        assert_eq!(final_result["result"]["text"], first);
+        assert_eq!(final_result["result"]["warnings"], json!(["polish_failed"]));
+
+        audio(&mut ws, &data);
+        span(&mut ws, 2, 704, 1408, "speech_end");
+        let worker = p.host.upload(&data);
+        if let Some((status, body)) = response {
+            reply(worker, status, body);
+        } else {
+            drop(worker);
+        }
+        let failed = utterance(&mut ws, "error", 2);
+        assert_eq!(failed["error"]["code"], code);
+        assert_eq!(failed["error"]["retryable"], true);
+        p.no_extra_calls();
+
+        let third = "Um, third item is ready.";
+        audio(&mut ws, &data);
+        span(&mut ws, 3, 1408, 2112, "speech_end");
+        reply(
+            p.host.upload(&data),
+            200,
+            &json!({"text":third,"language":"en"}).to_string(),
+        );
+        assert_eq!(utterance(&mut ws, "transcript", 3)["raw"], third);
+        reply(
+            p.pending(third),
+            200,
+            &completion("Third item is ready.", "stop"),
+        );
+        let final_result = utterance(&mut ws, "final", 3);
+        assert_eq!(final_result["result"]["raw"], third);
+        assert_eq!(final_result["result"]["text"], "Third item is ready.");
+        assert_eq!(final_result["result"]["warnings"], json!([]));
+        stop(&mut ws);
+        done(&mut ws);
+        p.no_extra_calls();
+    }
+}
+
+#[test]
 fn independent_room_levels_clocks_and_short_stops() {
     let host = Host::launch(false, true);
     let mut room = open(&host);

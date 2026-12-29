@@ -20,7 +20,7 @@ use std::{
     sync::{LazyLock, Mutex, OnceLock},
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// How long an action waits for the user's answer before it is declined.
 pub const CONFIRM_SECONDS: u64 = 60;
@@ -52,6 +52,29 @@ pub struct Ask {
     /// A labelled session: user turns start with a voice tag
     /// ("[Speaker S1] ") because several people may be talking.
     pub speakers: bool,
+    /// Talking with the Agent: the answer is read aloud, so it is short and
+    /// without lists.
+    pub spoken: Option<Spoken>,
+}
+
+/// What `respond` needs for an answer that is read aloud: talking with the
+/// Agent (src/listen/converse.rs). The Python host has no such answers; the
+/// wording and the rules come from the prototype described there.
+pub struct Spoken {
+    /// The host starts on the answer before it is sure the user has
+    /// finished speaking, so before an action, or a question about one,
+    /// `respond` sends a `hold` event (with `order`: the names of what the
+    /// action is given, in the order the model wrote them) and waits until
+    /// this is true. Closed (the user went on talking): nothing is done.
+    pub finished: watch::Receiver<bool>,
+    /// The conversation as messages, tool calls included, instead of
+    /// `history`. Without the calls, the model learns from its own answers
+    /// to claim things done instead of calling the tool.
+    pub past: Vec<Value>,
+    /// Something in `past` was written with the user's notes in the prompt.
+    /// The session says so itself: it keeps only what the user heard of an
+    /// answer, which the hash of the whole answer does not match.
+    pub carried: bool,
 }
 
 /// The answer (`None` when the model failed) and the tool calls made.
@@ -60,7 +83,10 @@ pub struct Answer {
     pub calls: Vec<Value>,
 }
 
-/// Events while the answer is written: `delta`, `tool` and `confirm`.
+/// Events while the answer is written: `delta`, `tool` and `confirm`. For
+/// a spoken answer also `hold` (see `Spoken`), `tool_done` (`ok`: the tool
+/// did not fail), and `trace`: this request's tool calls and their results
+/// so far, as `messages`.
 pub type Events = mpsc::UnboundedSender<(&'static str, Value)>;
 
 /// The tools the host offers, set once at start-up.
@@ -197,16 +223,28 @@ pub async fn respond(
     // only when the user's MCP config allows it ("notes": true). An earlier
     // answer written from notes carries them into the conversation, so it
     // counts as notes too.
-    let carried = tools.notes.as_ref().is_some_and(|n| {
-        n.carries(
-            request
-                .history
-                .iter()
-                .filter(|t| !t.user)
-                .map(|t| t.content.as_str()),
-        )
-    });
+    let earlier = request
+        .history
+        .iter()
+        .filter(|t| !t.user)
+        .map(|t| t.content.as_str());
+    // A talk sends `past`, which can be longer than `history`.
+    let past = request
+        .spoken
+        .iter()
+        .flat_map(|s| &s.past)
+        .filter(|m| m["role"] == "assistant")
+        .filter_map(|m| m["content"].as_str());
+    let carried = request.spoken.as_ref().is_some_and(|s| s.carried)
+        || tools
+            .notes
+            .as_ref()
+            .is_some_and(|n| n.carries(earlier.chain(past)));
     let private = !notes.is_empty() || carried;
+    if private && request.spoken.is_some() {
+        // For the session to keep with this turn.
+        emit("private", json!({}));
+    }
     let actions = tools.mcp.specs_for(private);
     let mut specs = if tools.web.is_some() && request.selected_text.is_empty() && !private {
         tools::specs()
@@ -241,9 +279,11 @@ pub async fn respond(
             .notes
             .as_ref()
             .is_some_and(|n| n.searches(&request.selected_text));
-    let mut messages = messages(request, !actions.is_empty(), &shown, unmatched).await;
+    let lookups = specs.len() > actions.len();
+    let mut messages = messages(request, !actions.is_empty(), lookups, &shown, unmatched).await;
     let mut calls = Vec::new();
     let failed = |calls| Answer { text: None, calls };
+    let asked = messages.len();
     for turn in 0..TURNS {
         let last = turn == TURNS - 1;
         // A rewrite of the selection can be longer than it: about 2 tokens
@@ -391,6 +431,19 @@ pub async fn respond(
                 )));
                 continue;
             }
+            if let Some(spoken) = &request.spoken {
+                let order = given_order(arguments, &args, &schemas[name]);
+                emit("hold", json!({"order": order}));
+                if spoken
+                    .finished
+                    .clone()
+                    .wait_for(|open| *open)
+                    .await
+                    .is_err()
+                {
+                    return failed(calls);
+                }
+            }
             let mut approved = None;
             if tools.mcp.needs_confirm(name) {
                 // An action asks the user first; a plain request cannot ask.
@@ -415,7 +468,9 @@ pub async fn respond(
             }
             emit("tool", json!({"name": name, "arguments": args}));
             let started = Instant::now();
-            let result = if tools.mcp.contains(name) {
+            // Whether it worked comes from the call itself, never from its
+            // text: a tool may return words that read like a failure.
+            let (result, worked) = if tools.mcp.contains(name) {
                 tools.mcp.call(name, &args).await
             } else {
                 tools::run(tools.web.as_ref(), name, &args).await
@@ -426,10 +481,65 @@ pub async fn respond(
                 call["approved"] = json!(true);
             }
             calls.push(call);
+            if request.spoken.is_some() {
+                // So a client can show that the action was really done.
+                emit("tool_done", json!({"name": name, "ok": worked}));
+            }
             messages.push(reply(result));
+        }
+        if request.spoken.is_some() {
+            emit("trace", json!({"messages": messages[asked..]}));
         }
     }
     failed(calls)
+}
+
+/// The names of what a tool was given, in the order the model wrote them
+/// in `raw` (its arguments as JSON text): a parsed object has lost it.
+/// Without what only repeats the default in the tool's `schema`: a model
+/// often writes `"in_minutes": 0` beside a date, which says nothing.
+fn given_order(raw: &str, args: &Value, schema: &Value) -> Vec<String> {
+    // The names at the top level, as written: a string there with a colon
+    // after it. The same name inside a nested value does not count.
+    let mut written = Vec::new();
+    let (mut depth, mut chars) = (0usize, raw.char_indices());
+    while let Some((start, c)) = chars.next() {
+        match c {
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            '"' => {
+                let mut escaped = false;
+                let end = chars.by_ref().find(|&(_, c)| {
+                    let closes = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    closes
+                });
+                let Some((end, _)) = end else { break };
+                if depth == 1
+                    && raw[end + 1..].trim_start().starts_with(':')
+                    && let Ok(key) = serde_json::from_str::<String>(&raw[start..=end])
+                {
+                    written.push(key);
+                }
+            }
+            _ => {}
+        }
+    }
+    let at = |key: &str| written.iter().position(|w| w == key).unwrap_or(usize::MAX);
+    let repeats = |key: &String, value: &Value| {
+        schema["properties"][key]
+            .get("default")
+            .is_some_and(|default| default == value)
+    };
+    let mut keys: Vec<String> = args
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| !repeats(key, value))
+        .map(|(key, _)| key.clone())
+        .collect();
+    keys.sort_by_key(|key| at(key));
+    keys
 }
 
 const RESPOND: &str = "You are OpenVoice, a voice assistant on the user's computer. The user spoke a request; you get its \
@@ -439,6 +549,37 @@ they asked for. If tools are available, use get_weather for weather and web_sear
 not know. Output only the final text to show or insert: no preamble (never start with Sure, Here is, 当然 or 以下是) and no quotes. Plain text only, because it is \
 typed into other apps: never use asterisks, bold, headings or bullet symbols; write lists as lines \
 starting with 1. 2. 3. Be concise.";
+
+/// The instructions for an answer that is read aloud (the prototype's
+/// wording: see `Spoken`).
+/// `lookups`: the weather and web search tools are offered.
+fn spoken(actions: bool, lookups: bool) -> String {
+    // "a story, a joke or advice you give yourself": asked what it can do,
+    // the 4B model listed its tools, and then refused a story.
+    let how = match (lookups, actions) {
+        (true, _) => {
+            "If a tool fits the request, call it at once and write nothing: get_weather for weather, \
+web_search for current facts you do not know. Otherwise a"
+        }
+        (false, true) => {
+            "If a tool fits the request, call it at once and write nothing. Otherwise a"
+        }
+        (false, false) => "A",
+    };
+    let offline = if lookups {
+        ""
+    } else {
+        "You are offline: you can't look anything up, now or later, so never say you are checking or searching. \
+Asked for the weather, news, prices, scores or anything else that changes, say you can't look that up, and \
+give no figures. "
+    };
+    format!(
+        "You are OpenVoice, a voice assistant on the user's computer. The user talks with you; you get the \
+transcript, and sometimes text they selected. {offline}{how}nswer directly with one or two useful sentences; a \
+story, a joke or advice you give yourself, at the length it needs. Your answer is spoken aloud: plain words \
+only, no lists, symbols or emoji."
+    )
+}
 
 static INTRO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:当然|好的|可以|没问题|以下是|下面是|sure|certainly|of course|here(?:'s| is| are))[^\n]{0,60}[:：]\s*\n+").unwrap()
@@ -526,10 +667,15 @@ pub fn untag(text: &str) -> &str {
 pub async fn messages(
     request: &Ask,
     actions: bool,
+    lookups: bool,
     notes: &[(String, String, String)],
     unmatched: bool,
 ) -> Vec<Value> {
-    let mut system = RESPOND.to_owned();
+    let mut system = if request.spoken.is_some() {
+        spoken(actions, lookups)
+    } else {
+        RESPOND.to_owned()
+    };
     // The model has no clock, but a date in the prompt also broke its
     // arithmetic, so it is given only when the request or the conversation
     // is about time, or when tools may set reminders.
@@ -606,12 +752,15 @@ answer only from what this conversation already says, or say you don't know.)";
         user += &format!("\n\n(Write the answer in {name}.)");
     }
     let mut messages = vec![json!({"role": "system", "content": system})];
-    messages.extend(
-        request
-            .history
-            .iter()
-            .map(|t| json!({"role": t.role(), "content": t.content})),
-    );
+    match &request.spoken {
+        Some(spoken) => messages.extend(spoken.past.iter().cloned()),
+        None => messages.extend(
+            request
+                .history
+                .iter()
+                .map(|t| json!({"role": t.role(), "content": t.content})),
+        ),
+    }
     messages.push(json!({"role": "user", "content": user}));
     messages
 }
@@ -740,6 +889,77 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_spoken_answer_gets_its_own_instructions_and_the_conversation_with_its_calls() {
+        let past = vec![
+            json!({"role": "user", "content": "Ring Sam."}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
+                   "function": {"name": "ring", "arguments": "{}"}}]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "Done."}),
+            json!({"role": "assistant", "content": "Ringing Sam."}),
+        ];
+        let ask = Ask {
+            raw: "Thanks.".into(),
+            history: vec![Turn {
+                user: true,
+                content: "not shown: the messages are".into(),
+            }],
+            selected_text: String::new(),
+            output_language: None,
+            speakers: false,
+            spoken: Some(Spoken {
+                finished: watch::channel(true).1,
+                past: past.clone(),
+                carried: false,
+            }),
+        };
+        let offline = messages(&ask, true, false, &[], false).await;
+        let system = offline[0]["content"].as_str().unwrap();
+        assert!(system.starts_with("You are OpenVoice, a voice assistant"));
+        assert!(system.contains("You are offline: you can't look anything up"));
+        assert!(system.contains("If a tool fits the request, call it at once and write nothing. Otherwise answer directly"));
+        assert!(system.contains(
+            "Your answer is spoken aloud: plain words only, no lists, symbols or emoji."
+        ));
+        assert_eq!(offline[1..5], past[..]);
+        assert_eq!(offline[5], json!({"role": "user", "content": "Thanks."}));
+        let online = messages(&ask, false, true, &[], false).await;
+        let system = online[0]["content"].as_str().unwrap();
+        assert!(!system.contains("You are offline"));
+        assert!(
+            system.contains("write nothing: get_weather for weather, web_search for current facts")
+        );
+        let plain = messages(&ask, false, false, &[], false).await;
+        assert!(
+            plain[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("give no figures. Answer directly")
+        );
+    }
+
+    #[test]
+    fn what_a_tool_was_given_keeps_the_order_it_was_written_in() {
+        let raw = r#"{ "title" : "Say \"due\": now, \"a\": 1", "due":"2026-12-23 17:00","a":1}"#;
+        let args: Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(given_order(raw, &args, &json!({})), ["title", "due", "a"]);
+        assert_eq!(given_order("{}", &json!({}), &json!({})), [""; 0]);
+        // A name that is also inside a nested value keeps its own place.
+        let raw = r#"{"options":{"recipient":"Alice","message":[{"to":"a \"b\": c"}]},"message":"Hello","recipient":"Bob"}"#;
+        let args: Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            given_order(raw, &args, &json!({})),
+            ["options", "message", "recipient"]
+        );
+        // What only repeats the tool's default is left out; a 0 or a false
+        // that is no default stays.
+        let schema = json!({"properties": {"due": {"default": ""}, "in_minutes": {"default": 0},
+                            "level": {"type": "integer"}, "mute": {"default": true}}});
+        let raw = r#"{"title":"Call Sam","due":"","in_minutes":0,"level":0,"mute":false}"#;
+        let args: Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(given_order(raw, &args, &schema), ["title", "level", "mute"]);
+    }
+
     #[test]
     fn text_calls_are_read() {
         let tools: HashMap<String, Value> = [(
@@ -774,8 +994,9 @@ mod tests {
             selected_text: "A long paragraph.".into(),
             output_language: Some("fr"),
             speakers: false,
+            spoken: None,
         };
-        let m = messages(&ask, false, &[], false).await;
+        let m = messages(&ask, false, false, &[], false).await;
         assert_eq!(m.len(), 3);
         let system = m[0]["content"].as_str().unwrap();
         assert!(system.contains("Write the answer in French."));
@@ -791,9 +1012,10 @@ mod tests {
             selected_text: String::new(),
             output_language: None,
             speakers: false,
+            spoken: None,
         };
         assert!(
-            messages(&dated, false, &[], false).await[0]["content"]
+            messages(&dated, false, false, &[], false).await[0]["content"]
                 .as_str()
                 .unwrap()
                 .contains("Today is")
@@ -828,6 +1050,7 @@ mod tests {
                         .0
                 }),
                 speakers: false,
+                spoken: None,
             };
             let notes: Vec<(String, String, String)> = case["notes"]
                 .as_array()
@@ -836,7 +1059,7 @@ mod tests {
                 .map(|n| (text(&n[0]), text(&n[1]), text(&n[2])))
                 .collect();
             let unmatched = case["unmatched"].as_bool().unwrap();
-            let got = messages(&ask, false, &notes, unmatched).await;
+            let got = messages(&ask, false, false, &notes, unmatched).await;
             assert_eq!(Value::from(got), case["messages"], "{}", case["raw"]);
         }
     }
@@ -862,8 +1085,9 @@ mod tests {
                 selected_text: String::new(),
                 output_language: None,
                 speakers: true,
+                spoken: None,
             };
-            let got = messages(&ask, false, &[], false).await;
+            let got = messages(&ask, false, false, &[], false).await;
             assert_eq!(Value::from(got), case["messages"], "{raw}");
         }
     }

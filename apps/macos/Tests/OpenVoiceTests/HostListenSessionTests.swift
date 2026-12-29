@@ -3,47 +3,118 @@ import Network
 import Testing
 @testable import OpenVoice
 
-/// A WebSocket server on 127.0.0.1 that finishes each handshake only after
-/// `delay`, and records the messages it receives.
+/// Poll an observable condition, never infer success from elapsed time.
+@MainActor
+private func waitFor(_ description: String, until ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !ready() {
+        try #require(ContinuousClock.now < deadline, "Timed out waiting for \(description)")
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+/// Loopback only. All connection state and frame recording live on queue.
+/// Leave the accepted connection unstarted until the test opens the gate.
 private final class SlowHost: @unchecked Sendable {
     enum Message: Equatable { case text(String), data(Data) }
 
-    let listener: NWListener
+    private let listener: NWListener
     private let queue = DispatchQueue(label: "SlowHost")
-    private let lock = NSLock()
+    private var peer: NWConnection?
     private var messages: [Message] = []
+    private var closed = false
+    private var stopped = false
 
-    init(delay: TimeInterval) throws {
+    init() throws {
         let parameters = NWParameters.tcp
         parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
-        listener.newConnectionHandler = { [queue] connection in
-            queue.asyncAfter(deadline: .now() + delay) {
-                connection.start(queue: queue)
-                self.receive(on: connection)
-            }
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self, !self.stopped, self.peer == nil else { connection.cancel(); return }
+            peer = connection
+            closed = false
         }
     }
 
+    @MainActor
     func start() async throws -> UInt16 {
         listener.start(queue: queue)
-        for _ in 0..<200 {
-            if let port = listener.port?.rawValue, port != 0 { return port }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        throw CancellationError()
+        try await waitFor("listener port") { (listener.port?.rawValue ?? 0) != 0 }
+        return try #require(listener.port?.rawValue)
     }
 
-    var received: [Message] { lock.withLock { messages } }
+    var received: [Message] { queue.sync { messages } }
+    var disconnected: Bool { queue.sync { closed } }
+
+    @MainActor
+    func waitForClient() async throws {
+        try await waitFor("incoming connection") { queue.sync { peer != nil } }
+    }
+
+    func open() throws {
+        try queue.sync {
+            let connection = try #require(peer)
+            connection.stateUpdateHandler = { [weak self, weak connection] state in
+                guard let self, let connection, self.peer === connection else { return }
+                if case .failed = state { self.closed = true }
+            }
+            connection.start(queue: queue)
+            receive(on: connection)
+        }
+    }
+
+    func disconnect() throws {
+        try queue.sync {
+            let connection = try #require(peer)
+            connection.forceCancel()
+            peer = nil
+            messages = []
+        }
+    }
+
+    func shutdown() {
+        queue.sync {
+            stopped = true
+            listener.cancel()
+            peer?.cancel()
+            peer = nil
+        }
+    }
+
+    func send(_ text: String) throws {
+        try send(Data(text.utf8), metadata: NWProtocolWebSocket.Metadata(opcode: .text))
+    }
+
+    func close(_ code: NWProtocolWebSocket.CloseCode = .protocolCode(.normalClosure)) throws {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .close)
+        metadata.closeCode = code
+        try send(Data(), metadata: metadata)
+    }
+
+    private func send(_ data: Data, metadata: NWProtocolWebSocket.Metadata) throws {
+        try queue.sync {
+            let connection = try #require(peer)
+            let context = NWConnection.ContentContext(identifier: "reply", metadata: [metadata])
+            connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { error in
+                if let error { Issue.record("Host send failed: \(error)") }
+            })
+        }
+    }
 
     private func receive(on connection: NWConnection) {
-        connection.receiveMessage { [weak self] content, context, _, error in
-            guard let self, error == nil else { return }
+        connection.receiveMessage { [weak self] content, context, complete, error in
+            guard let self, self.peer === connection else { return }
             let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
-            if let content {
-                let message: Message = metadata?.opcode == .text ? .text(String(decoding: content, as: UTF8.self)) : .data(content)
-                lock.withLock { messages.append(message) }
+            guard error == nil, complete, metadata?.opcode != .close, let content else {
+                closed = true
+                connection.cancel()
+                return
+            }
+            switch metadata?.opcode {
+            case .text: messages.append(.text(String(decoding: content, as: UTF8.self)))
+            case .binary: messages.append(.data(content))
+            default: break
             }
             receive(on: connection)
         }
@@ -109,21 +180,20 @@ struct HostListenSessionTests {
 
     /// Audio from before the handshake finishes reaches the host after
     /// `start`, in order, so the first word isn't lost.
-    @Test func audioBeforeHandshakeIsSentAfterStart() async throws {
-        let host = try SlowHost(delay: 0.5)
+    @Test @MainActor func audioBeforeHandshakeIsSentAfterStart() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
         let port = try await host.start()
         let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!, mode: .transcribe, outputLanguage: nil,
                                         endSilenceMs: 512, dictionary: [], speed: "accurate", cleanUp: true) { _ in }
+        defer { session.cancel() }
+        try await host.waitForClient()
         let chunks = (1...3).map { Data(repeating: UInt8($0), count: 3200) }
         for chunk in chunks { session.sendAudio(chunk) }
 
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(host.received.isEmpty)  // still handshaking
-
-        for _ in 0..<100 where host.received.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
+        try host.open()
+        try await waitFor("start and three chunks") { host.received.count >= 4 }
         let received = host.received
-        session.cancel()
-        host.listener.cancel()
 
         try #require(received.count == 4)
         guard case .text(let start) = received[0] else { Issue.record("first message isn't start"); return }
@@ -132,20 +202,272 @@ struct HostListenSessionTests {
         #expect(Array(received.dropFirst()) == chunks.map { .data($0) })
     }
 
-    @Test func holdingStartsAPushToTalkSessionWithoutVoiceDetection() async throws {
-        let host = try SlowHost(delay: 0)
+    @Test @MainActor func holdingStartsAPushToTalkSessionWithoutVoiceDetection() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
         let port = try await host.start()
         let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!, mode: .transcribe, outputLanguage: nil,
                                         endSilenceMs: 512, dictionary: [], speed: "accurate", cleanUp: true,
                                         pushToTalk: true) { _ in }
-        for _ in 0..<100 where host.received.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        defer { session.cancel() }
+        try await host.waitForClient()
+        try host.open()
+        try await waitFor("push-to-talk start") { !host.received.isEmpty }
         let received = host.received
-        session.cancel()
-        host.listener.cancel()
         guard case .text(let start)? = received.first,
               let vad = (try JSONSerialization.jsonObject(with: Data(start.utf8)) as? [String: Any])?["vad"] as? [String: Any]
         else { Issue.record("no start message"); return }
         #expect(vad["model"] as? String == "off")
         #expect(vad["end_silence_ms"] == nil)
+    }
+}
+
+/// Observe callbacks through delegate release and drain any already posted
+/// main-queue work before checking the entire sequence (including duplicates).
+@MainActor
+private final class ListenTrace {
+    private(set) var events: [String] = []
+    private(set) var ended = false
+
+    private func record(_ event: HostListenSession.Event) {
+        switch event {
+        case .ready: events.append("ready")
+        case .speechStart: events.append("speech_start")
+        case .speechEnd: events.append("speech_end")
+        case .partial(let text): events.append("partial \(text)")
+        case .transcript(let text, let raw, _): events.append("final \(raw) -> \(text)")
+        case .sentenceFailed(let message, _): events.append("sentence error \(message)")
+        case .done: events.append("done"); ended = true
+        case .failed(let reason): events.append("failed \(reason)"); ended = true
+        default: events.append("unexpected \(event)")
+        }
+    }
+
+    func run(port: UInt16, host: SlowHost, cancelling: Bool = false,
+             exercise: @MainActor (HostListenSession) async throws -> Void) async throws {
+        weak var delegate: HostListenSession?
+        do {
+            let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!,
+                                            mode: .transcribe, outputLanguage: nil, endSilenceMs: 512,
+                                            dictionary: [], speed: "accurate", cleanUp: true, pushToTalk: true) {
+                self.record($0)
+            }
+            delegate = session
+            do {
+                try await host.waitForClient()
+                try await exercise(session)
+                if !cancelling { try await waitFor("done or failed") { ended } }
+            } catch {
+                session.cancel()
+                throw error
+            }
+        }
+        defer { delegate?.cancel() }
+        try await waitFor("URLSession to release its delegate") { delegate == nil }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    func ready(_ host: SlowHost) async throws {
+        try host.open()
+        try await waitFor("start") { !host.received.isEmpty }
+        try checkStart(host.received[0])
+        try host.send(#"{"type":"ready","request_id":"test"}"#)
+        try await waitFor("ready callback") { !events.isEmpty }
+        try #require(events == ["ready"])
+    }
+
+    func expectFailure(after prefix: [String]) throws {
+        #expect(Array(events.dropLast()) == prefix)
+        let last = try #require(events.last)
+        #expect(last.hasPrefix("failed "))
+    }
+}
+
+private func checkStart(_ message: SlowHost.Message) throws {
+    guard case .text(let text) = message else { Issue.record("Expected a text start frame"); return }
+    let start = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    #expect(start["type"] as? String == "start")
+    let audio = try #require(start["audio"] as? [String: Any])
+    #expect(audio["encoding"] as? String == "pcm_s16le")
+    #expect(audio["sample_rate"] as? Int == 16000)
+    #expect(audio["channels"] as? Int == 1)
+}
+
+private func checkStop(_ message: SlowHost.Message) throws {
+    guard case .text(let text) = message else { Issue.record("Expected a text stop frame"); return }
+    let stop = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String]
+    #expect(stop == ["type": "stop"])
+}
+
+/// docs/reference.md, /v1/listen. Exercise the app's real URLSession task.
+@MainActor
+struct HostListenLifecycleTests {
+    private let pcm = Data(repeating: 7, count: 3200)
+
+    @Test func stopDrainsFinalBeforeDoneAndClose() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        try await completeUtterance(host, port: port)
+    }
+
+    private func completeUtterance(_ host: SlowHost, port: UInt16) async throws {
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host) { session in
+            try await trace.ready(host)
+            session.sendAudio(pcm)
+            try await waitFor("audio") { host.received.count >= 2 }
+            #expect(host.received[1] == .data(pcm))
+            try host.send(#"{"type":"speech_start","utterance":1,"start_ms":0}"#)
+            try host.send(#"{"type":"partial","utterance":1,"text":"hel"}"#)
+            try await waitFor("partial before stop") { trace.events.count >= 3 }
+            session.stop()
+            try await waitFor("stop") { host.received.count >= 3 }
+            try checkStop(host.received[2])
+            try host.send(#"{"type":"speech_end","utterance":1,"start_ms":0,"end_ms":100}"#)
+            try host.send(#"{"type":"transcript","utterance":1,"raw":"hello","language":"en"}"#)
+            try host.send(#"{"type":"final","utterance":1,"result":{"text":"Hello.","raw":"hello"}}"#)
+            try host.send(#"{"type":"done"}"#)
+            try host.close()
+        }
+        #expect(trace.events == ["ready", "speech_start", "partial hel", "speech_end", "final hello -> Hello.", "done"])
+        #expect(host.received.count == 3)
+    }
+
+    @Test func handshakeDisconnectFailsOnce() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host) { session in
+            session.sendAudio(pcm)
+            // Refuse any transparent retry too.
+            host.shutdown()
+        }
+        try trace.expectFailure(after: [])
+    }
+
+    @Test func disconnectAfterStopThenReconnect() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host) { session in
+            try await trace.ready(host)
+            session.sendAudio(pcm)
+            session.stop()
+            try await waitFor("audio and stop") { host.received.count >= 3 }
+            #expect(host.received[1] == .data(pcm))
+            try checkStop(host.received[2])
+            try host.disconnect()
+        }
+        try trace.expectFailure(after: ["ready"])
+        try await completeUtterance(host, port: port)
+        try trace.expectFailure(after: ["ready"])
+    }
+
+    @Test func closeWithoutDoneIsFailureEvenWithNormalCloseCode() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host) { session in
+            try await trace.ready(host)
+            session.stop()
+            try await waitFor("stop") { host.received.count >= 2 }
+            try checkStop(host.received[1])
+            try host.close()
+        }
+        try trace.expectFailure(after: ["ready"])
+    }
+
+    @Test func sessionErrorWinsOverConnectionEnd() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host) { _ in
+            try await trace.ready(host)
+            try host.send(#"{"type":"error","error":{"code":"bad_request","message":"bad frame","retryable":false}}"#)
+            try host.close(.protocolCode(.policyViolation))
+        }
+        #expect(trace.events == ["ready", "failed bad frame"])
+    }
+
+    // F1: releasing the key before the upgrade must still finish the captured audio.
+    @Test func stopDuringHandshakeFollowsStartAndBufferedAudio() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host) { session in
+            session.sendAudio(pcm)
+            session.stop()
+            try host.open()
+            try await waitFor("start, buffered audio and stop") { host.received.count >= 3 }
+            let frames = host.received
+            try #require(frames.count == 3 && frames[1] == .data(pcm), "F1 received \(frames)")
+            try checkStart(frames[0])
+            try checkStop(frames[2])
+            try host.send(#"{"type":"ready","request_id":"quick"}"#)
+            try host.send(#"{"type":"speech_start","utterance":1,"start_ms":0}"#)
+            try host.send(#"{"type":"speech_end","utterance":1,"start_ms":0,"end_ms":100}"#)
+            try host.send(#"{"type":"error","utterance":1,"error":{"code":"backend_unavailable","message":"busy","retryable":false}}"#)
+            try host.send(#"{"type":"done"}"#)
+            try host.close()
+        }
+        #expect(trace.events == ["ready", "speech_start", "speech_end", "sentence error busy", "done"])
+        #expect(host.received.count == 3)
+    }
+
+    @Test func cancelDuringHandshakeDropsBufferedAudio() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host, cancelling: true) { session in
+            session.sendAudio(pcm)
+            session.cancel()
+            try host.open()
+            try await waitFor("cancelled handshake to close") { host.disconnected }
+        }
+        #expect(host.received.isEmpty)
+        #expect(trace.events.isEmpty)
+    }
+
+    @Test func cancelClosesWithoutStopOrFailure() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host, cancelling: true) { session in
+            try await trace.ready(host)
+            session.cancel()
+            session.sendAudio(pcm)
+            session.cancel()
+            try await waitFor("peer close after cancel") { host.disconnected }
+        }
+        #expect(host.received.count == 1)
+        #expect(trace.events == ["ready"])
+    }
+
+    // F2: enqueue and cancel in one main actor turn. No race with the
+    // network or the main queue, and no controller session ID guard.
+    @Test func cancelSuppressesQueuedPartial() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        try await trace.run(port: port, host: host, cancelling: true) { session in
+            try await trace.ready(host)
+            session.deliver(.partial("before"))
+            try await waitFor("control partial") { trace.events.count >= 2 }
+            try #require(trace.events == ["ready", "partial before"])
+            session.deliver(.partial("queued"))
+            session.cancel()
+        }
+        #expect(trace.events == ["ready", "partial before"])
     }
 }

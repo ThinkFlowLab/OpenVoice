@@ -392,7 +392,8 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         task.send(.string(String(decoding: data, as: UTF8.self))) { report($0 == nil) }
     }
 
-    private func deliver(_ event: Event) {
+    // Internal so tests can queue an event and cancel in the same main actor turn.
+    func deliver(_ event: Event) {
         let onEvent = onEvent
         DispatchQueue.main.async {
             MainActor.assumeIsolated { onEvent(event) }

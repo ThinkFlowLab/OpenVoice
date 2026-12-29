@@ -36,6 +36,12 @@ use tokio::{
 // catches up (backpressure); the client's sends then wait. Nothing is
 // dropped and the session goes on.
 const QUEUED: usize = 4;
+// But not while the Agent answers: that can act on the Mac for minutes, and
+// a Stop or an answer to its question must not wait behind the audio. Then
+// the session reads on, and holds what is not for the Agent until there is
+// room: at most a minute of audio, later audio is dropped.
+const HELD: usize = 60 * 32_000;
+const HELD_FRAMES: usize = 10_000;
 // As Python: a session lasts as long as the client keeps sending; only 30 s
 // without a frame ends it. Memory stays bounded: one utterance holds at most
 // the audio limit, and at most QUEUED wait for recognition, plus what the
@@ -218,6 +224,8 @@ pub(crate) struct Options {
     history: Vec<Turn>,
     selected_text: String,
     output_language: Option<&'static str>,
+    /// Respond only (Labs): whether the model may do tasks in the Mac's apps.
+    computer: crate::desktop::Computer,
 }
 
 fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
@@ -312,6 +320,7 @@ impl Options {
             output_language: self.output_language,
             speakers: false,
             spoken: None,
+            computer: self.computer.clone(),
         }
     }
 
@@ -445,9 +454,9 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             .ok_or(BAD)?,
     };
     let context = Context::parse(value.get("context")).ok_or(BAD)?;
-    // Computer use (Labs) is not offered by this host yet: the option is
-    // checked as the prototype checks it and then has no effect.
-    crate::desktop::Computer::parse(value.get("computer")).ok_or(BAD)?;
+    // Computer use (Labs): checked as the prototype checks it; it has an effect
+    // only in respond mode, on a host with the engine.
+    let computer = crate::desktop::Computer::parse(value.get("computer")).ok_or(BAD)?;
     let style = context.style();
     // Python infers a style only for polish; translate's clean-up has none.
     let hinted = if mode == Mode::Polish {
@@ -469,6 +478,7 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
         style,
         settings,
         history: context::history(value.get("history")),
+        computer,
         selected_text: context.selected_text,
         output_language,
     })
@@ -574,6 +584,10 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
     } else {
         None
     };
+    // Agent with computer use (Labs): the window feed runs for the session.
+    let _feed = (config.options.mode == Mode::Respond)
+        .then(|| crate::desktop::agent::session_feed(&config.options.computer))
+        .flatten();
     event(ws, json!({"type":"ready","request_id":config.options.id})).await?;
     let mut session = Session {
         ws,
@@ -582,12 +596,14 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
             .vad
             .map(|(model, end_ms)| Segmenter::new(model, end_ms, seconds)),
         pending: VecDeque::new(),
+        held: VecDeque::new(),
         press: Press::new(seconds),
         worker,
         partial: None,
         partial_from: 0,
         history: config.options.history.clone(),
         asking: None,
+        task: None,
         replies: Vec::new(),
         terms: Arc::default(),
         learning: Learning::default(),
@@ -619,6 +635,18 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
     }
 }
 
+/// The next frame to take in: the held ones go first, when they may.
+async fn next_input(
+    take: bool,
+    held: &mut VecDeque<Message>,
+    ws: &mut WebSocket,
+) -> Result<Message> {
+    if take && let Some(frame) = held.pop_front() {
+        return Ok(frame);
+    }
+    receive(ws).await
+}
+
 type Request<'a> = Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
 /// A recognition, and its speaker's label still to come.
 type Heard<'a> = Pin<Box<dyn Future<Output = (Option<String>, Option<Pending>)> + Send + 'a>>;
@@ -642,7 +670,11 @@ async fn partial_done(slot: &mut Option<Partial<'_>>) -> (usize, Option<String>)
 struct Reply<'a> {
     n: usize,
     pcm: Vec<u8>,
-    id: String,
+    /// The action asked about; `None` for speech while this session's
+    /// computer-use task runs and nothing is asked.
+    id: Option<String>,
+    /// The task that ran when this was said.
+    task: Option<u64>,
     /// The recognition, and the label it waits for.
     request: Heard<'a>,
 }
@@ -704,6 +736,8 @@ pub(crate) struct Session<'a> {
     stopped: bool,
     segmenter: Option<Segmenter>,
     pending: VecDeque<Item>,
+    /// Read while the queue was full, for when it has room (`hold`).
+    held: VecDeque<Message>,
     press: Press,
     worker: Option<&'a Worker>,
     partial: Option<Partial<'a>>,
@@ -713,6 +747,10 @@ pub(crate) struct Session<'a> {
     history: Vec<Turn>,
     /// The action this session was last asked to confirm.
     asking: Option<String>,
+    /// Labs: a computer-use task this session started runs now, as
+    /// the prototype's `desk["owner"] is worker`: its number. It lives in this
+    /// session's own request, so it ends with the session.
+    task: Option<u64>,
     /// Spoken answers to a waiting action, each recognised on its own, as
     /// Python's reply tasks.
     replies: Vec<Reply<'a>>,
@@ -812,7 +850,7 @@ impl<'a> Session<'a> {
 
     async fn idle(&mut self, config: &Start) -> Result<()> {
         tokio::select! {
-            incoming = receive(self.ws) => self.input(incoming?, config).await,
+            incoming = next_input(true, &mut self.held, self.ws) => self.input(incoming?, config).await,
             (n, text) = partial_done(&mut self.partial) => {
                 self.partial = None;
                 self.deliver(n, text, config).await
@@ -822,12 +860,16 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// A spoken answer to the waiting action: a yes or no answers it;
-    /// anything else declines it and is processed as a new request. Nothing
-    /// recognised (a cough) leaves the action waiting.
+    /// A spoken answer to the waiting action: a yes, a no or the name of a
+    /// choice it offers answers it. Anything else declines an MCP action and
+    /// is processed as a new request; at a question of this session's task
+    /// it goes to the task, and the question waits on. Nothing recognised (a
+    /// cough) leaves the action waiting.
     async fn answered(
         &mut self,
-        Reply { n, pcm, id, .. }: Reply<'_>,
+        Reply {
+            n, pcm, id, task, ..
+        }: Reply<'_>,
         (heard, mut label): (Option<String>, Option<Pending>),
         config: &Start,
     ) -> Result<()> {
@@ -839,28 +881,39 @@ impl<'a> Session<'a> {
         if heard.is_empty() {
             return Ok(());
         }
-        let said = respond::yes_or_no(heard);
-        respond::resolve(&id, said == Some(true));
-        match said {
-            None => {
+        let is_stop = crate::desktop::is_stop(heard);
+        // A stop word stops this session's task, not just its question.
+        let said = match &id {
+            Some(_) if task.is_some() && is_stop => None,
+            Some(id) => respond::hear(id, heard),
+            None => None,
+        };
+        // The prototype's `to_task`: speech while this session's task runs:
+        // a stop word stops it, anything else goes to its next step.
+        let (key, to) = match (said, task) {
+            // The choice the question got: for an app, a yes is "session".
+            (Some(choice), _) => ("answer", choice),
+            (None, Some(task)) if is_stop && crate::desktop::stop_own(task) => ("task", "stop"),
+            (None, Some(task)) if !is_stop && crate::desktop::say(task, heard) => ("task", "said"),
+            // The task it was said to ended while this was recognised, or
+            // there was none: a new request.
+            _ => {
                 self.pending.push_back(Item::Utterance(n, pcm, label));
+                return Ok(());
+            }
+        };
+        let mut value = json!({"type":"transcript","utterance":n,"raw":heard});
+        value[key] = json!(to);
+        match label.take() {
+            // The session reads on while the label comes.
+            Some(mut label) => {
+                self.answers.push_back(Box::pin(async move {
+                    labelled(&mut value, label.get().await);
+                    value
+                }));
                 Ok(())
             }
-            Some(yes) => {
-                let mut value = json!({"type":"transcript","utterance":n,"raw":heard,
-                                       "answer":if yes {"yes"} else {"no"}});
-                match label.take() {
-                    // The session reads on while the label comes.
-                    Some(mut label) => {
-                        self.answers.push_back(Box::pin(async move {
-                            labelled(&mut value, label.get().await);
-                            value
-                        }));
-                        Ok(())
-                    }
-                    None => event(self.ws, value).await,
-                }
-            }
+            None => event(self.ws, value).await,
         }
     }
 
@@ -868,6 +921,9 @@ impl<'a> Session<'a> {
     async fn forward(&mut self, n: usize, (kind, data): (&'static str, Value)) -> Result<()> {
         if kind == "confirm" {
             self.asking = data["id"].as_str().map(str::to_owned);
+        }
+        if kind == "task" {
+            self.task = data["id"].as_u64().filter(|_| data["state"] == "started");
         }
         let mut value = json!({"type":kind,"utterance":n});
         if let (Some(out), Value::Object(fields)) = (value.as_object_mut(), data) {
@@ -879,6 +935,34 @@ impl<'a> Session<'a> {
     async fn input(&mut self, frame: Message, config: &Start) -> Result<()> {
         self.frame(frame, config).await?;
         self.schedule(config);
+        Ok(())
+    }
+
+    /// A frame read while the queue is full: what the Agent waits for goes
+    /// to it at once, the rest is held for its turn.
+    async fn hold(&mut self, frame: Message, config: &Start) -> Result<()> {
+        if matches!(frame, Message::Text(_)) {
+            let message = control(frame.clone())?;
+            if message["type"] == "confirm" || message["type"] == "task_stop" {
+                return self.input(frame, config).await;
+            }
+            if let Some(task) = self.task.filter(|_| message == json!({"type":"stop"})) {
+                // The session ends in its turn; its task ends now.
+                crate::desktop::stop_own(task);
+            }
+        }
+        let size = |frame: &Message| match frame {
+            Message::Binary(bytes) => bytes.len(),
+            _ => 0,
+        };
+        let audio = size(&frame);
+        if audio > 0 && audio + self.held.iter().map(size).sum::<usize>() > HELD {
+            return Ok(());
+        }
+        if self.held.len() >= HELD_FRAMES {
+            return Err(BAD);
+        }
+        self.held.push_back(frame);
         Ok(())
     }
 
@@ -919,6 +1003,10 @@ impl<'a> Session<'a> {
                 if message != json!({"type":"stop"}) {
                     return Err(BAD);
                 }
+                if let Some(task) = self.task {
+                    // The session ends: its task stops, then is answered.
+                    crate::desktop::stop_own(task);
+                }
                 self.stopped = true;
                 match &mut self.segmenter {
                     Some(segmenter) => segmenter.stop(),
@@ -948,7 +1036,10 @@ impl<'a> Session<'a> {
                     let kind = if let Some(audio) = pcm {
                         let label = self.label(start_ms, end_ms, config);
                         let asked = self.asking.clone().filter(|id| respond::waiting(id));
-                        if let (Some(id), Some(worker)) = (asked, self.worker) {
+                        // While this session's task runs, speech goes to it
+                        // on a side path: the queue waits for the task.
+                        let aside = asked.is_some() || self.task.is_some();
+                        if let (true, id, Some(worker)) = (aside, asked, self.worker) {
                             // The action asked about now, not whichever waits
                             // once the reply is recognised.
                             let fast = worker.has_fast();
@@ -960,6 +1051,7 @@ impl<'a> Session<'a> {
                                 n,
                                 pcm: audio,
                                 id,
+                                task: self.task,
                                 request: Box::pin(async move {
                                     let heard = if heard.iter().all(|&b| b == 0) {
                                         None
@@ -1013,7 +1105,7 @@ impl<'a> Session<'a> {
 
     // Keep capturing while one request is outstanding, until QUEUED
     // utterances wait: then only the request, as Python's full queue pauses
-    // its reader. No spawned work survives a disconnect. After stop only
+    // its reader, or for the Agent what `hold` takes. No spawned work survives a disconnect. After stop only
     // transport controls are valid.
     async fn wait<T>(&mut self, config: &Start, request: impl Future<Output = T>) -> Result<T> {
         self.wait_events(config, request, None).await
@@ -1047,9 +1139,17 @@ impl<'a> Session<'a> {
             }
             // Spoken answers being recognised count too, so their audio
             // stays bounded; Python's reply tasks are not counted.
-            let reading = self.pending.len() + self.replies.len() < QUEUED;
+            let room = self.pending.len() + self.replies.len() < QUEUED;
+            let agent = events.is_some();
             tokio::select! {
-                incoming = receive(self.ws), if reading => self.input(incoming?,config).await?,
+                incoming = next_input(room, &mut self.held, self.ws), if room || agent => {
+                    let incoming = incoming?;
+                    if room {
+                        self.input(incoming, config).await?;
+                    } else {
+                        self.hold(incoming, config).await?;
+                    }
+                }
                 (n, text) = partial_done(&mut self.partial) => {
                     self.partial = None;
                     self.deliver(n, text, config).await?;

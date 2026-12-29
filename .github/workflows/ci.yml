@@ -1,5 +1,5 @@
 # .github/workflows/ci.yml
-# The changes job selects the app and factory jobs. See docs/contributor-ci-matrix.md for job selection,
+# The changes job selects app-build and factory. See docs/contributor-ci-matrix.md for job selection,
 # local reproduction and the documented required checks.
 name: CI
 on:
@@ -47,7 +47,7 @@ jobs:
         run: ruff check host --select E9,F
       - name: Test (no models needed; backends are faked)
         if: hashFiles('host/requirements.txt') != ''
-        run: python -m pytest -q host .github/release/test_gate.py
+        run: python -m pytest -q host .github/release/test_gate.py .github/test_app_gate.py
 
   # The Python host against the shared contract runner. Like the Rust host's job below, a failure fails the
   # workflow (#318): both hosts must pass the same checks.
@@ -254,7 +254,7 @@ jobs:
           FACTORY_SCHEMAS=.factory-spec/schemas python -m pytest -q .github/test_factory.py
 
   # Builds and tests Swift, then checks the bundled release-mode Rust host. The candidate workflow builds the DMG.
-  app:
+  app-build:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     # macOS 27 with Xcode 27, as the release build: from the macOS 27 SDK on, SwiftUI's @State is a macro whose
@@ -322,3 +322,38 @@ jobs:
           tests/contract/target/debug/contract --host-cmd \
             "'$RUNNER_TEMP/OpenVoice.app/Contents/Resources/rust-host/openvoice-host' --contract-asr --contract-polish --contract-mt --contract-summarize" \
             --silero-pcm "$HOME/.cache/openvoice-contract/hello.pcm"
+
+  # Keep the required app context even if change detection or the Mac job fails.
+  app:
+    needs: [changes, app-build]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify App selection and result
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          APP_SELECTED: ${{ needs.changes.outputs.app }}
+          FACTORY_SELECTED: ${{ needs.changes.outputs.factory }}
+          APP_BUILD_RESULT: ${{ needs.app-build.result }}
+        run: |
+          if [[ "$CHANGES_RESULT" != success ]]; then
+            echo "::error::Change detection did not succeed ($CHANGES_RESULT)."
+            exit 1
+          fi
+          if [[ "$FACTORY_SELECTED" != true && "$FACTORY_SELECTED" != false ]]; then
+            echo "::error::Change detection did not produce a valid factory output."
+            exit 1
+          fi
+          case "$APP_SELECTED" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) echo "::error::Change detection did not produce a valid app output."; exit 1 ;;
+          esac
+          if [[ "$APP_BUILD_RESULT" != "$expected" ]]; then
+            echo "::error::Expected app-build to be $expected, got $APP_BUILD_RESULT."
+            exit 1
+          fi
+          if [[ "$expected" == skipped ]]; then
+            echo "App build intentionally skipped by change detection."
+          fi

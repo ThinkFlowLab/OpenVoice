@@ -476,8 +476,8 @@ worker timeout 60 seconds. Disconnect cancels the pending response.
 
 ### Model context
 
-Translation, summaries and respond's answers ask for some output tokens
-and, as Python's `room`, cap them at the context the model's server
+Translation, clean-up, summaries and respond's answers ask for some output
+tokens and, as Python's `room`, cap them at the context the model's server
 reports, which vLLM would otherwise refuse:
 
 - `GET /v1/models` on the model's server, with Python's three-second
@@ -517,8 +517,11 @@ any change there.
 - The request is Python's: the `cleanup.txt` policy and the transcript's
   language as the system message; the settings (style, dictionary, context,
   as the request set them) and the transcript as the user's JSON envelope,
-  written as Python's `json.dumps` writes it. The request may be up to
-  2 MiB; the reply up to 4 MiB, within 60 seconds. Disconnect cancels it.
+  written as Python's `json.dumps` writes it. `max_tokens` is twice the
+  transcript's Unicode scalar count plus 64, capped at the model's context
+  (see [Model context](#model-context)), so an answer to the transcript or a
+  loop stops early; Python sends no cap. The request may be up to 2 MiB; the
+  reply up to 4 MiB, within 60 seconds. Disconnect cancels it.
 - The edit must finish with `stop` and pass Python's guard: a
   self-correction may only delete words, a question must stay the same
   question, and any other edit must keep 70% of the words (difflib's

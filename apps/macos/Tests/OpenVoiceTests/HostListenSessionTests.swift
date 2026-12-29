@@ -359,6 +359,8 @@ struct HostListenLifecycleTests {
             try host.send(#"{"type":"partial","utterance":1,"text":"hel"}"#)
             try await waitFor("partial before stop") { trace.events.count >= 3 }
             session.stop()
+            session.stop()
+            session.sendAudio(Data([1, 2]))  // late microphone callback
             try await waitFor("stop") { host.received.count >= 3 }
             try checkStop(host.received[2])
             try host.send(#"{"type":"speech_end","utterance":1,"start_ms":0,"end_ms":100}"#)
@@ -378,6 +380,7 @@ struct HostListenLifecycleTests {
         let trace = ListenTrace()
         try await trace.run(port: port, host: host) { session in
             session.sendAudio(pcm)
+            session.stop()
             // Refuse any transparent retry too.
             host.shutdown()
         }
@@ -432,7 +435,8 @@ struct HostListenLifecycleTests {
     }
 
     // F1: releasing the key before the upgrade must still finish the captured audio.
-    @Test func stopDuringHandshakeFollowsStartAndBufferedAudio() async throws {
+    @Test(arguments: [false, true])
+    func stopDuringHandshakeFollowsStartAndBufferedAudio(repeatStop: Bool) async throws {
         let host = try SlowHost()
         defer { host.shutdown() }
         let port = try await host.start()
@@ -440,6 +444,10 @@ struct HostListenLifecycleTests {
         try await trace.run(port: port, host: host) { session in
             session.sendAudio(pcm)
             session.stop()
+            if repeatStop {
+                session.stop()
+                session.sendAudio(Data([1, 2]))
+            }
             try host.open()
             try await waitFor("start, buffered audio and stop") { host.received.count >= 3 }
             let frames = host.received
@@ -457,7 +465,8 @@ struct HostListenLifecycleTests {
         #expect(host.received.count == 3)
     }
 
-    @Test func cancelDuringHandshakeDropsBufferedAudio() async throws {
+    @Test(arguments: [false, true])
+    func cancelDuringHandshakeDropsBufferedAudio(stopFirst: Bool) async throws {
         let host = try SlowHost()
         defer { host.shutdown() }
         let port = try await host.start()
@@ -468,6 +477,7 @@ struct HostListenLifecycleTests {
         }
         try await trace.run(port: port, host: host, cancelling: true) { session in
             session.sendAudio(pcm)
+            if stopFirst { session.stop() }
             session.cancel()
             try host.open()
             try await host.waitForPeerEnd()

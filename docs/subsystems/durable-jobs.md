@@ -21,7 +21,7 @@ Status: Listen milestone. Code: `host/jobs/__init__.py` (the store, cutting, joi
 ## Cancel and delete
 
 - `POST /v1/jobs/{id}/cancel` stops the job where it is. The model request in flight is cancelled, not left to finish. The text of the pieces done is kept. A job that finishes while it is being stopped stays `done`.
-- `DELETE /v1/jobs/{id}` stops the job if it runs, and deletes its folder, recording included. On the Rust host, a folder that cannot be removed answers `500 internal` and the job stays; the same request can be sent again.
+- `DELETE /v1/jobs/{id}` stops the job if it runs, and deletes its folder, recording included. On the Rust host, a delete that cannot finish answers `500 internal`, and the same request can be sent again. The job is saved as `cancelled` first, so it doesn't run again, after a restart either, and its folder is renamed aside before it is removed, so a removal that stops part way leaves no half job: the next delete or start removes the rest.
 
 ## Storage
 

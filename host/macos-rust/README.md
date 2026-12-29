@@ -744,10 +744,16 @@ and `host/jobs/__init__.py`, with the same routes, statuses and errors
   leaves it (#357).
 - **Cancel and delete:** both abort the job's task, which drops its model
   request at once, and wait for it. A job that finished meanwhile stays
-  `done`. Delete then removes the folder. A cancel that cannot be saved
-  gets `500 internal`, as in Python, and can be repeated: the job would
-  otherwise resume after a restart. So does a delete that cannot remove the
-  folder (#357); Python answers `204` there.
+  `done`. Delete then saves an active job as `cancelled`, renames its
+  folder aside (`.deleted-<id>`) and removes it. A cancel that cannot be
+  saved gets `500 internal`, as in Python, and can be repeated: the job
+  would otherwise resume after a restart. So does a delete that cannot
+  finish (#357), and the job doesn't run again meanwhile, after a restart
+  either; Python answers `204` there. A removal that stops part way leaves
+  only the folder aside: the job is gone, and the same `DELETE` removes the
+  rest, as does the next start. `DELETE` also removes a job folder without
+  a readable `job.json`. Startup logs a recording or folder it cannot
+  remove, by error kind only.
 
 ## Respond mode, tools and confirmations (#318)
 

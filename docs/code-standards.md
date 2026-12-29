@@ -41,7 +41,7 @@ Before approving, a reviewer checks:
 5. The docs listed under "Every PR" are updated, and describe the code as it is.
 6. Third-party code, prompts and models carry their licence and attribution.
 
-A blocking problem gets **Request changes** with the fix. Mark suggestions that can wait as non-blocking. PRs merge only when `host`, `repo-rules`, `docs` and `app` satisfy their status checks on the exact head being merged, with the approval [contributors.md](contributors.md#4-review-and-merge) asks for. GitHub accepts a conditional `app` job skip for the status check. Follow the merge strategy in the contributor guide.
+A blocking problem gets **Request changes** with the fix. Mark suggestions that can wait as non-blocking. PRs merge only when `host`, `repo-rules`, `docs` and `app` satisfy their status checks on the exact head being merged, with the approval [contributors.md](contributors.md#4-review-and-merge) asks for. The [`app` gate](contributor-ci-matrix.md#reproduce-job-selection) verifies any intentional `app-build` skip. Follow the merge strategy in the contributor guide.
 
 ## Agent-facing text
 

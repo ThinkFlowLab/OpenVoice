@@ -246,30 +246,33 @@ fn respond_answers_typed_requests_with_history_and_selection() {
     assert_eq!(result["models"], json!({"llm": "experimental-polish-stub"}));
     assert!(result["timings_ms"]["respond"].is_u64());
 
-    // Cut off: never inserted.
-    let answer = post(
-        &a.host,
-        "/v1/respond",
-        r#"{"text":"Write an endless story."}"#,
-    );
-    let (stream, _) = a.chat();
-    reply(stream, 200, &streamed(&["Once upon"], None, "length"));
-    let (status, result) = answer.join().unwrap();
-    assert_eq!(status, 200);
-    assert_eq!(
-        (result["text"].clone(), result["warnings"].clone()),
-        (json!(""), json!(["respond_failed"]))
-    );
-    assert!(
-        result["request_id"]
-            .as_str()
-            .unwrap()
-            .starts_with("experimental-")
-    );
+    // Cut off, at the length limit or by a content filter: never inserted.
+    for reason in ["length", "content_filter"] {
+        let answer = post(
+            &a.host,
+            "/v1/respond",
+            r#"{"text":"Write an endless story."}"#,
+        );
+        let (stream, _) = a.chat();
+        reply(stream, 200, &streamed(&["Once upon"], None, reason));
+        let (status, result) = answer.join().unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(
+            (result["text"].clone(), result["warnings"].clone()),
+            (json!(""), json!(["respond_failed"])),
+            "{reason}"
+        );
+        assert!(
+            result["request_id"]
+                .as_str()
+                .unwrap()
+                .starts_with("experimental-")
+        );
+    }
 
     // No finish_reason at all, with or without [DONE]: an answer, as in
-    // Python. Only "length" marks a cut-off; servers that leave the reason
-    // out would otherwise never answer (#357).
+    // Python. Only "length" and "content_filter" mark a cut-off; servers
+    // that leave the reason out would otherwise never answer (#357).
     for end in ["data: [DONE]\n\n", ""] {
         let answer = post(&a.host, "/v1/respond", r#"{"text":"Say hi."}"#);
         let (stream, _) = a.chat();

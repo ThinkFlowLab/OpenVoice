@@ -757,8 +757,9 @@ the Python host's `respond`, `ask` and `resolve`: the same prompt (date only
 when the request is about time or tools may act, the answer's language,
 the selection), the streamed tool loop with at most two tool rounds, a tool
 call the model writes as text, and `tidy` on the answer. A cut-off answer
-(`finish_reason: "length"`) is never returned; the result then carries
-`respond_failed`, with `tool_calls` either way.
+(`finish_reason: "length"`, or `"content_filter"` from a server that
+filters) is never returned; the result then carries `respond_failed`, with
+`tool_calls` either way. Python returns a filtered answer.
 
 - `OPENVOICE_TOOLS=1` offers `get_weather` (wttr.in) and `web_search`
   (Wikipedia), never with selected text. `OPENVOICE_CONTACT` goes in the

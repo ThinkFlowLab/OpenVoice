@@ -374,8 +374,9 @@ pub async fn respond(
         if !buffer.is_empty() && line(&buffer, &mut text, &mut shown).is_none() {
             return failed(calls);
         }
-        // Cut off: inserting it would replace the selection with part of the text.
-        if finish.as_deref() == Some("length") {
+        // Cut off, at the length limit or by the server's content filter:
+        // inserting it would replace the selection with part of the text.
+        if matches!(finish.as_deref(), Some("length" | "content_filter")) {
             return failed(calls);
         }
         if last {

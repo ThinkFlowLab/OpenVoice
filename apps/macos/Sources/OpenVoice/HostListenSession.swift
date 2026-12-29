@@ -345,10 +345,10 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
                 let pcm = error?["retryable"] as? Bool == true ? span.flatMap { audio.slice(startMs: $0.start, endMs: $0.end) } : nil
                 deliver(.sentenceFailed(message, retry: pcm.map { SentenceAudio(wav: SessionAudio.wav($0), options: options) }))
             } else {
-                finish(.failed(message))
+                finish(.failed(message), closeSocket: true)
             }
         case "done":
-            finish(.done)
+            finish(.done, closeSocket: true)
         default:
             break  // transcript: not used yet
         }
@@ -445,9 +445,13 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     /// Reports the end of the session once, and releases the URLSession,
     /// which otherwise keeps itself and this delegate alive.
-    private func finish(_ event: Event) {
+    private func finish(_ event: Event, closeSocket: Bool = false) {
         guard flags.withLock({ $0.terminate(.finished) }) else { return }
         deliver(event)
+        // After a terminal text frame we stop receiving. Invalidation alone
+        // waits for the still-running WebSocket, so close our side explicitly.
+        // A receive failure or task completion already ends the transport.
+        if closeSocket { task?.cancel(with: .normalClosure, reason: nil) }
         session?.finishTasksAndInvalidate()
     }
 }

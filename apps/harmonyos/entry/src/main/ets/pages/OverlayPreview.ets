@@ -10,29 +10,35 @@ struct OverlayPreview {
   @StorageLink('voiceMode') mode: string = 'transcribe';
   @StorageLink('dictationState') phase: string = 'idle';
   @StorageLink('dictationPartial') partial: string = '';
+  @StorageLink('dictationError') error: string = '';
   @StorageLink('overlayFeedbackKind') feedback: string = '';
   @StorageLink('overlayFeedbackText') text: string = '';
 
   private status(): RecordingOverlayStatus {
+    if (this.phase === 'draft') return 'preview';
     if (this.feedback === 'error') return 'error';
     if (this.feedback === 'result') return 'result';
     if (this.feedback === 'permission') return 'processing';
-    if (this.phase === 'draft') return 'preview';
     return this.phase === 'recording' ? 'listening' : 'processing';
   }
 
   private label(): string {
+    if (this.phase === 'draft') {
+      const hint = 'Focus your editor, then insert at the current caret';
+      const error = this.feedback === 'error' ? this.text : '';
+      const detail = this.error && error ? this.error + '\n' + error : this.error || error;
+      return detail ? detail + '\n' + hint : hint;
+    }
     if (this.feedback === 'permission') return 'Permission required';
     if (this.feedback === 'result') return 'Inserted';
     if (this.feedback === 'error') return 'Session error';
-    if (this.phase === 'draft') return 'Focus your editor, then insert at the current caret';
     if (this.phase === 'recording') return 'Listening';
     return this.phase === 'finishing' ? 'Finishing' : 'Connecting';
   }
 
   private content(): string {
-    if (this.feedback.length) return this.text;
     if (this.phase === 'draft') return this.draft;
+    if (this.feedback.length) return this.text;
     if (this.partial.length) return this.partial;
     if (this.draft.length) return this.draft;
     if (this.phase === 'recording') return 'Speak naturally. Use Stop when finished.';

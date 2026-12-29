@@ -45,8 +45,8 @@ export function hasOverlayFeedback(): boolean { return feedbackTimer >= 0; }
 export async function refreshOverlayInteraction(): Promise<void> {
   if (!overlayWindow) { return; }
   const phase = AppStorage.get<string>('dictationState');
-  await overlayWindow.setWindowTouchable((phase === 'recording' || phase === 'draft') &&
-    (AppStorage.get<string>('overlayFeedbackKind') ?? '') === '');
+  await overlayWindow.setWindowTouchable(phase === 'draft' ||
+    (phase === 'recording' && (AppStorage.get<string>('overlayFeedbackKind') ?? '') === ''));
 }
 
 export async function showPermissionHint(text: string): Promise<void> {

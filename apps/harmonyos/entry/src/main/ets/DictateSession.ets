@@ -147,11 +147,15 @@ export async function confirmDraft(): Promise<void> {
   } catch (error) {
     if (!cancelled) { await showOverlayFeedback('error', (error as Error).message); }
   } finally {
-    if (inserted || cancelled) clearDraft();
+    if (inserted || cancelled) {
+      clearDraft();
+      AppStorage.set('dictationError', '');
+    }
     AppStorage.set('dictationState', cancelled ? 'idle' : inserted ? 'complete' : 'draft');
     requesting = false;
     stateListener?.();
     if (cancelled) { await hideOverlayWindow(); }
+    else if (!inserted) { await refreshOverlayInteraction(); }
   }
 }
 
@@ -282,6 +286,7 @@ export async function cancelDictation(): Promise<void> {
   if (AppStorage.get<string>('dictationState') === 'draft') {
     clearOverlayFeedback();
     clearDraft();
+    AppStorage.set('dictationError', '');
     AppStorage.set('dictationState', 'idle');
     stateListener?.();
     await hideOverlayWindow();
@@ -656,6 +661,7 @@ class ListenSession {
 
   async end(state: string, message: string): Promise<void> {
     if (!this.active) { return; }
+    const discard = state === 'idle';
     this.active = false; // Invalidate queued events and guarded clipboard operations first.
     this.pcm.close();
     this.clearTimer();
@@ -676,27 +682,35 @@ class ListenSession {
         await audioCapture.stop();
         await this.insertion?.catch(() => {});
       }
-      if (state === 'idle') { clearOverlayFeedback(); }
-      if (state === 'complete' && readDraft()) {
+      if (state === 'idle' || cancelled) { clearOverlayFeedback(); }
+      if (state !== 'error' && (state === 'idle' || cancelled || !readDraft()) && !hasOverlayFeedback()) {
+        await hideOverlayWindow();
+      }
+    } catch (error) {
+      const cleanupError = 'Session cleanup failed: ' + String(error);
+      message = state === 'error' && message ? message + '\n' + cleanupError : cleanupError;
+      state = 'error';
+    } finally {
+      if (state === 'complete' && cancelled) { state = 'idle'; }
+      if ((state === 'complete' || state === 'error') && !discard && !cancelled && readDraft()) {
         state = 'draft';
       }
-      if (state !== 'draft' && state !== 'error' && !hasOverlayFeedback()) { await hideOverlayWindow(); }
-    } catch (error) {
-      state = 'error';
-      message = 'Session cleanup failed: ' + String(error);
-    } finally {
       if (this.mode === 'agent') {
         AppStorage.set('resetPending', false);
         AppStorage.set('answerPreview', '');
         AppStorage.set('question', '');
       }
       if (state !== 'draft') { clearDraft(); }
-      this.setPhase(state);
       AppStorage.set('dictationError', message);
+      this.setPhase(state);
       AppStorage.set('dictationPartial', '');
       if (current === this) { current = undefined; }
     }
     if (state === 'error') { await showOverlayFeedback('error', message); }
+    else if (state === 'draft' && message) {
+      clearOverlayFeedback();
+      await showOverlayWindow();
+    }
   }
 
   private log(message: string): void {

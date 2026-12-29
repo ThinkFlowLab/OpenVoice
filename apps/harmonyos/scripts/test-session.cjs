@@ -9,7 +9,7 @@ const source = path.resolve(__dirname, '../entry/src/main/ets');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 
-function harness({ connectFails = false, authorized = true, autoReady = true, authorizationQuery = 0 } = {}) {
+function harness({ connectFails = false, authorized = true, autoReady = true, authorizationQuery = 0, stopFails = false } = {}) {
   const values = new Map([['audioCaptureState', 'idle']]);
   const timers = new Map();
   const sockets = [];
@@ -68,7 +68,11 @@ function harness({ connectFails = false, authorized = true, autoReady = true, au
     './AudioCapture': { audioCapture: {
       async refreshPermission() { return true; },
       async start(_context, onPCM) { input = onPCM; values.set('audioCaptureState', 'recording'); },
-      async stop() { input = undefined; values.set('audioCaptureState', 'idle'); }
+      async stop() {
+        input = undefined;
+        values.set('audioCaptureState', 'idle');
+        if (stopFails) throw new Error('Audio stop failed');
+      }
     } },
     './BuildInfo': { BUILD_LABEL: 'test', LOG_DOMAIN: 0, LOG_TAG: 'test' },
     './HostRuntime': { hostRuntime: { isReady: true } },
@@ -426,6 +430,75 @@ function runtimeHarness() {
   await flush(); await flush();
   assert.deepEqual(c.pasted, ['new session']);
   console.log('PASS cancel during clipboard write, stale events, next session');
+
+  for (const [termination, errorText] of [
+    ['host', /Host failed/], ['close', /disconnected before done/], ['timeout', /finishing progress/],
+    ['cleanup', /Audio stop failed/], ['host and cleanup', /Host failed\nSession cleanup failed/],
+    ['cancel', null], ['cancel with cleanup failure', /Audio stop failed/]
+  ]) {
+    const h = harness({ stopFails: termination.includes('cleanup') });
+    h.values.set('insertMode', 'afterConfirm');
+    await h.api.requestDictation({});
+    const s = h.sockets[0];
+    const lateMessage = s.callbacks.get('message');
+    s.event(final(1, 'Saved draft'));
+    await flush();
+    switch (termination) {
+      case 'host':
+      case 'host and cleanup':
+        s.event({ type: 'error', error: { code: 'internal', message: 'Host failed' } });
+        break;
+      case 'close':
+        s.emit('close');
+        break;
+      case 'timeout':
+        await h.api.stopDictation();
+        await h.expire(180000);
+        break;
+      case 'cleanup':
+        s.event({ type: 'done' });
+        break;
+      default:
+        await h.api.cancelDictation();
+    }
+    await flush();
+    lateMessage(undefined, JSON.stringify(final(2, 'Stale final')));
+    await flush();
+    assert.equal(h.api.isDictationActive(), false, termination);
+    assert.equal(h.values.get('audioCaptureState'), 'idle', termination);
+    assert.deepEqual(h.pasted, [], termination);
+    if (errorText) assert.match(h.values.get('dictationError'), errorText, termination);
+    if (termination.startsWith('cancel')) {
+      assert.equal(h.values.get('draftText'), '', termination);
+      assert.equal(h.values.get('dictationState'), errorText ? 'error' : 'idle', termination);
+      if (errorText) assert.match(h.values.get('overlayFeedbackText'), errorText, termination);
+      await h.api.confirmDraft();
+      assert.deepEqual(h.pasted, [], termination);
+      continue;
+    }
+    assert.equal(h.values.get('dictationState'), 'draft', termination);
+    assert.equal(h.values.get('draftText'), 'Saved draft', termination);
+    assert.equal(h.visible(), true, termination);
+    assert.equal(h.touchable(), true, termination);
+    if (termination === 'close') {
+      await h.api.cancelDictation();
+      await h.api.confirmDraft();
+      assert.equal(h.values.get('draftText'), '', termination);
+      assert.equal(h.visible(), false, termination);
+      assert.deepEqual(h.pasted, [], termination);
+    } else if (termination === 'host') {
+      h.setInjectResult(1);
+      await h.api.confirmDraft();
+      assert.equal(h.values.get('draftText'), 'Saved draft');
+      assert.equal(h.touchable(), true);
+      h.setInjectResult(0);
+      await Promise.all([h.api.requestDictation({}), h.api.confirmDraft()]);
+      assert.deepEqual(h.pasted, ['Saved draft']);
+      assert.equal(h.values.get('draftText'), '');
+      assert.equal(h.values.get('dictationError'), '');
+    }
+  }
+  console.log('PASS draft recovery after session failures, confirmation retry, discard and cancellation');
 
   const e = harness();
   await e.api.toggleDictation({});

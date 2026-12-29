@@ -13,6 +13,32 @@ const js = ts.transpileModule(modelSource, {
 const testModule = { exports: {} };
 vm.runInNewContext('(function(require, module, exports) { ' + js + '\n})', {})(assert.fail, testModule, testModule.exports);
 const model = testModule.exports;
+const pageSource = fs.readFileSync(path.join(ets, 'pages/OverlayPreview.ets'), 'utf8');
+const pageLogic = pageSource.slice(pageSource.indexOf('struct OverlayPreview'), pageSource.indexOf('  build()'))
+  .replace('struct OverlayPreview', 'class OverlayPreview')
+  .replace(/@StorageLink\('[^']+'\) /g, '');
+const pageJs = ts.transpileModule(pageLogic + '}\nOverlayPreview;', {
+  compilerOptions: { target: ts.ScriptTarget.ES2021 }
+}).outputText;
+const Preview = vm.runInNewContext(pageJs);
+
+test('a failed session keeps the draft and its controls visible alongside error feedback', () => {
+  const page = new Preview();
+  page.phase = 'draft';
+  page.draft = 'Saved draft';
+  page.error = 'Host disconnected';
+  page.feedback = 'error';
+  page.text = 'Paste failed';
+  assert.equal(page.status(), 'preview');
+  assert.equal(page.content(), 'Saved draft');
+  assert.match(page.label(), /Host disconnected/);
+  assert.match(page.label(), /Paste failed/);
+  assert.equal(model.getRecordingOverlayControls(page.status(), { onConfirm() {}, onCancel() {} }).confirm, true);
+  assert.equal(model.getRecordingOverlayControls(page.status(), { onConfirm() {}, onCancel() {} }).cancel, true);
+  page.phase = 'error';
+  assert.equal(page.status(), 'error');
+  assert.equal(page.content(), 'Paste failed');
+});
 const json = value => JSON.parse(JSON.stringify(value));
 
 test('each presentation state exposes only its applicable controls', () => {

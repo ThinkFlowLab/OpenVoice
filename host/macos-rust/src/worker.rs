@@ -967,10 +967,14 @@ impl Worker {
         dictionary: &crate::dictionary::Dictionary,
     ) -> Option<String> {
         let route = self.chat.as_ref()?;
+        // As translation: an edit is about as long as the transcript, so a
+        // reply that answers it or loops is cut off and the raw text kept.
+        let wanted = 2 * raw.chars().count() as u64 + 64;
         let body = json!({
             "model": self.models.llm,
             "messages": crate::polish::messages(raw, settings),
             "temperature": 0,
+            "max_tokens": self.room("llm", &self.models.llm, wanted).await?,
         })
         .to_string();
         // The options are at most 1 MiB, so this bounds the request.

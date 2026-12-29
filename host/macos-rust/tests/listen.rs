@@ -445,6 +445,13 @@ fn check_final(ws: &mut Socket, raw: &str, text: &str, language: &str) {
     done(ws);
 }
 
+/// Answers the context lookup a model server gets before its first chat
+/// request with a cap, as Python's `room`: no context listed, so none applies.
+fn context(listener: &TcpListener) {
+    let (stream, _) = worker_request(listener, "GET", "/v1/models", 0);
+    reply(stream, 200, r#"{"data":[]}"#);
+}
+
 fn reply(mut stream: TcpStream, status: u16, body: &str) {
     write!(
         stream,
@@ -938,6 +945,8 @@ struct Polish {
     host: Host,
     chat: TcpListener,
     trap: TcpListener,
+    // The host asks for the model's context once, before its first clean-up.
+    asked: std::cell::Cell<bool>,
 }
 
 impl Polish {
@@ -961,7 +970,12 @@ impl Polish {
             }
             extra(cmd);
         });
-        Self { host, chat, trap }
+        Self {
+            host,
+            chat,
+            trap,
+            asked: Default::default(),
+        }
     }
 
     fn session(&self, raw: &str, explicit: bool) -> Socket {
@@ -987,8 +1001,17 @@ impl Polish {
         ws
     }
 
+    /// The next clean-up request, after the context lookup the first one
+    /// brings.
+    fn cleanup(&self) -> (TcpStream, Vec<u8>) {
+        if !self.asked.replace(true) {
+            context(&self.chat);
+        }
+        request(&self.chat, "/v1/chat/completions", 1 << 20)
+    }
+
     fn pending(&self, raw: &str) -> TcpStream {
-        let (stream, body) = request(&self.chat, "/v1/chat/completions", 1 << 20);
+        let (stream, body) = self.cleanup();
         let payload: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["model"], "experimental-polish-stub");
         assert_eq!(payload["temperature"], 0);
@@ -1003,6 +1026,9 @@ impl Polish {
         let envelope: Value =
             serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
         assert!(envelope == json!({"settings":{},"transcript":raw}));
+        // As translation: room for an edit about as long as the transcript,
+        // so one that answers it or loops stops early (#334).
+        assert_eq!(payload["max_tokens"], 2 * raw.chars().count() + 64);
         stream
     }
 
@@ -1181,7 +1207,7 @@ fn mixed_language_polish_preserves_raw_on_http_and_listen() {
                 assert_eq!(transcript["raw"], raw);
                 assert_eq!(transcript["language"], "zh");
             }
-            let (stream, sent) = request(&p.chat, "/v1/chat/completions", 1 << 20);
+            let (stream, sent) = p.cleanup();
             let sent: Value = serde_json::from_slice(&sent).unwrap();
             let envelope: Value =
                 serde_json::from_str(sent["messages"][1]["content"].as_str().unwrap()).unwrap();
@@ -1254,6 +1280,30 @@ fn polish_failure_timeout_redirect_and_bounds_preserve_raw() {
         polished(ws, &raw, &raw[3..], None, true);
         p.no_extra_calls();
     }
+}
+
+// As Python's `room`: the clean-up cap never asks for more than the
+// model's context, which vLLM would refuse outright.
+#[test]
+fn cleanup_cap_is_capped_at_the_models_context() {
+    let p = Polish::launch();
+    let raw = "um 明天下午三点见";
+    let mut ws = p.session(raw, false);
+    let (stream, _) = worker_request(&p.chat, "GET", "/v1/models", 0);
+    reply(
+        stream,
+        200,
+        r#"{"data":[{"id":"experimental-polish-stub","max_model_len":40}]}"#,
+    );
+    p.asked.set(true);
+    let (stream, body) = p.cleanup();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert!(2 * raw.chars().count() + 64 > 40);
+    assert_eq!(payload["max_tokens"], 40);
+    reply(stream, 200, &completion("明天下午三点见", "stop"));
+    let value = event(&mut ws, "final");
+    assert_eq!(value["result"]["text"], "明天下午三点见");
+    p.no_extra_calls();
 }
 
 #[test]

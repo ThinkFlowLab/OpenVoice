@@ -328,6 +328,7 @@ fn a_self_correction_is_cleaned_before_translation() {
     let t = Mt::launch(true);
     let raw = "at two, no, three.";
     let ws = t.recognize(raw, "en", input());
+    context(&t.polish);
     t.cleanup(raw, "at three.");
     reply(
         t.pending("at three."),

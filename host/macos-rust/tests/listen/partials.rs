@@ -126,6 +126,9 @@ fn failed_fast_preview_does_not_prevent_accurate_polish() {
         let raw = "Um, the final item is ready.";
         reply(host.upload(&audio), 200, &text(raw));
         assert_eq!(speech(&mut ws, "transcript", 1)["raw"], raw);
+        if unavailable {
+            context(&host.stub);
+        }
         let (stream, _) = request(&host.stub, "/v1/chat/completions", 1 << 20);
         reply(stream, 200, &completion("The final item is ready.", "stop"));
         let final_event = speech(&mut ws, "final", 1);

@@ -16,19 +16,29 @@ with the model from `hf download mlx-community/cohere-transcribe-2.0-nano-8bit` 
 OPENVOICE_ASR_MODEL=cohere-transcribe-2.0-nano and OPENVOICE_ASR_FAST_URL=none.
 `--mode clean` (Cohere) leaves out fillers ("uh", "um") and repeated words; the default, verbatim, keeps them.
 Qwen3-ASR takes the host's `prompt` (dictionary terms) as its context, as it does on vLLM.
+
+One transcription runs at a time. A host can say what a request is for in `X-OpenVoice-Work`: `final` (the default),
+`partial` or `warm`. When the model is free, a waiting final goes first, then a partial, then a warm-up, so a final
+never waits behind queued partials. A request whose caller has hung up before its turn is not run. The answer's
+`timings_ms` gives `asr_queue` (waiting for the model) and `asr_infer` (recognition), and `asr_tokens` counts the
+tokens written when the model reports them.
 """
 import argparse
+import asyncio
+import heapq
 import inspect
 import io
-import threading
+import itertools
+import time
 import wave
 
-import mlx.core as mx
-import mlx.nn as nn
 import numpy as np
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from mlx_audio.stt.utils import load_model
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
+
+KINDS = ("final", "partial", "warm")  # what a request is for, most urgent first
+POLL = 0.05  # how often a waiting request checks that its caller is still there
 
 LANGUAGES = {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
 
@@ -39,8 +49,46 @@ def language_code(hint):
     return code if code in LANGUAGES else "auto"
 
 
+class Turns:
+    """One transcription at a time, as MLX shares one GPU stream. When the model is free, the most urgent waiting
+    request has it next: a final before a partial before a warm-up, each kind in the order it came."""
+
+    def __init__(self):
+        self.busy, self.waiting, self.order = False, [], itertools.count()
+
+    async def take(self, kind, gone):
+        """Waits for the model and holds it. False, without it, once `gone()` says the caller hung up."""
+        if not self.busy and not self.waiting:
+            self.busy = True
+            return True
+        ticket = [KINDS.index(kind), next(self.order), asyncio.get_running_loop().create_future()]
+        heapq.heappush(self.waiting, ticket)
+        held = False
+        try:
+            while not (await asyncio.wait([ticket[2]], timeout=POLL))[0]:
+                if await gone():
+                    return False
+            held = True
+            return True
+        finally:
+            if not held:
+                if ticket[2].done():
+                    self.give()  # it came our way just as we left: pass it on
+                else:
+                    self.waiting.remove(ticket)
+                    heapq.heapify(self.waiting)
+
+    def give(self):
+        """Frees the model, for the most urgent waiting request if there is one."""
+        if self.waiting:
+            heapq.heappop(self.waiting)[2].set_result(None)
+        else:
+            self.busy = False
+
+
 def create_app(model, name, mode):
-    app, lock = FastAPI(), threading.Lock()  # one transcription at a time: MLX shares one GPU stream
+    app, turns = FastAPI(), Turns()
+    app.state.turns = turns
     takes = inspect.signature(model.generate).parameters
     cohere = "transcript_mode" in takes  # Cohere: verbatim or clean; Qwen3-ASR: a context prompt
 
@@ -49,15 +97,15 @@ def create_app(model, name, mode):
         return {"object": "list", "data": [{"id": name, "object": "model"}]}
 
     @app.post("/v1/audio/transcriptions")
-    def transcribe(file: UploadFile = File(...), model_name: str = Form("", alias="model"),
-                   language: str = Form(""), prompt: str = Form(""), transcript_mode: str = Form("")):
+    async def transcribe(request: Request, file: UploadFile = File(...), model_name: str = Form("", alias="model"),
+                         language: str = Form(""), prompt: str = Form(""), transcript_mode: str = Form("")):
         if model_name and model_name != name:
             raise HTTPException(404, f"This worker serves {name}.")
         transcript_mode = transcript_mode or mode
         if transcript_mode not in ("verbatim", "clean"):
             raise HTTPException(400, "transcript_mode must be verbatim or clean.")
         try:  # the host always sends 16 kHz mono 16-bit WAV
-            with wave.open(io.BytesIO(file.file.read())) as w:
+            with wave.open(io.BytesIO(await file.read())) as w:
                 if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
                     raise ValueError
                 pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
@@ -66,16 +114,28 @@ def create_app(model, name, mode):
         audio = pcm.astype(np.float32) / 32768
         if cohere:
             code = language_code(language)
-            with lock:
-                out = model.generate(audio, language=code, transcript_mode=transcript_mode)
+            out = await run(request, lambda: model.generate(audio, language=code, transcript_mode=transcript_mode))
             # The model detects the language without naming it, so only a language the client chose is reported.
-            return {"text": out.text.strip()} | ({"language": code} if code != "auto" else {})
+            return out | {"text": out["text"].strip()} | ({"language": code} if code != "auto" else {})
         code = (language or "").split("-")[0].lower()
-        with lock:
-            out = model.generate(audio, language=language or None, system_prompt=prompt or None)
+        out = await run(request, lambda: model.generate(audio, language=language or None, system_prompt=prompt or None))
         # Only a language the client chose, as vLLM does: the host reads the rest from the transcript, which is
         # more reliable than the model's own guess (it named a Chinese dictation "English").
-        return {"text": out.text.strip()} | ({"language": code} if code else {})
+        return out | {"text": out["text"].strip()} | ({"language": code} if code else {})
+
+    async def run(request, generate):
+        """generate() in its turn, in a thread; its text, timings and token count."""
+        kind = request.headers.get("x-openvoice-work", "final")
+        asked = time.monotonic()
+        if not await turns.take(kind if kind in KINDS else "final", request.is_disconnected):
+            raise HTTPException(503, "The caller hung up before its turn.")  # nobody reads it
+        started = time.monotonic()
+        job = asyncio.ensure_future(run_in_threadpool(generate))
+        job.add_done_callback(lambda _: turns.give())  # only once the model is done, even if this request is cancelled
+        out = await asyncio.shield(job)
+        timings = {"asr_queue": round((started - asked) * 1000), "asr_infer": round((time.monotonic() - started) * 1000)}
+        tokens = getattr(out, "generation_tokens", None)
+        return {"text": out.text, "timings_ms": timings} | ({"asr_tokens": tokens} if type(tokens) is int else {})
 
     return app
 
@@ -88,6 +148,9 @@ def main():
     ap.add_argument("--mode", choices=("verbatim", "clean"), default="verbatim")
     ap.add_argument("--bits", type=int, choices=(4, 8), help="quantize the text decoder on load (the fast model)")
     args = ap.parse_args()
+    import mlx.core as mx  # here, so the scheduling can be tested without MLX
+    import mlx.nn as nn
+    from mlx_audio.stt.utils import load_model
     assert language_code("en-US") == "en" and language_code("zh") == "zh" and language_code("auto") == "auto"
     assert language_code("sv") == "auto" and language_code(None) == "auto"
     model = load_model(args.model_dir)

@@ -18,9 +18,21 @@ private func waitFor(_ description: String, until ready: () -> Bool) async throw
 private final class SlowHost: @unchecked Sendable {
     enum Message: Equatable { case text(String), data(Data) }
 
+    // Confined to the connection's queue. A pending send retains just this
+    // peer's intent, even after disconnect, reconnect or fixture release.
+    final class SendState: @unchecked Sendable {
+        var ending = false
+
+        func unexpected(_ error: NWError?) -> NWError? {
+            if ending, case .posix(.ECANCELED)? = error { return nil }
+            return error
+        }
+    }
+
     private let listener: NWListener
     private let queue = DispatchQueue(label: "SlowHost")
     private var peer: NWConnection?
+    private var sends = SendState()
     private var messages: [Message] = []
     private var peerEnded = false
     private var localClose = false
@@ -35,6 +47,7 @@ private final class SlowHost: @unchecked Sendable {
         listener.newConnectionHandler = { [weak self] connection in
             guard let self, !self.stopped, self.peer == nil else { connection.cancel(); return }
             peer = connection
+            sends = SendState()
             peerEnded = false
             localClose = false
             observations.append("accepted")
@@ -86,6 +99,7 @@ private final class SlowHost: @unchecked Sendable {
     func disconnect() throws {
         try queue.sync {
             let connection = try #require(peer)
+            sends.ending = true
             localClose = true
             observations.append("fixture disconnect")
             connection.forceCancel()
@@ -97,6 +111,7 @@ private final class SlowHost: @unchecked Sendable {
     func shutdown() {
         queue.sync {
             stopped = true
+            sends.ending = true
             localClose = true
             observations.append("fixture shutdown")
             listener.cancel()
@@ -105,12 +120,19 @@ private final class SlowHost: @unchecked Sendable {
         }
     }
 
+    // Declare intent before Done, session error or client cancel. Send
+    // completions can precede the actual peer-end observation.
+    func expectPeerClose() {
+        queue.sync { sends.ending = true }
+    }
+
     func send(_ text: String) throws {
         try send(Data(text.utf8), metadata: NWProtocolWebSocket.Metadata(opcode: .text))
     }
 
     func close(_ code: NWProtocolWebSocket.CloseCode = .protocolCode(.normalClosure)) throws {
         queue.sync {
+            sends.ending = true
             localClose = true
             observations.append("fixture close \(code)")
         }
@@ -123,9 +145,10 @@ private final class SlowHost: @unchecked Sendable {
         try queue.sync {
             let connection = try #require(peer)
             let context = NWConnection.ContentContext(identifier: "reply", metadata: [metadata])
-            connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { error in
-                if let error { Issue.record("Host send failed: \(error)") }
-            })
+            let completion = NWConnection.SendCompletion.contentProcessed { [sends] error in
+                if let failure = sends.unexpected(error) { Issue.record("Host send failed: \(failure)") }
+            }
+            connection.send(content: data, contentContext: context, isComplete: true, completion: completion)
         }
     }
 
@@ -353,6 +376,20 @@ private func checkStop(_ message: SlowHost.Message) throws {
 struct HostListenLifecycleTests {
     private let pcm = Data(repeating: 7, count: 3200)
 
+    @Test func sendCancellationRequiresTeardownOfItsOwnConnection() {
+        let first = SlowHost.SendState()
+        let lateCompletion = first.unexpected
+        #expect(first.unexpected(nil) == nil)
+        #expect(first.unexpected(.posix(.EPIPE)) != nil)
+        #expect(first.unexpected(.posix(.ECANCELED)) != nil)
+
+        first.ending = true
+        let next = SlowHost.SendState()
+        #expect(lateCompletion(.posix(.ECANCELED)) == nil)
+        #expect(lateCompletion(.posix(.EPIPE)) != nil)
+        #expect(next.unexpected(.posix(.ECANCELED)) != nil)
+    }
+
     @Test func stopDrainsFinalBeforeDoneAndClose() async throws {
         let host = try SlowHost()
         defer { host.shutdown() }
@@ -378,6 +415,7 @@ struct HostListenLifecycleTests {
             try host.send(#"{"type":"speech_end","utterance":1,"start_ms":0,"end_ms":100}"#)
             try host.send(#"{"type":"transcript","utterance":1,"raw":"hello","language":"en"}"#)
             try host.send(#"{"type":"final","utterance":1,"result":{"text":"Hello.","raw":"hello"}}"#)
+            host.expectPeerClose()
             try host.send(#"{"type":"done"}"#)
             try host.close()
         }
@@ -400,6 +438,7 @@ struct HostListenLifecycleTests {
             session.stop()
             try await waitFor("stop") { host.received.count >= 2 }
             try checkStop(host.received[1])
+            host.expectPeerClose()
             try host.send(#"{"type":"done"}"#)
         }
     }
@@ -459,6 +498,7 @@ struct HostListenLifecycleTests {
         let trace = ListenTrace()
         try await trace.run(port: port, host: host) { _ in
             try await trace.ready(host)
+            host.expectPeerClose()
             try host.send(#"{"type":"error","error":{"code":"bad_request","message":"bad frame","retryable":false}}"#)
             try host.close(.protocolCode(.policyViolation))
         }
@@ -489,6 +529,7 @@ struct HostListenLifecycleTests {
             try host.send(#"{"type":"speech_start","utterance":1,"start_ms":0}"#)
             try host.send(#"{"type":"speech_end","utterance":1,"start_ms":0,"end_ms":100}"#)
             try host.send(#"{"type":"error","utterance":1,"error":{"code":"backend_unavailable","message":"busy","retryable":false}}"#)
+            host.expectPeerClose()
             try host.send(#"{"type":"done"}"#)
             try host.close()
         }
@@ -526,7 +567,7 @@ struct HostListenLifecycleTests {
             #expect(afterCancel.pendingBytes == 0)
 
             // Exercise the real delegate guard even if the network never upgrades.
-            // The callback uses the session's own task. Never resume this stand-in.
+            // didOpen sends on HostListenSession's stored task. This argument stays suspended.
             let url = try #require(URL(string: "ws://127.0.0.1:\(port)/v1/listen"))
             let standIn = URLSession.shared.webSocketTask(with: url)
             defer { standIn.cancel() }
@@ -552,6 +593,7 @@ struct HostListenLifecycleTests {
         let trace = ListenTrace()
         try await trace.run(port: port, host: host, cancelling: true) { session in
             try await trace.ready(host)
+            host.expectPeerClose()
             session.cancel()
             session.sendAudio(pcm)
             session.cancel()
@@ -573,6 +615,7 @@ struct HostListenLifecycleTests {
             session.deliver(.partial("before"))
             try await waitFor("control partial") { trace.events.count >= 2 }
             try #require(trace.events == ["ready", "partial before"])
+            host.expectPeerClose()
             session.deliver(.partial("queued"))
             session.cancel()
             session.deliver(.partial("after cancel"))

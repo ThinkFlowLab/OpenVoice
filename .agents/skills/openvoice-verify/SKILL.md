@@ -3,53 +3,28 @@ name: openvoice-verify
 description: Choose and run the checks an OpenVoice change needs, and report the evidence for its PR.
 ---
 
-Find the rows below that the diff touches and run every one. Report in the
-PR's **Checked:** section: the commit, the machine (Mac model, macOS and
-Xcode version, or CI), the commands, and pass, fail and skip counts. Keep
-faked-model tests, live runs and skipped checks apart. A check whose machine
-you don't have is reported as blocked, never as passed.
+Select every row the change affects, including shared behavior and indirect dependencies. Check every affected implementation, even if CI skips it. Derive unlisted checks from the implementation and [code standards](../../../docs/code-standards.md). Check coverage of regressions, compatibility, failure and recovery.
 
-## Machines
+In **Checked:** give the commit, commands, machine and toolchain (Mac model, macOS and Xcode versions) or CI run, and pass, fail and skip counts. Separate simulated, live-model and device evidence. Note gaps and relevant model or artifact IDs. Explain each applicable check that did not run. Use **Skipped** for an explicit skip condition and **Blocked** for a missing prerequisite. A check whose machine you don't have is reported as blocked, never as passed.
 
-- Host tests: any OS with Python 3.12, `pip install -r host/requirements.txt
-  pytest ruff`, and ffmpeg (one test compresses an upload), as in CI.
-- App build and tests: macOS with Xcode (CI uses `xcode-27`).
-- Models, latency, memory, dictation: Apple silicon with 16 GB.
-
-## Feature map
+Run every applicable check below. Use Python 3.12, Host requirements, pytest, ruff and ffmpeg for Python Host checks. Use Xcode for Swift and 16 GB Apple silicon for local models, latency, memory and dictation.
 
 | Change | Check | Evidence |
 | --- | --- | --- |
-| Host, API, `/v1/listen` | `ruff check host --select E9,F`, `python -m pytest -q host` (models faked; includes the `openapi.yaml` contract test) | pass counts |
-| Clean-up or respond prompts | `python -m host.eval.quality` against a running host ([host/eval](../../../host/eval/README.md)) | failures compared with `dev`, same model |
-| macOS app | `swift build` and `swift test` in `apps/macos`; `scripts/build-app.sh` for a runnable app | pass counts; then the dictation check below |
-| Bundle, runtime, release scripts | `scripts/release.sh`, then `scripts/release-verify.sh <dmg>`, or a by-hand `macos-candidate` run on the branch | `release-verify` line, DMG bytes against the latest release (a `macos-candidate` run gives both) |
-| Site | `node --test site/build.test.mjs` | pass count |
-| Open Factory (`factory.yaml`, `workers/`, `runners/` or validation changes) | Clone the spec at the revision in [CI](../../../.github/workflows/ci.yml), `pip install -r .github/factory-requirements.txt`, then `FACTORY_SCHEMAS=/path/to/open-factory-spec/schemas python -m pytest -q .github/test_factory.py` | spec commit and test counts |
-| Docs, `README.md`, `AGENTS.md`, `openapi.yaml` | `pipx run openapi-spec-validator docs/openapi.yaml`; `README.md` and `README.zh-CN.md` in the same PR; `wc -c < AGENTS.md` at most 4096; links: `lychee --offline --include-fragments './**/*.md'` | each result |
-| New files, models, assets | no audio files, nothing over 5 MB, a `LICENSE` and a `NOTICE` line for each bundled model (the `repo-rules` job in `.github/workflows/ci.yml`) | file list and sizes |
+| [Python Host or API](../../../docs/contributor-ci-matrix.md#host-and-contracts) | `ruff check host --select E9,F`; `python -m pytest -q host` | Lint and test counts. Model backends are faked. |
+| [Rust Host](../../../docs/contributor-ci-matrix.md#host-and-contracts) | In `host/macos-rust`, run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. | Lint and test counts. |
+| [Shared behavior or contracts](../../../docs/contributor-ci-matrix.md#host-and-contracts) | Run affected Host suites and contracts. For Python use `cargo run --locked --manifest-path tests/contract/Cargo.toml -- --host-cmd 'python -m host.sessions'`. See the linked Rust and runner steps. | Per-Host results and fixture details. |
+| [Clean-up or respond prompts](../../../docs/contributor-ci-matrix.md#extended-verification) | `python -m host.eval.quality` against a running Host | Failures compared with `dev` on the same model. |
+| [macOS App](../../../docs/contributor-ci-matrix.md#macos-app) | In `apps/macos`, run `swift build`, `swift test` and `scripts/build-app.sh`; do the dictation check below. | Counts and observed dictation and permission results. |
+| [Runtime, bundle or release](../../../docs/contributor-ci-matrix.md#candidate-and-publication) | In `apps/macos`, run `scripts/release.sh` then `scripts/release-verify.sh <dmg>`, or run `macos-candidate` on the branch. For verifier changes, run `python -m pytest -q .github/release/test_gate.py` on Unix. | Verifier result, byte difference from Latest and its cause. Follow D-010 for publication. |
+| [Site](../../../docs/contributor-ci-matrix.md#docs-repository-site-and-factory) | `node --test site/build.test.mjs` | Test counts. |
+| [Factory](../../../docs/contributor-ci-matrix.md#docs-repository-site-and-factory) | Check out the schema revision pinned in CI, run `python -m pip install -r .github/factory-requirements.txt` and `FACTORY_SCHEMAS=/path/to/open-factory-spec/schemas python -m pytest -q .github/test_factory.py`. | Schema commit and test counts. |
+| [Docs](../../../docs/contributor-ci-matrix.md#docs-repository-site-and-factory) | `pipx run openapi-spec-validator docs/openapi.yaml`; `lychee --offline --include-fragments './**/*.md'`; `wc -c < AGENTS.md` (max 4096). Change both root READMEs together. | Each check's result. |
+| [New files, models or assets](../../../docs/contributor-ci-matrix.md#docs-repository-site-and-factory) | Run the linked `repo-rules` checks for recordings, file sizes and model licences. | Paths, sizes and model attributions. |
+| [HarmonyOS](../../../docs/contributor-ci-matrix.md#harmonyos) | For runtime inputs run `python -m pytest -q scripts/test_runtime_inputs.py` in `apps/harmonyos`. Use the linked procedures for affected simulations, HAP and device checks. | Test counts, signature and device results as applicable. |
 
 ## Dictation on a Mac
 
-Faked tests can't show this. Build with `scripts/build-app.sh`, open the app
-and let the models load. Then, for each mode the change touches:
-
-1. Dictate one sentence into TextEdit and one into a browser text field.
-2. Check the text lands at the cursor, once, with nothing left over later.
-3. Repeat with the microphone or Accessibility permission removed: the app
-   must say what is missing.
-
-Report the steps and what appeared. A screen recording is the best evidence.
-
-## Startup and size
-
-- Follow the [native release procedure](../../../docs/verification/README.md) (#245). Check the
-  current public and exact candidate DMGs on the same 16 GB Mac. Require five process-cold launches
-  to first correct TextEdit paste and 50 warm in-session speech ends to correct paste per build.
-  Both medians must be at or below Latest. Ties pass. Any slowdown, missing evidence or incorrect
-  paste blocks promotion. Separate retained relaunch and record memory and service logs.
-- Test the verifier offline with `python -m pytest -q .github/release/test_gate.py`.
-- DMG size (#200): bytes against the latest published release, and which
-  files or packages explain the difference.
+Open the built app and let the models load. For each affected mode, dictate into TextEdit and a browser text field. Confirm the text lands at the cursor exactly once with no delayed paste. Repeat with microphone or Accessibility permission removed and check the app says what is missing. Record the steps and results, preferably with a screen recording.
 
 When a run finds a gap, add the test or the row here in the same PR.

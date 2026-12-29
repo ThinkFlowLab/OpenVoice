@@ -16,7 +16,7 @@ What every OpenVoice PR carries and what reviewers check before approving. The p
 
 ## Host (Python)
 
-- Python 3.12. CI runs `ruff check host --select E9,F` (syntax errors, undefined names, unused imports) and `pytest -q host`.
+- Python 3.12. See the [Host checks](contributor-ci-matrix.md#host-and-contracts) for lint, tests and contract commands.
 - **Fail soft after recognition.** A clean-up, translation or answer that fails returns the transcript with a warning; only recognition failures are errors (reference.md, principle 1).
 - **No content in logs.** Log names, sizes, timings and error types, never audio, transcripts, arguments or tool results.
 - **Nothing leaves the device by default.** Model routes default to loopback. The host ignores environment proxy settings for model requests (`trust_env=False`). Sending data to an off-device model server, even on a private network, requires the user's opt-in for that stage. Document every off-device data path in the API reference.
@@ -27,7 +27,7 @@ What every OpenVoice PR carries and what reviewers check before approving. The p
 ## Clients
 
 - **HarmonyOS PC:** CI does not build HAPs. Follow the [Windows build instructions](../apps/harmonyos/README.md) with DevEco Studio. In **Checked:** record the commit, Studio and SDK versions, build and signature verification results, and any device checks run or skipped.
-- **macOS (`apps/macos`):** Swift 6 language mode with strict concurrency, no compiler warnings, built with `scripts/build-app.sh`. CI's `app` job runs `swift build` and `swift test` on macOS 27 with Xcode 27 when `apps/macos` (other than its Markdown) or `ci.yml` changes. The PR's **Checked:** section still names the Xcode version and what was run on a Mac, such as the app itself.
+- **macOS (`apps/macos`):** Swift 6 language mode with strict concurrency, no compiler warnings, built with `scripts/build-app.sh`. See the [macOS checks](contributor-ci-matrix.md#macos-app) for Swift, bundled Host and device verification. In **Checked:** name the Xcode version and what ran on a Mac.
 - **Web:** none on `main` yet. Any client talks only to the host's API ([integrating.md](integrating.md)), never to model servers.
 
 ## Review
@@ -41,7 +41,7 @@ Before approving, a reviewer checks:
 5. The docs listed under "Every PR" are updated, and describe the code as it is.
 6. Third-party code, prompts and models carry their licence and attribution.
 
-A blocking problem gets **Request changes** with the fix; a suggestion that can wait is marked non-blocking. PRs merge only when `host`, `repo-rules`, `docs` and `app` pass on the exact head being merged, with the approval [contributors.md](contributors.md#4-review-and-merge) asks for. A stack merges in order with merge commits, so each later PR keeps applying cleanly; a standalone PR is squash-merged.
+A blocking problem gets **Request changes** with the fix. Mark suggestions that can wait as non-blocking. PRs merge only when `host`, `repo-rules`, `docs` and `app` satisfy their status checks on the exact head being merged, with the approval [contributors.md](contributors.md#4-review-and-merge) asks for. GitHub accepts a conditional `app` job skip for the status check. Follow the merge strategy in the contributor guide.
 
 ## Agent-facing text
 
@@ -56,16 +56,4 @@ Agents read `AGENTS.md` in every session and the docs when they need them, so ev
 
 ## What CI enforces
 
-| Check | Job | Where |
-|---|---|---|
-| Lint and tests, models faked | `host` | `.github/workflows/ci.yml` |
-| HTTP methods and paths match `openapi.yaml`, and `/v1/listen` is the only WebSocket | `host` | `host/sessions/test_contract.py` |
-| `openapi.yaml` is valid | `docs` | `ci.yml` |
-| `README.md` and `README.zh-CN.md` change together | `docs` | `ci.yml` |
-| Links between repository files resolve | `docs` | `ci.yml` (lychee, offline) |
-| `AGENTS.md` stays under 4 KB | `docs` | `ci.yml` |
-| No recordings, no file over 5 MB, every bundled model licensed and in `NOTICE` | `repo-rules` | `ci.yml` |
-| Open Factory definitions match the pinned 0.2.0 schemas and the blueprint references valid workers, runners and stages (not required; runs when they change) | `factory` | [CI](../.github/workflows/ci.yml), [factory tests](../.github/test_factory.py) |
-| The macOS app builds and its tests pass, when it changed | `app` | `ci.yml` |
-
-A rule that can become a check belongs in this table, not in prose.
+Use the [Contributor CI Matrix](contributor-ci-matrix.md#ci-jobs-and-blocking-policy) for job scope, triggers, local commands and evidence.

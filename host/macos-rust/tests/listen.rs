@@ -65,7 +65,9 @@ impl Host {
             .env("OPENVOICE_MAX_AUDIO_SECONDS", "3")
             .env("OPENVOICE_EXPERIMENTAL_WORKER_TIMEOUT_MS", "3000")
             // --app warms its models; only the warm-up tests want that.
-            .env("OPENVOICE_WARM_UP", "0");
+            .env("OPENVOICE_WARM_UP", "0")
+            // No ffmpeg, wherever this runs, unless a test supplies one.
+            .env("PATH", "/var/empty");
         configure(&mut command, stub.local_addr().unwrap());
         let mut child = command
             .stdout(Stdio::piped())
@@ -710,8 +712,8 @@ fn configured_discovery_advertises_silero_level_and_off() {
     let host = Host::launch(false, true);
     assert_eq!(
         capabilities(&host),
-        json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["pcm_s16le"],
-        "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false,"speaker_model":null},"max_audio_seconds":3,"jobs":{"enabled":false},
+        json!({"contract":"0.9","modes":["transcribe"],"audio_formats":["wav","pcm_s16le","m4a","webm","mp3"],
+        "listen":{"available":true,"vad":"silero","vad_models":["silero","level","off"],"speakers":false,"speaker_model":null,"talk":false},"max_audio_seconds":3,"jobs":{"enabled":false},
         "speeds":["accurate"],"max_dictionary_terms":500,"languages":["auto","en","zh"],
         "tools":{"enabled":false,"mcp":[]},"notes":{"enabled":false}})
     );
@@ -1110,6 +1112,7 @@ fn mixed_language_polish_preserves_raw_on_http_and_listen() {
     let options = json!({"mode":"polish","request_id":"case","dictionary":dictionary,
         "replacements":[{"say":"API","write":"API-v2"}]});
     let good = "我们 350 元的 OpenVoice API 预算够吗？";
+    let mut case = 0;
     for (status, body, expected) in [
         (
             200,
@@ -1151,6 +1154,10 @@ fn mixed_language_polish_preserves_raw_on_http_and_listen() {
                 (None, Some(send_audio(ws, &[vec![3; 640]])))
             } else {
                 let addr = p.host.addr;
+                // An id of its own: a result is kept under its id.
+                case += 1;
+                let mut options = options.clone();
+                options["request_id"] = json!(format!("case {case}"));
                 let body = dictate::form(
                     Some(&dictate::wav(&[3; 640], 1)),
                     Some(&options.to_string()),
@@ -1355,6 +1362,8 @@ mod keys;
 mod respond;
 #[path = "listen/speakers.rs"]
 mod speakers;
+#[path = "listen/talk.rs"]
+mod talk;
 #[path = "listen/text.rs"]
 mod text;
 #[path = "listen/transcriptions.rs"]

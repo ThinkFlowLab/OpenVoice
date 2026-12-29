@@ -1,6 +1,6 @@
 # .github/workflows/ci.yml
-# Every job runs on every PR (about a minute in all), so all of them can be required checks on main. The macOS
-# app job runs only when the app changed; a job skipped by its `if` counts as passed for a required check.
+# The changes job selects the app and factory jobs. See docs/contributor-ci-matrix.md for job selection,
+# local reproduction and the documented required checks.
 name: CI
 on:
   pull_request:
@@ -253,8 +253,7 @@ jobs:
           python -m pip install -r .github/factory-requirements.txt
           FACTORY_SCHEMAS=.factory-spec/schemas python -m pytest -q .github/test_factory.py
 
-  # Builds the macOS app and runs its tests (about 2 minutes). The disk image is built only for a release
-  # (macos-candidate.yml): it takes about 30 minutes.
+  # Builds and tests Swift, then checks the bundled release-mode Rust host. The candidate workflow builds the DMG.
   app:
     needs: changes
     if: needs.changes.outputs.app == 'true'

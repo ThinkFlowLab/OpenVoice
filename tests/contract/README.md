@@ -30,7 +30,7 @@ still run there.
 
 ## Native macOS CI
 
-The `app` job runs on macOS whenever the app or the Rust host changes. After
+The `app` job runs on macOS when its [CI paths](../../docs/contributor-ci-matrix.md#reproduce-job-selection) match. After
 it builds the Rust host as a release does, it runs this runner against that
 binary with every `--contract-*` flag and `--silero-pcm`, so real speech goes
 through Silero on the platform the host ships for. The Actions cache keeps the
@@ -245,5 +245,4 @@ Remaining work includes
 - Successful dictate and idempotency, compressed uploads, streaming HTTP, typed
   endpoints, full health and capabilities, other options and warnings, respond,
   tools, speaker labels and speech output.
-- Migration of remaining host tests, second-host and CI verification, performance
-  baselines, real-model quality and release checks. No platform skips are encoded.
+- Migration of remaining host tests, performance baselines, real-model quality and release checks.

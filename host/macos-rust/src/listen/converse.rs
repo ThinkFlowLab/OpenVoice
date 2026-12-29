@@ -64,7 +64,7 @@ const PARTIAL_MS: usize = 600;
 /// Chunks of microphone audio kept: the longest turn, a minute.
 const KEEP_AUDIO: usize = 60_000 / CHUNK_MS;
 /// The voice sent to the client: 24 kHz, 16-bit mono.
-const RATE: f64 = 24000.0;
+const RATE: u64 = 24000;
 /// Milliseconds after the user talks over the voice at which the words are
 /// read: first, then how often, and when the voice goes on regardless.
 const GATE: usize = 500;
@@ -153,21 +153,26 @@ struct State {
     agreed: Option<Instant>,
     /// What the user asked in this turn, its tool calls and their results
     /// (as messages), and what the voice has said of the answer: (text,
-    /// milliseconds of audio).
+    /// samples of audio).
     user: Option<String>,
     trace: Vec<Value>,
-    chunks: Vec<(String, f64)>,
-    /// Milliseconds of voice over the whole session: sent, where this
-    /// reply began, and played (the client says).
-    sent: f64,
-    start: f64,
-    played: f64,
+    chunks: Vec<(String, u64)>,
+    /// Samples of voice over the whole session: sent, where this reply
+    /// began, and played (the client says). Whole samples, as milliseconds
+    /// added up piece by piece drift (#390).
+    sent: u64,
+    start: u64,
+    played: u64,
     overlap: Option<Overlap>,
     overlaps: u64,
     partial_at: usize,
     partial: Option<AbortHandle>,
     /// Every task of this conversation, ended with it.
     jobs: Vec<AbortHandle>,
+}
+
+fn ms(samples: u64) -> f64 {
+    samples as f64 / (RATE as f64 / 1000.0)
 }
 
 impl State {
@@ -204,9 +209,9 @@ impl State {
             flushes: 0,
             user: None,
             chunks: Vec::new(),
-            sent: 0.0,
-            start: 0.0,
-            played: 0.0,
+            sent: 0,
+            start: 0,
+            played: 0,
             overlap: None,
             overlaps: 0,
             partial_at: 0,
@@ -216,7 +221,13 @@ impl State {
     }
 
     fn audible(&self) -> bool {
-        self.sent - self.played > 30.0
+        ms(self.sent.saturating_sub(self.played)) > 30.0
+    }
+
+    /// Milliseconds of this reply played. None while the one before it, or
+    /// a word said aside, still plays.
+    fn heard(&self) -> f64 {
+        ms(self.played.saturating_sub(self.start))
     }
 
     fn busy(&self) -> bool {
@@ -277,9 +288,9 @@ impl State {
         let heard: Vec<(&str, f64)> = self
             .chunks
             .iter()
-            .map(|(t, ms)| (t.as_str(), *ms))
+            .map(|(t, samples)| (t.as_str(), ms(*samples)))
             .collect();
-        let mut said = heard_text(&heard, self.played - self.start);
+        let mut said = heard_text(&heard, self.heard());
         if said.is_empty() {
             said = if self.acted { "Done." } else { "..." }.to_owned();
         }
@@ -717,7 +728,7 @@ impl Talk {
         // early: both parts are one turn.
         let early = s
             .answered
-            .filter(|_| s.user.is_some() && s.played - s.start < JOIN_MS as f64);
+            .filter(|_| s.user.is_some() && s.heard() < JOIN_MS as f64);
         if early.is_some() {
             s.forget();
         } else {
@@ -1075,15 +1086,15 @@ async fn speak(
                 s.utt = None;
             }
             voiced = true;
-            let ms = pcm.len() as f64 / 2.0 / RATE * 1000.0;
+            let samples = (pcm.len() / 2) as u64;
             if aside {
-                s.start += ms; // not part of the answer, so not remembered
+                s.start += samples; // not part of the answer, so not remembered
             } else if let Some(last) = s.chunks.last_mut().filter(|c| c.0 == text) {
-                last.1 += ms;
+                last.1 += samples;
             } else {
-                s.chunks.push((text.clone(), ms));
+                s.chunks.push((text.clone(), samples));
             }
-            s.sent += ms;
+            s.sent += samples;
             talk.out.voice(pcm, room);
         }
     }
@@ -1129,7 +1140,7 @@ pub(super) async fn converse(ws: &mut WebSocket, worker: &Worker, options: Optio
     event(
         ws,
         json!({"type":"ready","request_id":id,
-               "voice":{"encoding":"pcm_s16le","sample_rate":RATE as u32,"channels":1}}),
+               "voice":{"encoding":"pcm_s16le","sample_rate":RATE,"channels":1}}),
     )
     .await?;
     let (mut detector, mut heard) = (Silero::new(), Vec::new());
@@ -1169,7 +1180,8 @@ pub(super) async fn converse(ws: &mut WebSocket, worker: &Worker, options: Optio
             Some("played") if message["ms"].is_number() => {
                 let mut s = talk.lock();
                 let ms = message["ms"].as_f64().unwrap_or(0.0);
-                s.played = s.sent.min(s.played.max(ms));
+                let samples = (ms * RATE as f64 / 1000.0).round() as u64;
+                s.played = s.sent.min(s.played.max(samples));
             }
             Some("confirm") => {
                 if let Some(id) = message["id"].as_str() {
@@ -1211,9 +1223,9 @@ mod tests {
         let mut s = State::new(&[]);
         for i in 0..21 {
             s.user = Some(format!("question {i}"));
-            s.chunks = vec![("One two three four.".into(), 2000.0)];
-            (s.start, s.played) = (s.sent, s.sent + 1000.0);
-            s.sent += 2000.0;
+            s.chunks = vec![("One two three four.".into(), 2 * RATE)];
+            (s.start, s.played) = (s.sent, s.sent + RATE);
+            s.sent += 2 * RATE;
             s.close_turn();
         }
         // 42 turns were too many: the first 10 exchanges went at once.

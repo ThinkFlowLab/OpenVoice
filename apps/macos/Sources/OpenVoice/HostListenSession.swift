@@ -69,12 +69,23 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     }
 
     private struct Flags {
+        enum End { case cancelled, finished }
+
         var isOpen = false
-        var isOver = false
+        private(set) var end: End?
+        var isOver: Bool { end != nil }
         var stopRequested = false
         /// Audio and controls submitted before the upgrade, in wire order after start.
         var pending: [PendingMessage] = []
         var pendingBytes = 0
+
+        mutating func terminate(_ reason: End) -> Bool {
+            guard !isOver else { return false }
+            end = reason
+            pending.removeAll()
+            pendingBytes = 0
+            return true
+        }
     }
     /// At most 5 s of startup audio (16 kHz × 2 bytes) is kept; a handshake
     /// that takes longer than that has failed in practice.
@@ -236,14 +247,10 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         send(["type": "reset"])
     }
 
-    /// Drops the session without waiting for the host. No more events follow.
+    /// Drops the session, including callbacks still waiting on the main queue.
+    /// Once done or failure has won, its callbacks still run in order.
     func cancel() {
-        guard flags.withLock({ flags in
-            guard !flags.isOver else { return false }
-            flags.isOver = true
-            flags.pending.removeAll()
-            return true
-        }) else { return }
+        guard flags.withLock({ $0.terminate(.cancelled) }) else { return }
         task?.cancel(with: .goingAway, reason: nil)
         session?.invalidateAndCancel()
     }
@@ -273,7 +280,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     private func receive() {
         task?.receive { [weak self] result in
-            guard let self else { return }
+            guard let self, !self.flags.withLock({ $0.isOver }) else { return }
             switch result {
             case .failure(let error):
                 self.finish(.failed(error.localizedDescription))
@@ -429,8 +436,9 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     // Internal so tests can queue an event and cancel in the same main actor turn.
     func deliver(_ event: Event) {
-        let onEvent = onEvent
-        DispatchQueue.main.async {
+        // Capture the shared lock, not the delegate. Never hold it across user code.
+        DispatchQueue.main.async { [flags, onEvent] in
+            guard !flags.withLock({ $0.end == .cancelled }) else { return }
             MainActor.assumeIsolated { onEvent(event) }
         }
     }
@@ -438,12 +446,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// Reports the end of the session once, and releases the URLSession,
     /// which otherwise keeps itself and this delegate alive.
     private func finish(_ event: Event) {
-        guard flags.withLock({ flags in
-            guard !flags.isOver else { return false }
-            flags.isOver = true
-            flags.pending.removeAll()
-            return true
-        }) else { return }
+        guard flags.withLock({ $0.terminate(.finished) }) else { return }
         deliver(event)
         session?.finishTasksAndInvalidate()
     }

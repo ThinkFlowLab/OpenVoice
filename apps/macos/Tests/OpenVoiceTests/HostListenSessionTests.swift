@@ -523,6 +523,7 @@ struct HostListenLifecycleTests {
             try #require(trace.events == ["ready", "partial before"])
             session.deliver(.partial("queued"))
             session.cancel()
+            session.deliver(.partial("after cancel"))
         }
         #expect(trace.events == ["ready", "partial before"])
     }

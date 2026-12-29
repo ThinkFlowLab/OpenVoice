@@ -1,1 +1,8 @@
-{"src": ["pages/Index"]}
+{
+  "src": [
+    "pages/Index",
+    "pages/OverlayPreview",
+    "pages/Translate",
+    "pages/Agent"
+  ]
+}

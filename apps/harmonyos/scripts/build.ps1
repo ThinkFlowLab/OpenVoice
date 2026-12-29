@@ -15,6 +15,14 @@ foreach ($tool in @($node, $ohpm, $hvigor, "$javaHome\bin\java.exe", "$sdkHome\d
         throw "Missing DevEco component: $tool. Check -DevEcoHome and the installed SDK."
     }
 }
+foreach ($runtimeFile in @('entry/src/main/resources/rawfile/host-runtime.zip',
+    'entry/libs/arm64-v8a/openvoice-python', 'entry/libs/arm64-v8a/llama-server',
+    'entry/libs/arm64-v8a/libopenvoice_vad.so')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $projectDirectory $runtimeFile))) {
+        throw 'Missing local CPU runtime. Prepare dependencies and run scripts/build-runtime.ps1 before building the HAP. See README.'
+    }
+}
+
 $previousPath = $env:Path
 $previousJavaHome = $env:JAVA_HOME
 $previousNodeHome = $env:NODE_HOME

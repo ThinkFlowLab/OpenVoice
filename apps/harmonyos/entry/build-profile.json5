@@ -1,6 +1,7 @@
 {
   "apiType": "stageMode",
   "buildOption": {
+    "nativeLib": { "collectAllLibs": true, "debugSymbol": { "strip": false } },
     "externalNativeOptions": {
       "path": "./src/main/cpp/CMakeLists.txt",
       "arguments": "",

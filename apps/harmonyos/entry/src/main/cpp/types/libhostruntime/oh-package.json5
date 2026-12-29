@@ -1,0 +1,6 @@
+{
+  "name": "libhostruntime.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "Application-owned OHOS Python Host process"
+}

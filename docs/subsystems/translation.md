@@ -26,5 +26,5 @@ The Qwen3-4B row was measured again after the prompt gained its documented line 
 ## HarmonyOS target language
 
 The configuration window saves the target language locally. A new translation
-session can read the confirmed language from AppStorage when session integration
-lands. See the [client settings](../../apps/harmonyos/README.md#translation-language-preferences).
+session snapshots the confirmed language from AppStorage. The review window
+can retranslate edited text in the original target language without pasting it again. See the [client settings](../../apps/harmonyos/README.md#translation-language-preferences).

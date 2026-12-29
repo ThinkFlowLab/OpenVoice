@@ -2,7 +2,7 @@ import { contextConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { statusBarManager } from '@kit.DeskTopExtensionKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { loadTrayIcons, releaseTrayIcons } from '../TrayIcons';
-import { describeTrayError, trayState } from '../TrayState';
+import { describeTrayError, trayMenus, trayState } from '../TrayState';
 
 const ENTRY_WANT: Want = {
   bundleName: 'dev.openvoice.pc', moduleName: 'entry', abilityName: 'EntryAbility',
@@ -32,10 +32,7 @@ export default class BootstrapAbility extends UIAbility {
       icons,
       quickOperation: { title: 'OpenVoice', height: 1, abilityName: '' },
       hoverTips: 'OpenVoice',
-      statusBarGroupMenu: [[{
-        title: 'Settings', menuCode: 'settings',
-        menuAction: { abilityName: 'EntryAbility', moduleName: 'entry', notifyOnly: true }
-      }]]
+      statusBarGroupMenu: trayMenus()
     };
     try {
       await new Promise<void>((resolve, reject) => {

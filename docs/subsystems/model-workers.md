@@ -69,3 +69,7 @@ The [HarmonyOS input manifest](../../apps/harmonyos/scripts/runtime-inputs.json)
 pins the archives and Python wheels for the initial CPU inference setup.
 See the [local verification command](../../apps/harmonyos/README.md#initial-cpu-runtime-inputs).
 Input verification is independent of runtime packaging and does not change macOS workers.
+
+The HarmonyOS client packages these inputs in the HAP and launches the local
+CPU Host from its native bridge. Model weights are provisioned separately.
+See [Model provisioning and Host lifecycle](../../apps/harmonyos/README.md#model-provisioning-and-host-lifecycle).

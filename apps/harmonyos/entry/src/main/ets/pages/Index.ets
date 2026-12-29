@@ -1,3 +1,9 @@
+import { DEFAULT_INSERT_MODE, saveInsertMode } from '../InsertionPreferences';
+import { openAgent } from '../entryability/AgentAbility';
+import { openTranslate } from '../entryability/TranslateAbility';
+import { VoiceMode, cancelDictation, requestDictation } from '../DictateSession';
+import { requestTextInjectionAuthorization } from '../TextInsertion';
+import { HostRuntimePanel } from '../HostRuntimePanel';
 import { common } from '@kit.AbilityKit';
 import { requestMicrophonePermission } from '../MicrophonePermission';
 import { SETTINGS_TAB_INDEX } from '../ConfigurationTabs';
@@ -12,6 +18,15 @@ import {
 @Entry
 @Component
 struct Index {
+  @StorageLink('dictationState') private phase: string = 'idle';
+  @StorageLink('voiceMode') private voiceMode: string = 'transcribe';
+  @StorageLink('inputInjectionStatus') private injection: string = 'not-granted';
+  @StorageLink('insertionNotice') private insertionNotice: string = '';
+  @StorageLink('insertMode') private insertMode: string = DEFAULT_INSERT_MODE;
+  @StorageLink('clientNotice') private clientNotice: string = '';
+  @StorageLink('hostMessage') private hostMessage: string = 'Preparing the local Host?';
+  @StorageLink('hotkeyStatus') private hotkeyStatus: string = 'Registering shortcuts?';
+
   @StorageLink('microphonePermissionStatus') private microphoneStatus: string = 'unknown';
   @StorageLink('microphonePermissionError') private microphoneError: string = '';
 
@@ -51,6 +66,32 @@ struct Index {
     }
   }
 
+  private async startMode(mode: VoiceMode): Promise<void> {
+    try {
+      if (this.phase !== 'recording' && this.phase !== 'connecting') await this.context().hideAbility();
+      await requestDictation(this.context(), mode);
+    } catch (error) {
+      this.clientNotice = (error as Error).message;
+    }
+  }
+
+  private inputAuthorization(): void {
+    try {
+      const result = requestTextInjectionAuthorization();
+      if (result !== 0) this.clientNotice = 'Input authorization returned ' + result.toString() + '.';
+    } catch (error) {
+      this.clientNotice = (error as Error).message;
+    }
+  }
+
+  @Builder private modeButton(mode: VoiceMode, label: string) {
+    Button(this.voiceMode !== mode ? label : this.phase === 'recording' ? 'Stop ' + label :
+      this.phase === 'draft' ? 'Insert ' + label : label)
+      .enabled(this.phase !== 'finishing' && (
+        (this.phase !== 'recording' && this.phase !== 'draft' && this.phase !== 'connecting') || this.voiceMode === mode))
+      .onClick(() => { void this.startMode(mode); })
+  }
+
   @Builder private unavailable(title: string, detail: string) {
     Column({ space: 14 }) {
       Text(title).fontSize(22).fontWeight(FontWeight.Medium)
@@ -68,7 +109,8 @@ struct Index {
 
   @Builder private modelTab() {
     Column({ space: 16 }) {
-      this.section('Model', 'Planned local CPU models')
+      this.section('Model', 'Local CPU models')
+      HostRuntimePanel()
       Text('Speech · Qwen3-ASR-1.7B').fontSize(16)
       Text('Text · Qwen3-4B-Instruct-2507').fontSize(16)
       Text('Download, removal and provider configuration are not available yet.').fontSize(13)
@@ -84,9 +126,12 @@ struct Index {
         .selected($$this.selectedIndex)
         .value($$this.selectedLabel)
         .onSelect((index: number) => { this.selectLanguage(index); })
-      Text('Saved for the next translation session. Live translation is not connected in this release yet.')
+      Text('Saved for the next translation session.')
         .fontSize(12)
         .fontColor('#667085')
+      Button('Translate Window').onClick(() => {
+        void openTranslate(this.context()).catch((error: Error) => { this.clientNotice = error.message; });
+      })
       if (this.notice.length > 0) {
         Text(this.notice)
           .fontSize(13)
@@ -97,16 +142,35 @@ struct Index {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
   }
+  @Builder private insertionSettings() {
+    Column({ space: 8 }) {
+      Row({ space: 12 }) {
+        Toggle({ type: ToggleType.Switch, isOn: this.insertMode === 'afterConfirm' })
+          .onChange((on: boolean) => {
+            this.insertionNotice = saveInsertMode(this.context(), on ? 'afterConfirm' : 'asYouSpeak');
+          })
+        Text('Confirm before inserting transcriptions and translations')
+      }
+      if (this.insertionNotice.length) {
+        Text(this.insertionNotice).fontSize(13).fontColor('#B42318').width('100%')
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
   @Builder private settings() {
     Scroll() {
       Column({ space: 24 }) {
-        this.section('Hotkeys', 'Global hotkeys are not available yet.')
-        this.section('Transcribe', 'Speech transcription is not available yet.')
-        this.section('Agent', 'Agent conversation is not available yet.')
+        this.section('Hotkeys', this.hotkeyStatus)
+        this.section('Transcribe', 'Speech is captured and processed by the local Host.')
+        this.insertionSettings()
+        this.section('Agent', 'Ask by voice. Answers stay in the conversation until you clear it or quit.')
+        Button('Agent Window').onClick(() => {
+          void openAgent(this.context()).catch((error: Error) => { this.clientNotice = error.message; });
+        })
         this.translationSettings()
         this.section('Pause Detection', 'Pause and silence controls are not available yet.')
         Divider()
-        this.section('Permissions', 'Microphone access is managed here. Input injection is not integrated yet.')
+        this.section('Permissions', 'Microphone access is managed here. Input injection sends Ctrl+V and replaces the clipboard.')
         Text('Microphone access: ' + this.microphoneStatusLabel()).fontSize(14)
         Button('Enable microphone').enabled(this.microphoneStatus !== 'requesting' &&
           this.microphoneStatus !== 'granted').onClick(() => {
@@ -116,6 +180,10 @@ struct Index {
           Text(this.microphoneError).fontSize(13)
         }
         Text('Input injection pastes transcribed or translated text into the active app. OpenVoice does not capture or record your screen.').fontSize(13)
+        Text('Input injection: ' + this.injection).fontSize(13)
+        Button('Authorize input injection')
+          .enabled(this.injection !== 'granted' && this.injection !== 'requesting')
+          .onClick(() => { this.inputAuthorization(); })
         this.section('Language', 'Application language selection is not available yet.')
       }.padding(24).width('100%').alignItems(HorizontalAlign.Start)
     }.width('100%').height('100%')
@@ -129,10 +197,18 @@ struct Index {
       }.width('100%').padding({ left: 24, right: 24, top: 20 })
 
       Row({ space: 12 }) {
-        Button('Transcribe').enabled(false)
-        Button('Translate').enabled(false)
-        Button('Agent').enabled(false)
+        this.modeButton('transcribe', 'Transcribe')
+        this.modeButton('translate', 'Translate')
+        this.modeButton('agent', 'Agent')
+        if (this.phase === 'recording' || this.phase === 'connecting' || this.phase === 'finishing' || this.phase === 'draft') {
+          Button('Cancel').onClick(() => { void cancelDictation(); })
+        }
       }.width('100%').padding({ left: 24, right: 24 })
+
+      Text(this.hostMessage + ' ? ' + this.phase).fontSize(13).width('100%').padding({ left: 24, right: 24 })
+      if (this.clientNotice.length) {
+        Text(this.clientNotice).fontSize(13).fontColor('#B42318').width('100%').padding({ left: 24, right: 24 })
+      }
 
       Tabs({ barPosition: BarPosition.Start, index: this.tab }) {
         TabContent() { this.unavailable('Vocabulary', 'Personal words, aliases and shortcuts will appear here. No vocabulary is stored yet.') }

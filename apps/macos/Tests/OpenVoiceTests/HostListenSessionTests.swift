@@ -52,8 +52,7 @@ private final class SlowHost: @unchecked Sendable {
     var connectionLog: [String] { queue.sync { observations } }
 
     @MainActor
-    func waitForPeerEnd() async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+    func waitForPeerEnd(until deadline: ContinuousClock.Instant = ContinuousClock.now + .seconds(5)) async throws {
         while !queue.sync(execute: { peerEnded }) {
             try #require(ContinuousClock.now < deadline, "No peer termination: \(connectionLog)")
             try await Task.sleep(for: .milliseconds(10))
@@ -279,7 +278,7 @@ private final class ListenTrace {
         }
     }
 
-    func run(port: UInt16, host: SlowHost, cancelling: Bool = false,
+    func run(port: UInt16, host: SlowHost, cancelling: Bool = false, observePeerEnd: Bool = false,
              exercise: @MainActor (HostListenSession) async throws -> Void) async throws {
         // Return from the async frame that owns the strong reference first.
         try await exerciseSession(port: port, host: host, cancelling: cancelling, exercise: exercise)
@@ -293,6 +292,9 @@ private final class ListenTrace {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
+        // Observe the peer after dropping the test's strong task owner, within
+        // the same five seconds. The listener stays open throughout both checks.
+        if observePeerEnd { try await host.waitForPeerEnd(until: deadline) }
     }
 
     private func exerciseSession(port: UInt16, host: SlowHost, cancelling: Bool,
@@ -380,6 +382,25 @@ struct HostListenLifecycleTests {
         }
         #expect(trace.events == ["ready", "speech_start", "partial hel", "speech_end", "final hello -> Hello.", "done"])
         #expect(host.received.count == 3)
+    }
+
+    /// The host has finished its work but hasn't initiated the closing handshake.
+    @Test func doneEndsTransportEvenWhenHostDelaysClose() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        defer {
+            #expect(trace.events == ["ready", "done"])
+            #expect(host.received.count == 2)
+        }
+        try await trace.run(port: port, host: host, observePeerEnd: true) { session in
+            try await trace.ready(host)
+            session.stop()
+            try await waitFor("stop") { host.received.count >= 2 }
+            try checkStop(host.received[1])
+            try host.send(#"{"type":"done"}"#)
+        }
     }
 
     @Test func handshakeDisconnectFailsOnce() async throws {
@@ -484,12 +505,11 @@ struct HostListenLifecycleTests {
             #expect(host.received.isEmpty)
             #expect(trace.events.isEmpty)
         }
-        try await trace.run(port: port, host: host, cancelling: true) { session in
+        try await trace.run(port: port, host: host, cancelling: true, observePeerEnd: true) { session in
             session.sendAudio(pcm)
             if stopFirst { session.stop() }
             session.cancel()
             try host.open()
-            try await host.waitForPeerEnd()
         }
     }
 

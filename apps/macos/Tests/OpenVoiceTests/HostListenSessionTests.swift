@@ -512,8 +512,27 @@ struct HostListenLifecycleTests {
         try await trace.run(port: port, host: host, cancelling: true, releaseBy: deadline) { session in
             session.sendAudio(pcm)
             if stopFirst { session.stop() }
+            let buffered = session.startupState
+            #expect(!buffered.isOpen)
+            #expect(buffered.pendingBytes == pcm.count)
+            #expect(buffered.stopRequested == stopFirst)
+            #expect(buffered.pendingCount == (stopFirst ? 2 : 1))
+
             session.deliver(.partial("queued"))
             session.cancel()
+            let afterCancel = session.startupState
+            #expect(afterCancel.cancelled)
+            #expect(afterCancel.pendingCount == 0)
+            #expect(afterCancel.pendingBytes == 0)
+
+            // Exercise the real delegate guard even if the network never upgrades.
+            // The callback uses the session's own task. Never resume this stand-in.
+            let url = try #require(URL(string: "ws://127.0.0.1:\(port)/v1/listen"))
+            let standIn = URLSession.shared.webSocketTask(with: url)
+            defer { standIn.cancel() }
+            session.urlSession(.shared, webSocketTask: standIn, didOpenWithProtocol: nil)
+            #expect(!session.startupState.isOpen)
+
             // Allow a late upgrade without requiring the peer to open or end.
             try host.open()
         }

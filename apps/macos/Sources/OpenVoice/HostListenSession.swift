@@ -108,6 +108,14 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     }()
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
+
+    /// Observe startup atomically without retaining the task or buffered audio.
+    var startupState: (isOpen: Bool, cancelled: Bool, pendingCount: Int, pendingBytes: Int, stopRequested: Bool) {
+        flags.withLock {
+            ($0.isOpen, $0.end == .cancelled, $0.pending.count, $0.pendingBytes, $0.stopRequested)
+        }
+    }
+
     /// Talking: plays the Agent's voice. The host's voice pieces and orders go
     /// to it from `queue`, without waiting for the main thread.
     private let voice: TalkAudio?

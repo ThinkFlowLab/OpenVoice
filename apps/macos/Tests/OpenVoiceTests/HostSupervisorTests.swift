@@ -37,6 +37,16 @@ struct HostSupervisorTests {
         #expect(!HostSupervisor.isPython("/Volumes/OpenVoice/OpenVoice.app/Contents/Resources/host/python/bin/python3.12", under: prefix))
     }
 
+    /// Homebrew's ffmpeg is found in an app opened from Finder (#359).
+    @Test func theHostsPathHasHomebrewsFolders() {
+        let finder = "/usr/bin:/bin:/usr/sbin:/sbin", both = "/opt/homebrew/bin:/usr/local/bin:"
+        #expect(HostSupervisor.hostPath(finder) == both + finder)
+        #expect(HostSupervisor.hostPath(nil) == both + finder)
+        // A folder already there keeps its place.
+        #expect(HostSupervisor.hostPath("/usr/bin:/usr/local/bin") == "/opt/homebrew/bin:/usr/bin:/usr/local/bin")
+        #expect(HostSupervisor.hostPath(both + finder) == both + finder)
+    }
+
     /// The Rust host runs only when chosen and bundled, and the Python host
     /// takes over when it keeps stopping (#318).
     @Test func theRustHostRunsOnlyWhenChosenAndBundled() {

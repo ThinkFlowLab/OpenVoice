@@ -67,6 +67,19 @@ impl Talk {
         .unwrap();
         stream.write_all(&pcm).unwrap();
     }
+
+    /// The same, in network pieces of 4096 bytes.
+    fn speaks_in_pieces(&self, ms: usize) {
+        let (mut stream, _) = request(&self.tts, "/v1/audio/speech", 1 << 16);
+        let head = "HTTP/1.1 200 Stub\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+        stream.write_all(head.as_bytes()).unwrap();
+        for piece in 4096i16.to_le_bytes().repeat(24 * ms).chunks(4096) {
+            write!(stream, "{:x}\r\n", piece.len()).unwrap();
+            stream.write_all(piece).unwrap();
+            stream.write_all(b"\r\n").unwrap();
+        }
+        stream.write_all(b"0\r\n\r\n").unwrap();
+    }
 }
 
 fn talk() -> Value {
@@ -260,6 +273,32 @@ fn a_yeah_over_the_voice_lets_it_go_on_and_other_words_stop_it() {
     assert_eq!(seen[0]["utterance"], 2);
     stop(&mut ws);
     done(&mut ws);
+}
+
+// #390: the pieces' lengths, added up as milliseconds, came to a little
+// over 3000, and the third word was lost.
+#[test]
+fn what_was_heard_does_not_depend_on_the_network_pieces_of_the_voice() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    speech(&mut ws);
+    t.hears("What is the capital of France?");
+    t.writes(&["The capital of France is Paris."]);
+    t.speaks_in_pieces(3000);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 3000);
+    ws.send(Message::text(r#"{"type":"played","ms":1500}"#))
+        .unwrap();
+    speech(&mut ws);
+    event(&mut ws, "voice_pause");
+    t.hears("No, tell me about Spain.");
+    event(&mut ws, "voice_stop");
+    event(&mut ws, "interrupted");
+    t.hears("No, tell me about Spain.");
+    let asked = t.writes(&["Its capital is Madrid."]);
+    assert_eq!(
+        asked[2],
+        json!({"role":"assistant","content":"The capital of"})
+    );
 }
 
 #[test]

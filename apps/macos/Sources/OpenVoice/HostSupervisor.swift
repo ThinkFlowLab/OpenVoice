@@ -313,6 +313,14 @@ final class HostSupervisor: ObservableObject {
         case run(executable: URL, arguments: [String], environment: [String: String])
     }
 
+    /// The host's PATH, with Homebrew's folders in front. An app opened from Finder gets only the
+    /// system's, and the host runs ffmpeg for compressed uploads (#359).
+    nonisolated static func hostPath(_ inherited: String?) -> String {
+        let path = inherited ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let present = path.split(separator: ":").map(String.init)
+        return (["/opt/homebrew/bin", "/usr/local/bin"].filter { !present.contains($0) } + [path]).joined(separator: ":")
+    }
+
     /// How to start `service`, as start_local.sh does.
     private func launch(_ service: Service) -> Launch {
         var environment = ProcessInfo.processInfo.environment
@@ -320,6 +328,7 @@ final class HostSupervisor: ObservableObject {
             guard Self.hasBundledHost else { return .notBundled }
             environment["OPENVOICE_PORT"] = String(service.port)
             environment["OPENVOICE_APP_VERSION"] = AppSettings.appVersion
+            environment["PATH"] = Self.hostPath(environment["PATH"])
             let settings = notesAndToolsSettings()
             NotesAndTools.shared.write(settings)
             environment.merge(settings.environment) { _, new in new }

@@ -22,7 +22,9 @@ private final class SlowHost: @unchecked Sendable {
     private let queue = DispatchQueue(label: "SlowHost")
     private var peer: NWConnection?
     private var messages: [Message] = []
-    private var closed = false
+    private var peerEnded = false
+    private var localClose = false
+    private var observations: [String] = []
     private var stopped = false
 
     init() throws {
@@ -33,7 +35,9 @@ private final class SlowHost: @unchecked Sendable {
         listener.newConnectionHandler = { [weak self] connection in
             guard let self, !self.stopped, self.peer == nil else { connection.cancel(); return }
             peer = connection
-            closed = false
+            peerEnded = false
+            localClose = false
+            observations.append("accepted")
         }
     }
 
@@ -45,7 +49,16 @@ private final class SlowHost: @unchecked Sendable {
     }
 
     var received: [Message] { queue.sync { messages } }
-    var disconnected: Bool { queue.sync { closed } }
+    var connectionLog: [String] { queue.sync { observations } }
+
+    @MainActor
+    func waitForPeerEnd() async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !queue.sync(execute: { peerEnded }) {
+            try #require(ContinuousClock.now < deadline, "No peer termination: \(connectionLog)")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
 
     @MainActor
     func waitForClient() async throws {
@@ -57,7 +70,14 @@ private final class SlowHost: @unchecked Sendable {
             let connection = try #require(peer)
             connection.stateUpdateHandler = { [weak self, weak connection] state in
                 guard let self, let connection, self.peer === connection else { return }
-                if case .failed = state { self.closed = true }
+                self.observations.append("state \(state)")
+                // This peer was accepted but not started until open(). Cancellation
+                // can end the upgrade without delivering a WebSocket close frame.
+                guard !self.localClose else { return }
+                switch state {
+                case .failed, .cancelled: self.peerEnded = true
+                default: break
+                }
             }
             connection.start(queue: queue)
             receive(on: connection)
@@ -67,6 +87,8 @@ private final class SlowHost: @unchecked Sendable {
     func disconnect() throws {
         try queue.sync {
             let connection = try #require(peer)
+            localClose = true
+            observations.append("fixture disconnect")
             connection.forceCancel()
             peer = nil
             messages = []
@@ -76,6 +98,8 @@ private final class SlowHost: @unchecked Sendable {
     func shutdown() {
         queue.sync {
             stopped = true
+            localClose = true
+            observations.append("fixture shutdown")
             listener.cancel()
             peer?.cancel()
             peer = nil
@@ -87,6 +111,10 @@ private final class SlowHost: @unchecked Sendable {
     }
 
     func close(_ code: NWProtocolWebSocket.CloseCode = .protocolCode(.normalClosure)) throws {
+        queue.sync {
+            localClose = true
+            observations.append("fixture close \(code)")
+        }
         let metadata = NWProtocolWebSocket.Metadata(opcode: .close)
         metadata.closeCode = code
         try send(Data(), metadata: metadata)
@@ -106,9 +134,16 @@ private final class SlowHost: @unchecked Sendable {
         connection.receiveMessage { [weak self] content, context, complete, error in
             guard let self, self.peer === connection else { return }
             let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
-            guard error == nil, complete, metadata?.opcode != .close, let content else {
-                closed = true
+            let eof = complete && context?.isFinal == true && content == nil
+            if error != nil || metadata?.opcode == .close || eof {
+                observations.append("receive eof=\(eof) close=\(metadata?.opcode == .close) error=\(String(describing: error))")
+                if !localClose { peerEnded = true }
+                localClose = true
                 connection.cancel()
+                return
+            }
+            guard complete, let content else {
+                observations.append("receive complete=\(complete) bytes=\(content?.count ?? 0)")
                 return
             }
             switch metadata?.opcode {
@@ -427,14 +462,16 @@ struct HostListenLifecycleTests {
         defer { host.shutdown() }
         let port = try await host.start()
         let trace = ListenTrace()
+        defer {
+            #expect(host.received.isEmpty)
+            #expect(trace.events.isEmpty)
+        }
         try await trace.run(port: port, host: host, cancelling: true) { session in
             session.sendAudio(pcm)
             session.cancel()
             try host.open()
-            try await waitFor("cancelled handshake to close") { host.disconnected }
+            try await host.waitForPeerEnd()
         }
-        #expect(host.received.isEmpty)
-        #expect(trace.events.isEmpty)
     }
 
     @Test func cancelClosesWithoutStopOrFailure() async throws {
@@ -447,7 +484,7 @@ struct HostListenLifecycleTests {
             session.cancel()
             session.sendAudio(pcm)
             session.cancel()
-            try await waitFor("peer close after cancel") { host.disconnected }
+            try await host.waitForPeerEnd()
         }
         #expect(host.received.count == 1)
         #expect(trace.events == ["ready"])

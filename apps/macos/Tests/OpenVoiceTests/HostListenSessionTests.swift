@@ -261,6 +261,7 @@ struct HostListenSessionTests {
 /// main-queue work before checking the entire sequence (including duplicates).
 @MainActor
 private final class ListenTrace {
+    private weak var delegate: HostListenSession?
     private(set) var events: [String] = []
     private(set) var ended = false
 
@@ -280,27 +281,35 @@ private final class ListenTrace {
 
     func run(port: UInt16, host: SlowHost, cancelling: Bool = false,
              exercise: @MainActor (HostListenSession) async throws -> Void) async throws {
-        weak var delegate: HostListenSession?
-        do {
-            let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!,
-                                            mode: .transcribe, outputLanguage: nil, endSilenceMs: 512,
-                                            dictionary: [], speed: "accurate", cleanUp: true, pushToTalk: true) {
-                self.record($0)
-            }
-            delegate = session
-            do {
-                try await host.waitForClient()
-                try await exercise(session)
-                if !cancelling { try await waitFor("done or failed") { ended } }
-            } catch {
-                session.cancel()
-                throw error
-            }
-        }
+        // Return from the async frame that owns the strong reference first.
+        try await exerciseSession(port: port, host: host, cancelling: cancelling, exercise: exercise)
         defer { delegate?.cancel() }
-        try await waitFor("URLSession to release its delegate") { delegate == nil }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while delegate != nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // Fail on retention, but still check the events and attempt recovery.
+        #expect(delegate == nil, "Delegate retained after 5s. Events \(events), peer \(host.connectionLog)")
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    private func exerciseSession(port: UInt16, host: SlowHost, cancelling: Bool,
+                                 exercise: @MainActor (HostListenSession) async throws -> Void) async throws {
+        let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!,
+                                        mode: .transcribe, outputLanguage: nil, endSilenceMs: 512,
+                                        dictionary: [], speed: "accurate", cleanUp: true, pushToTalk: true) {
+            self.record($0)
+        }
+        delegate = session
+        do {
+            try await host.waitForClient()
+            try await exercise(session)
+            if !cancelling { try await waitFor("done or failed") { ended } }
+        } catch {
+            session.cancel()
+            throw error
         }
     }
 

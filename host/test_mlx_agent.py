@@ -48,14 +48,16 @@ def test_a_one_word_decision_does_not_wait_for_a_long_answer():
             if len(order) == 2:
                 go.wait(5)
             yield "x", None
-    with TestClient(create_app(Gpu(), NAMES, write, None)) as c:
+    gpu = Gpu()
+    with TestClient(create_app(gpu, NAMES, write, None)) as c:
         long = threading.Thread(target=lambda: ask(c, max_tokens=50))
         long.start()
         while len(order) < 2:
             time.sleep(0.001)
         short = threading.Thread(target=lambda: ask(c, max_tokens=1))
         short.start()
-        time.sleep(0.1)
+        while gpu.inbox.empty() and short.is_alive():  # a fixed 0.1 s was too short for a busy machine
+            time.sleep(0.001)
         go.set()
         short.join()
         long.join()

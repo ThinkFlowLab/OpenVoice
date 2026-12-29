@@ -30,7 +30,7 @@ still run there.
 
 ## Native macOS CI
 
-The `app` job runs on macOS when its [CI paths](../../docs/contributor-ci-matrix.md#reproduce-job-selection) match. After
+The `app-build` job runs on macOS when its [CI paths](../../docs/contributor-ci-matrix.md#reproduce-job-selection) match. After
 it builds the Rust host as a release does, it runs this runner against that
 binary with every `--contract-*` flag and `--silero-pcm`, so real speech goes
 through Silero on the platform the host ships for. The Actions cache keeps the

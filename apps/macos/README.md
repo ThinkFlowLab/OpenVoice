@@ -337,7 +337,7 @@ macOS would attribute its permission checks to the terminal.
 
 `swift build` and `swift run` work too, for a quick compile, but give a bare
 executable: it shows a Dock icon and its permission prompts go to the
-terminal. The conditional `app` job runs `swift build`, `swift test`, and the
+terminal. The conditional `app-build` job runs `swift build`, `swift test`, and the
 bundled Rust Host contract. See the [CI matrix](../../docs/contributor-ci-matrix.md#reproduce-job-selection) for its paths.
 
 ## Release

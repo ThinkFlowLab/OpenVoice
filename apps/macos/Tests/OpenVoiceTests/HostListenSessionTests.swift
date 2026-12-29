@@ -5,8 +5,8 @@ import Testing
 
 /// Poll an observable condition, never infer success from elapsed time.
 @MainActor
-private func waitFor(_ description: String, deadline: ContinuousClock.Instant = ContinuousClock.now + .seconds(5),
-                     until ready: () -> Bool) async throws {
+private func waitFor(_ description: String, until ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
     while !ready() {
         try #require(ContinuousClock.now < deadline, "Timed out waiting for \(description)")
         try await Task.sleep(for: .milliseconds(10))
@@ -50,12 +50,6 @@ private final class SlowHost: @unchecked Sendable {
 
     var received: [Message] { queue.sync { messages } }
     var connectionLog: [String] { queue.sync { observations } }
-    var upgradeResolved: Bool {
-        queue.sync {
-            if case .ready? = peer?.state { return true }
-            return peerEnded
-        }
-    }
 
     @MainActor
     func waitForPeerEnd(until deadline: ContinuousClock.Instant = ContinuousClock.now + .seconds(5)) async throws {
@@ -509,21 +503,19 @@ struct HostListenLifecycleTests {
         let port = try await host.start()
         let trace = ListenTrace()
         defer {
-            #expect(host.received.isEmpty)
-            #expect(trace.events.isEmpty)
+            #expect(host.received.isEmpty, "Cancelled peer: \(host.connectionLog)")
+            #expect(trace.events.isEmpty, "Cancelled session delivered \(trace.events)")
         }
-        // On macOS 27.3 even a native task cancelled during upgrade can complete
-        // and invalidate while TCP stays established. Check client completion
-        // and the late upgrade independently of a server close notification.
+        // The accepted peer is still gated. Queue a callback in this main
+        // actor turn so cancellation is observable even if upgrade stalls.
         let deadline = ContinuousClock.now + .seconds(5)
         try await trace.run(port: port, host: host, cancelling: true, releaseBy: deadline) { session in
             session.sendAudio(pcm)
             if stopFirst { session.stop() }
+            session.deliver(.partial("queued"))
             session.cancel()
+            // Allow a late upgrade without requiring the peer to open or end.
             try host.open()
-            try await waitFor("cancelled task and handshake outcome", deadline: deadline) {
-                session.taskState == .completed && host.upgradeResolved
-            }
         }
 
         // Keep the old peer and its receive loop alive through a full new

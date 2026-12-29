@@ -108,6 +108,9 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     }()
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
+    /// Observe client completion without exposing the task or retaining it in tests.
+    var taskState: URLSessionTask.State? { task?.state }
+
     /// Talking: plays the Agent's voice. The host's voice pieces and orders go
     /// to it from `queue`, without waiting for the main thread.
     private let voice: TalkAudio?

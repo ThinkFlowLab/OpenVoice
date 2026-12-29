@@ -96,8 +96,14 @@ fn pair_rechecks_edited_text() {
             "Simplified Chinese",
             "请发给我",
         ),
-        ("Hello world", ["zh", "en"], "en", "English", "Hello world"),
-        ("Bonjour", ["en", "zh"], "zh", "Simplified Chinese", ""),
+        (
+            "Hello world",
+            ["zh", "en"],
+            "zh",
+            "Simplified Chinese",
+            "你好，世界",
+        ),
+        ("Bonjour", ["en", "zh"], "en", "English", ""),
     ]
     .into_iter()
     .enumerate()

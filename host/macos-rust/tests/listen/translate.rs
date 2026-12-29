@@ -172,8 +172,7 @@ impl Mt {
 
 fn pair_input() -> Value {
     let mut value = start();
-    value["options"] =
-        json!({"mode":"translate","request_id":"case","translation_pair":["en","zh"]});
+    value["options"] = json!({"mode":"translate","translation_pair":["en","zh"]});
     value
 }
 

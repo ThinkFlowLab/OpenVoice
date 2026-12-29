@@ -88,8 +88,8 @@ impl Target {
             Self::Pair { first, second } => (first, second),
         };
         let spoken = crate::context::translation_language(source, language, [first, second]);
-        // The second language is also the fallback for unknown or unrelated speech.
-        if spoken == second { first } else { second }
+        // The first language is also the fallback for unknown or unrelated speech.
+        if spoken == first { second } else { first }
     }
 }
 
@@ -163,8 +163,8 @@ mod tests {
                 let target = Target::parse(None, Some(&pair)).unwrap();
                 assert_eq!(target.resolve("test", first), second);
                 assert_eq!(target.resolve("test", second), first);
-                assert_eq!(target.resolve("123", "auto"), second);
-                assert_eq!(target.resolve("test", "und"), second);
+                assert_eq!(target.resolve("123", "auto"), first);
+                assert_eq!(target.resolve("test", "und"), first);
             }
         }
     }
@@ -183,14 +183,15 @@ mod tests {
             pair.resolve("请把这份文件发给我 by email, merci", "auto"),
             "en"
         );
-        assert_eq!(pair.resolve("Bonjour", "fr"), "zh");
-        assert_eq!(pair.resolve("你好 bonjour", "fr"), "zh");
+        assert_eq!(pair.resolve("Bonjour", "fr"), "en");
+        assert_eq!(pair.resolve("你好 bonjour", "fr"), "en");
         let other = Target::Pair {
             first: "zh",
             second: "en",
         };
-        assert_eq!(other.resolve("Hello world", "auto"), "en");
-        assert_eq!(other.resolve("Send the 文件 now", "auto"), "en");
+        assert_eq!(other.resolve("Hello world", "auto"), "zh");
+        assert_eq!(other.resolve("Send the 文件 now", "auto"), "zh");
+        assert_eq!(other.resolve("请发文件 now", "auto"), "en");
         assert_eq!(other.resolve("Please send it to me 文件", "auto"), "zh");
         assert_eq!(Target::Fixed("fr").resolve("你好", "zh"), "fr");
         let french = Target::Pair {
@@ -198,7 +199,7 @@ mod tests {
             second: "en",
         };
         assert_eq!(french.resolve("你好 OK", "en"), "fr");
-        assert_eq!(french.resolve("你好 OK", "zh"), "en");
+        assert_eq!(french.resolve("你好 OK", "zh"), "fr");
     }
 
     #[test]

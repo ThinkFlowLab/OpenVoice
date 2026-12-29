@@ -83,8 +83,6 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(translateHotkey.rawValue, forKey: Keys.translateHotkey) }
     }
 
-    /// What Translate translates into: an `output_language` code from
-    /// LanguagePreset.
     /// The key that starts and stops Agent. Left Control by default.
     @Published var respondHotkey: HotkeyOption {
         didSet { UserDefaults.standard.set(respondHotkey.rawValue, forKey: Keys.respondHotkey) }
@@ -106,8 +104,14 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(summaryForm.rawValue, forKey: Keys.summaryForm) }
     }
 
+    /// The fixed target, or the first language of a pair and its fallback.
     @Published var targetLanguage: String {
         didSet { UserDefaults.standard.set(targetLanguage, forKey: Keys.targetLanguage) }
+    }
+
+    /// The second language of a pair, or nil for a fixed target.
+    @Published var pairedLanguage: String? {
+        didSet { UserDefaults.standard.set(pairedLanguage, forKey: Keys.pairedLanguage) }
     }
 
     /// How long a pause ends a sentence: the host's `vad.end_silence_ms`.
@@ -238,6 +242,7 @@ final class AppSettings: ObservableObject {
         static let summaryHotkey = "summaryHotkey"
         static let summaryForm = "summaryForm"
         static let targetLanguage = "outputLanguage"
+        static let pairedLanguage = "pairedLanguage"
         static let endSilenceMs = "endSilenceMs"
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
         static let keepHistory = "keepHistory"
@@ -267,7 +272,10 @@ final class AppSettings: ObservableObject {
         summaryHotkey = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.summaryHotkey) ?? "") ?? .rightOption,
                                   taken: [transcribe, translate, respond])
         summaryForm = SummaryForm(rawValue: defaults.string(forKey: Keys.summaryForm) ?? "") ?? .paragraph
-        targetLanguage = defaults.string(forKey: Keys.targetLanguage) ?? LanguagePreset.defaultCode
+        let first = defaults.string(forKey: Keys.targetLanguage) ?? LanguagePreset.defaultCode
+        targetLanguage = first
+        let second = defaults.string(forKey: Keys.pairedLanguage)
+        pairedLanguage = second == first ? nil : second
         let stored = defaults.object(forKey: Keys.endSilenceMs) as? Int ?? Self.defaultEndSilenceMs
         endSilenceMs = min(max(stored, Self.endSilenceRange.lowerBound), Self.endSilenceRange.upperBound)
         hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)

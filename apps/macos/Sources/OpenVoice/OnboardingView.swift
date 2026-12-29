@@ -631,15 +631,7 @@ private struct PersonalizeStep: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
-                Picker(tr("Translate to", "翻译目标语言"), selection: $settings.targetLanguage) {
-                    ForEach(LanguagePreset.all, id: \.code) { preset in
-                        Text(preset.label).tag(preset.code)
-                    }
-                }
-                Text(tr("When you use Translate, it pastes what you said translated into this target language — not the language you spoke.",
-                        "使用「翻译」模式时，粘贴的是翻译成这个目标语言的内容，而不是你说话的原文。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                TranslationSettings()
             }
 
             Divider()

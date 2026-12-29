@@ -59,7 +59,13 @@ impl Engine {
         let prompt = options.dictionary.prompt();
         let heard = self
             .worker
-            .recognize(&pcm, options.fast, prompt.as_deref(), &options.language)
+            .recognize(
+                &pcm,
+                options.fast,
+                prompt.as_deref(),
+                &options.language,
+                false,
+            )
             .await;
         match heard {
             Ok((raw, _)) => options.replacements.apply(&noise::without_noise(&raw)),

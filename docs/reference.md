@@ -34,9 +34,10 @@ Without a token, the host serves only this machine's own pages: a request whose 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `request_id` | string (≤ 64) | generated | Client-generated id. Repeating a finished id within 10 minutes returns the same result (safe retry). |
-| `mode` | `"transcribe"` \| `"polish"` \| `"translate"` \| `"respond"` \| `"summarize"` | `"polish"` | `transcribe` = recognition only (plus the user's own `replacements`, if sent). `polish` = recognition, then LLM clean-up (fillers, false starts, self-corrections such as "2 p.m. No, 3 p.m." → "3 p.m.", punctuation, formatting). `translate` = recognition, then translation of the **raw** transcript into `output_language`; `raw` keeps what was said. `summarize` = recognition, then a short summary in the language spoken (see Summarize mode). Reserved for later: `"rewrite"`, `"command"`. |
+| `mode` | `"transcribe"` \| `"polish"` \| `"translate"` \| `"respond"` \| `"summarize"` | `"polish"` | `transcribe` = recognition only (plus the user's own `replacements`, if sent). `polish` = recognition, then LLM clean-up (fillers, false starts, self-corrections such as "2 p.m. No, 3 p.m." → "3 p.m.", punctuation, formatting). `translate` = recognition, then translation of the **raw** transcript into the fixed or paired target; `raw` keeps what was said. `summarize` = recognition, then a short summary in the language spoken (see Summarize mode). Reserved for later: `"rewrite"`, `"command"`. |
 | `language` | string | `"auto"` | BCP-47 hint (`en`, `zh`, `zh-Hant`, `yue`, ...) or `auto`. Mixed Chinese-English is normal and needs no flag. |
-| `output_language` | string | none | Required for `translate`, rejected for other modes (`400 unsupported_option`). One of `capabilities.output_languages` (`en`, `zh`, `zh-Hant`, `yue`, `ja`, `ko`, `fr`, `de`, `es`, …). |
+| `output_language` | string | none | For `translate`, send exactly one of `output_language` and `translation_pair`. A fixed target is one of `capabilities.output_languages` (`en`, `zh`, `zh-Hant`, `yue`, `ja`, `ko`, `fr`, `de`, `es`, …). Optional for `respond`. |
+| `translation_pair` | two distinct language codes | none | For `translate` on the Rust host when advertised in `capabilities.translation_pairs`. Either order works. The first language is the fallback. |
 | `speed` | `"accurate"` \| `"fast"` | `"accurate"` | `fast` uses the 4-bit speech model: about 100 ms faster, slightly more errors on mixed Chinese-English. `400 unsupported_option` when `capabilities.speeds` lacks it. |
 | `clean_up` | boolean | `true` | For `translate`: drop hesitations (`um`, `uh`, `ah`, `er`, `hmm`, `呃`, `嗯`) from English and Chinese speech before translating (in other languages such words can mean something: German `er` is "he"), so the translation has none. Words that may mean something (`you know`, `那个`, repeats) stay. A spoken self-correction ("at 2 p.m. No, 3 p.m.", "John. Sorry, I mean Jake", "两点的会。不对，三点") is resolved by the clean-up model first, so only "3 p.m." is translated; that one extra call (~0.2–0.3 s) happens only when such a cue is heard. `false` translates every word; `raw` always keeps them. Ignored by other modes (`polish` always resolves self-corrections). |
 | `form` | `"paragraph"` \| `"bullets"` | `"paragraph"` | For `summarize`: one short paragraph, or lines starting with `- `. Rejected for other modes (`400 unsupported_option`). |
@@ -165,6 +166,28 @@ Apps read this at start and hide what is not available.
 
 Response: `200 DictateResult`, or an error as above. This is the whole MVP: record until the hotkey is released, send, insert `text`.
 
+### Paired translation
+
+Choose any pair listed in `translation_pairs` by the Rust host's
+`GET /v1/capabilities`. For `/v1/listen` or `/v1/dictate`, send the two
+language codes in either order. For example, to translate between French
+and German, use these options.
+
+```json
+{"mode":"translate","language":"auto","translation_pair":["fr","de"]}
+```
+
+The host chooses one target per utterance. If it recognizes either language
+in the pair, it translates into the other. If the language is uncertain or
+outside the pair, it translates into the **first language**. Reverse the
+order to change the fallback. With voice detection off, the entire recording
+is one utterance.
+
+For a nonempty transcript, `output_language` reports the chosen target even
+on `translate_failed`. See the [Rust direction rules](../host/macos-rust/README.md#paired-translation)
+for mixed speech and the limits of language detection. The Python host
+requires a fixed `output_language`.
+
 ### Summarize mode
 
 - **`mode: "summarize"`** on `/v1/dictate` and `/v1/listen`: the transcript, without hesitations in English and Chinese, is summarized by the text model in the language spoken. `form` picks a paragraph or bullets; dictionary terms keep their spelling; `replacements` apply to the summary. `output_language` is rejected.
@@ -249,6 +272,12 @@ Summarize typed, pasted or selected text with the same model, prompt and checks 
 ### `POST /v1/translate`
 
 Translate typed, pasted or selected text. JSON body `{"text": "...", "output_language": "en", "dictionary": [DictTerm], "request_id": "..."}` (text ≤ 8000 characters). Returns `{"request_id", "source", "text", "output_language", "warnings", "timings_ms", "models"}`. Dictionary terms are kept as spelled. If the model gives no usable translation, the response is `502 mt_failed` (retryable): there is no recording to keep here.
+
+With [paired translation](#paired-translation), replace `output_language` with
+`translation_pair` and optionally supply the source `language`. For example,
+`{"text":"Bonjour","translation_pair":["fr","de"],"language":"fr"}` targets
+German. With `language` omitted or `auto`, the host infers the language from
+the text. The built-in detector recognizes English and Chinese only.
 
 ### `POST /v1/speak` (Labs)
 

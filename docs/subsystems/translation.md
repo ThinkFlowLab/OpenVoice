@@ -9,6 +9,10 @@ Status: Listen milestone, on `main`. Code: `translate` in `host/sessions/app.py`
   - a spoken self-correction ("2 p.m. No, 3 p.m.", "不对，三点"; cue words in `prompts.CORRECTION`) sends the sentence through the clean-up model and its guard first (~0.2–0.3 s more), so only what was meant is translated.
 
   `"clean_up": false` turns both off. Replacements are applied to the source, and what they write is kept untranslated like a dictionary term (an address must not be translated). `raw` keeps what was said. About 0.2 s after recognition with Qwen3-4B.
+- **Paired translation:** the Rust host's [target selector](../../host/macos-rust/src/translate.rs)
+  chooses a target per utterance before clean-up and replacements. The first
+  language is the fallback for uncertain speech or a third language. The same
+  [pair option](../reference.md#paired-translation) works for typed text.
 - **Typed or selected text:** `POST /v1/translate`, the same model and prompt without audio.
 - **Model:** the clean-up LLM by default, so there is no extra memory. Any OpenAI-compatible translation model can be routed in with `OPENVOICE_MT_URL` / `OPENVOICE_MT_MODEL`; the prompt is Hy-MT2's documented one, with its terminology form for dictionary terms. On 30 real transcripts (zh, mixed → en; en → zh):
 

@@ -460,13 +460,13 @@ use these options with voice detection enabled.
 {"mode":"translate","language":"auto","translation_pair":["fr","de"]}
 ```
 
-The second language in the pair is the fallback. Reversing the order
+The first language in the pair is the fallback. Reversing the order
 changes the fallback but keeps both translation directions available.
 
 Each utterance gets one translation. When the host recognizes one member
 of the pair, it translates into the other. With the example above, French
 goes to German and German goes to French. Uncertain speech or a third
-language goes to German. With voice detection off, pauses do not split
+language goes to French. With voice detection off, pauses do not split
 the recording. For nonempty speech, `result.language` reports the source
 and `result.output_language` reports the chosen target, even on
 `translate_failed`. The same options work on `POST /v1/dictate`.
@@ -486,7 +486,8 @@ characters selects English. With more Latin runs, the host needs enough
 common English words to select Chinese. Otherwise it uses the fallback.
 French words also count as Latin runs. For example, “请把这份文件发给我
 by email, merci” has nine Han characters and three Latin runs, so the
-whole passage goes to English unless the recognizer reports a third language.
+whole passage goes to English. If the recognizer reports a third language,
+the first language in the pair is used instead.
 
 For `POST /v1/translate`, send `text` and `translation_pair`.
 In pair mode, the optional `language` field identifies

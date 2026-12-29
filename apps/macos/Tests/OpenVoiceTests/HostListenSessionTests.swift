@@ -51,6 +51,34 @@ private final class SlowHost: @unchecked Sendable {
 }
 
 struct HostListenSessionTests {
+    @Test func pairedTranslationSendsOnlyTheOrderedPair() throws {
+        for second in ["de", nil] as [String?] {
+            let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:9")!, mode: .translate,
+                                            outputLanguage: "fr", pairedLanguage: second,
+                                            endSilenceMs: 512, dictionary: [], speed: "accurate", cleanUp: false) { _ in }
+            defer { session.cancel() }
+            let start = try #require(JSONSerialization.jsonObject(with: Data(session.startMessage.utf8)) as? [String: Any])
+            let options = try #require(start["options"] as? [String: Any])
+            #expect(options["language"] as? String == "auto")
+            if let second {
+                #expect(options["translation_pair"] as? [String] == ["fr", second])
+                #expect(options["output_language"] == nil)
+            } else {
+                #expect(options["output_language"] as? String == "fr")
+                #expect(options["translation_pair"] == nil)
+            }
+        }
+    }
+
+    @Test func pairedTranslationKeepsEachResolvedTarget() {
+        let success = HostListenSession.finalEvent(["raw": "Bonjour", "text": "Hallo", "output_language": "de"])
+        guard case .transcript(_, _, _, let target) = success else { Issue.record("Expected translation"); return }
+        #expect(target == "de")
+        let failure = HostListenSession.finalEvent(["raw": "Hallo", "warnings": ["translate_failed"], "output_language": "fr"])
+        guard case .translationFailed(_, let failedTarget) = failure else { Issue.record("Expected failure"); return }
+        #expect(failedTarget == "fr")
+    }
+
     @Test func confirmActionLabel() {
         let event: [String: Any] = ["label": "mac: create_reminder", "name": "create_reminder",
                                     "arguments": ["title": "Call Ali", "due": "15:00"]]
@@ -95,12 +123,12 @@ struct HostListenSessionTests {
             Issue.record("not summaryFailed"); return
         }
         #expect(raw == "uh the plan")
-        guard case .transcript(let text, _, _) = HostListenSession.finalEvent(
+        guard case .transcript(let text, _, _, _) = HostListenSession.finalEvent(
             ["text": "Short.", "raw": "Short.", "warnings": ["summary_not_needed"]]) else {
             Issue.record("a short summary is still pasted"); return
         }
         #expect(text == "Short.")
-        guard case .transcript(_, _, let notes) = HostListenSession.finalEvent(
+        guard case .transcript(_, _, let notes, _) = HostListenSession.finalEvent(
             ["text": "Friday.", "raw": "when is it", "notes": ["/n/plan.md"]]) else {
             Issue.record("not a transcript"); return
         }

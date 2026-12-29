@@ -21,7 +21,7 @@ Status: Listen milestone. Code: `host/jobs/__init__.py` (the store, cutting, joi
 ## Cancel and delete
 
 - `POST /v1/jobs/{id}/cancel` stops the job where it is. The model request in flight is cancelled, not left to finish. The text of the pieces done is kept. A job that finishes while it is being stopped stays `done`.
-- `DELETE /v1/jobs/{id}` stops the job if it runs, and deletes its folder, recording included.
+- `DELETE /v1/jobs/{id}` stops the job if it runs, and deletes its folder, recording included. A folder that cannot be removed (its permissions went read-only, say) answers `500 internal` and stays; once it can be removed, the same request deletes it (`204`).
 
 ## Storage
 

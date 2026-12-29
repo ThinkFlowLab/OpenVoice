@@ -346,6 +346,7 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
   /v1/jobs/{id}/cancel:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }

@@ -1114,7 +1114,10 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
         auth(request)
         find_job(id)
         await stop_job(id)
-        jobs.delete(id)
+        try:
+            jobs.delete(id)
+        except OSError:
+            raise Fault(500, "internal", "Could not delete the job.") from None
         return Response(status_code=204)
 
     @app.post("/v1/confirm")

@@ -138,6 +138,17 @@ fn worker_request(
     path: &str,
     limit: usize,
 ) -> (TcpStream, Vec<u8>) {
+    let (stream, body, _) = worker_request_work(listener, method, path, limit);
+    (stream, body)
+}
+
+/// A worker request, and what its `X-OpenVoice-Work` said it is for.
+fn worker_request_work(
+    listener: &TcpListener,
+    method: &str,
+    path: &str,
+    limit: usize,
+) -> (TcpStream, Vec<u8>, Option<String>) {
     let end = Instant::now() + Duration::from_secs(2);
     let stream = loop {
         match listener.accept() {
@@ -150,20 +161,33 @@ fn worker_request(
     };
     stream.set_nonblocking(false).unwrap();
     deadlines(&stream);
-    read_request(stream, method, path, limit)
+    read_request_work(stream, method, path, limit)
 }
 
 /// Reads one worker request from an accepted (or kept-alive) connection.
 fn read_request(stream: TcpStream, method: &str, path: &str, limit: usize) -> (TcpStream, Vec<u8>) {
+    let (stream, body, _) = read_request_work(stream, method, path, limit);
+    (stream, body)
+}
+
+fn read_request_work(
+    stream: TcpStream,
+    method: &str,
+    path: &str,
+    limit: usize,
+) -> (TcpStream, Vec<u8>, Option<String>) {
     let mut reader = BufReader::new(stream);
     let mut lines = (&mut reader).lines().map(|s| s.unwrap());
     assert_eq!(lines.next().unwrap(), format!("{method} {path} HTTP/1.1"));
-    let mut len = None;
+    let (mut len, mut work) = (None, None);
     for line in lines.take_while(|s| !s.is_empty()) {
         let line = line.to_ascii_lowercase();
         assert!(!line.starts_with("authorization:"));
         if let Some(n) = line.strip_prefix("content-length: ") {
             len = Some(n.parse::<usize>().unwrap());
+        }
+        if let Some(kind) = line.strip_prefix("x-openvoice-work: ") {
+            work = Some(kind.to_owned());
         }
     }
     let len = if method == "GET" {
@@ -174,7 +198,15 @@ fn read_request(stream: TcpStream, method: &str, path: &str, limit: usize) -> (T
     assert!(len <= limit);
     let mut body = vec![0; len];
     reader.read_exact(&mut body).unwrap();
-    (reader.into_inner(), body)
+    // Only speech requests say what they are for, and a final says nothing.
+    let warm = body.windows(9).any(|w| w == b"warm.wav\"");
+    match work.as_deref() {
+        None => assert!(!warm || !path.ends_with("transcriptions")),
+        Some("warm") => assert!(warm),
+        Some("partial") => assert!(!warm && path == "/v1/audio/transcriptions"),
+        Some(other) => panic!("X-OpenVoice-Work: {other}"),
+    }
+    (reader.into_inner(), body, work)
 }
 
 fn deadlines(stream: &TcpStream) {

@@ -732,6 +732,7 @@ impl Worker {
                 };
                 route
                     .request(&self.client, Method::POST, "/v1/audio/transcriptions")
+                    .header(WORK, "warm")
                     .multipart(Form::new().text("model", model.clone()).part("file", file))
             } else if name == "embed" {
                 let body = json!({"model":model,"input":["hi"]});
@@ -776,13 +777,18 @@ impl Worker {
     /// `prompt`: the dictionary's terms, which the speech model takes as
     /// context, as from Python. `language`: the requested one, sent unless
     /// "auto", and reported when the server names none.
+    /// The transcript and its language, with what a speech server on this
+    /// Mac reported of its own times (`asr_queue`, `asr_infer`; an empty
+    /// object otherwise). `work` tells such a server what the request is
+    /// for, so `mlx_asr.py` serves a final before queued partials.
     pub async fn recognize(
         &self,
         pcm: &[u8],
         fast: bool,
         prompt: Option<&str>,
         requested: &str,
-    ) -> Result<(String, String), &'static str> {
+        work: Work,
+    ) -> Result<(String, String, Value), &'static str> {
         let file = Part::bytes(wav(pcm))
             .file_name("input.wav")
             .mime_str("audio/wav")
@@ -795,10 +801,20 @@ impl Worker {
         if let Some(prompt) = prompt {
             form = form.text("prompt", prompt.to_owned());
         }
-        let request = route
+        let mut request = route
             .request(&self.client, Method::POST, "/v1/audio/transcriptions")
             .multipart(form.part("file", file));
+        let here = local(&route.base);
+        if here && work == Work::Partial {
+            request = request.header(WORK, "partial");
+        }
         let data = response_json(request, REPLY).await?;
+        let mut times = json!({});
+        for key in ["asr_queue", "asr_infer"] {
+            if let Some(ms) = data["timings_ms"][key].as_u64().filter(|_| here) {
+                times[key] = json!(ms);
+            }
+        }
         let mut text = data["text"].as_str().ok_or(FAILED)?;
         // As Python: real servers (llama-server, vLLM) send no `language`.
         // Qwen3-ASR may prefix "language English<asr_text>"; otherwise the
@@ -826,6 +842,7 @@ impl Worker {
         Ok((
             text.trim_matches(crate::noise::space).into(),
             language.into(),
+            times,
         ))
     }
     /// OPENVOICE_MAX_AUDIO_SECONDS: the longest dictation or utterance.
@@ -1118,6 +1135,18 @@ fn host(url: &str) -> String {
         .and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_owned()))
         .unwrap_or_default()
 }
+
+/// What a speech request is for: `mlx_asr.py` serves a waiting final before
+/// queued partials, then warm-ups (the latter sent only by `warm_up`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    Final,
+    Partial,
+}
+
+/// The header that says it, sent only to a speech server on this Mac. A
+/// request without it is a final.
+const WORK: &str = "X-OpenVoice-Work";
 
 /// On this Mac, as Python's `Route.local`.
 fn local(url: &str) -> bool {

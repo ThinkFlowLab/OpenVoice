@@ -93,6 +93,14 @@ warm-up when its URL, model or key differs from the text route.
 `OPENVOICE_WARM_UP=0` turns warming off; the
 `--contract-*` stubs are never warmed.
 
+A speech server on this Mac is told what each request is for in
+`X-OpenVoice-Work`: `partial` for a partial, `warm` for a warm-up, nothing
+for a final. `mlx_asr.py` then serves a waiting final before queued
+partials and warm-ups. Its `timings_ms.asr_queue` and `asr_infer` are added
+to the result's `timings_ms`, each only when it is no longer than the
+round trip (`asr`). A server elsewhere gets no header, and its timings are
+not read.
+
 As in Python, `speed: "fast"` selects the fast speech model, live partials
 use it whenever it is configured, and `/v1/capabilities` lists `speeds`
 accordingly. Without one, `speed: "fast"` is `unsupported_option`.

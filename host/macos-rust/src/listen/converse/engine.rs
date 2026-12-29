@@ -14,7 +14,7 @@ use super::{
 use crate::{
     noise, respond,
     talk::{for_voice, quiet_start},
-    worker::Worker,
+    worker::{Work, Worker},
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -59,10 +59,16 @@ impl Engine {
         let prompt = options.dictionary.prompt();
         let heard = self
             .worker
-            .recognize(&pcm, options.fast, prompt.as_deref(), &options.language)
+            .recognize(
+                &pcm,
+                options.fast,
+                prompt.as_deref(),
+                &options.language,
+                Work::Final,
+            )
             .await;
         match heard {
-            Ok((raw, _)) => options.replacements.apply(&noise::without_noise(&raw)),
+            Ok((raw, ..)) => options.replacements.apply(&noise::without_noise(&raw)),
             Err(_) => String::new(),
         }
     }

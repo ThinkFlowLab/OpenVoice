@@ -1,6 +1,6 @@
 # Full-Duplex
 
-Status: Labs, off by default, until the Converse milestone. In the macOS Rust host (`host/macos-rust`, `src/listen/converse.rs` and `src/talk.rs`); the Python host does not have it, and no client in this repository uses it yet. The protocol is in the [reference](../reference.md#websocket-get-v1listen-the-streaming-route) ("Talking").
+Status: Labs, off by default, until the Converse milestone. In the macOS Rust host (`host/macos-rust`, `src/listen/converse.rs` and `src/talk.rs`); the Python host does not have it. The macOS app uses it in its talk window (Settings → Labs, off by default). The protocol is in the [reference](../reference.md#websocket-get-v1listen-the-streaming-route) ("Talking").
 
 **Owns:** talking with the Agent. The answers of a respond-mode session are spoken, and the user can talk over them. **Not a mode of its own:** it is Agent with a voice, so the same questions, tools, confirmations and history.
 

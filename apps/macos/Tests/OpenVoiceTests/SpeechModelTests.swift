@@ -34,13 +34,12 @@ struct SpeechModelTests {
                     "--bits", "4", "--port", "8103"])
     }
 
-    @Test func mlxIsTheDefault() {
-        let saved = UserDefaults.standard.string(forKey: SpeechRuntime.defaultsKey)
-        defer { UserDefaults.standard.set(saved, forKey: SpeechRuntime.defaultsKey) }
-        UserDefaults.standard.removeObject(forKey: SpeechRuntime.defaultsKey)
-        #expect(SpeechRuntime.chosen == .mlx)
-        UserDefaults.standard.set("vllm", forKey: SpeechRuntime.defaultsKey)
-        #expect(SpeechRuntime.chosen == .vllm)
+    @Test func mlxIsTheDefault() throws {
+        try withTestDefaults { defaults in
+            #expect(SpeechRuntime.choice(in: defaults) == .mlx)
+            defaults.set("vllm", forKey: SpeechRuntime.defaultsKey)
+            #expect(SpeechRuntime.choice(in: defaults) == .vllm)
+        }
     }
 }
 

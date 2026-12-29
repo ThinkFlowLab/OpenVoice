@@ -106,15 +106,14 @@ struct HostSupervisorTests {
     }
 
     /// Rust is the default (#318); a user who picked Python keeps it.
-    @Test func rustIsTheDefaultHost() {
-        let saved = UserDefaults.standard.string(forKey: HostImplementation.defaultsKey)
-        defer { UserDefaults.standard.set(saved, forKey: HostImplementation.defaultsKey) }
-        UserDefaults.standard.removeObject(forKey: HostImplementation.defaultsKey)
-        #expect(HostImplementation.chosen == .rust)
-        UserDefaults.standard.set("python", forKey: HostImplementation.defaultsKey)
-        #expect(HostImplementation.chosen == .python)
-        UserDefaults.standard.set("go", forKey: HostImplementation.defaultsKey)
-        #expect(HostImplementation.chosen == .rust)
+    @Test func rustIsTheDefaultHost() throws {
+        try withTestDefaults { defaults in
+            #expect(HostImplementation.choice(in: defaults) == .rust)
+            defaults.set("python", forKey: HostImplementation.defaultsKey)
+            #expect(HostImplementation.choice(in: defaults) == .python)
+            defaults.set("go", forKey: HostImplementation.defaultsKey)
+            #expect(HostImplementation.choice(in: defaults) == .rust)
+        }
     }
 
     /// Only this app's own Rust host counts as a leftover, never another copy's.

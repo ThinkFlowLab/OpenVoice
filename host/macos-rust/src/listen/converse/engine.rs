@@ -14,7 +14,7 @@ use super::{
 use crate::{
     noise, respond,
     talk::{for_voice, quiet_start},
-    worker::Worker,
+    worker::{Work, Worker},
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -67,9 +67,15 @@ impl Engine {
         let prompt = options.dictionary.prompt();
         let heard = self
             .worker
-            .recognize(&pcm, options.fast, prompt.as_deref(), &options.language)
+            .recognize(
+                &pcm,
+                options.fast,
+                prompt.as_deref(),
+                &options.language,
+                Work::Final,
+            )
             .await;
-        heard.map(|(raw, _)| options.replacements.apply(&noise::without_noise(&raw)))
+        heard.map(|(raw, ..)| options.replacements.apply(&noise::without_noise(&raw)))
     }
 
     /// Recognises a turn and writes its answer, as any respond-mode

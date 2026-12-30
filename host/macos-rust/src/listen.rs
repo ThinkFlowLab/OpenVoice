@@ -9,7 +9,7 @@ use crate::{
     replacements::Replacements,
     respond::{self, Turn},
     summary, translate,
-    worker::Worker,
+    worker::{Work, Worker},
 };
 use axum::{
     extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
@@ -821,7 +821,13 @@ impl<'a> Session<'a> {
                 n,
                 request: Box::pin(async move {
                     worker
-                        .recognize(&pcm, worker.has_fast(), prompt.as_deref(), &language)
+                        .recognize(
+                            &pcm,
+                            worker.has_fast(),
+                            prompt.as_deref(),
+                            &language,
+                            Work::Partial,
+                        )
                         .await
                         .ok()
                         .map(|r| r.0)
@@ -1055,7 +1061,13 @@ impl<'a> Session<'a> {
                                         None
                                     } else {
                                         worker
-                                            .recognize(&heard, fast, prompt.as_deref(), &language)
+                                            .recognize(
+                                                &heard,
+                                                fast,
+                                                prompt.as_deref(),
+                                                &language,
+                                                Work::Final,
+                                            )
                                             .await
                                             .ok()
                                             .map(|r| r.0)
@@ -1387,13 +1399,19 @@ pub(crate) async fn process(
 ) -> Result<std::result::Result<Value, Failure>> {
     let began = Instant::now();
     let silence = pcm.iter().all(|&b| b == 0);
-    let (raw, language) = if silence {
-        (String::new(), options.language.clone())
+    let (raw, language, times) = if silence {
+        (String::new(), options.language.clone(), json!({}))
     } else {
         let prompt = options.dictionary.prompt_with(&waiter.session_terms());
-        let recognition = worker.recognize(pcm, options.fast, prompt.as_deref(), &options.language);
+        let recognition = worker.recognize(
+            pcm,
+            options.fast,
+            prompt.as_deref(),
+            &options.language,
+            Work::Final,
+        );
         match waiter.wait(recognition).await? {
-            Ok(pair) => pair,
+            Ok(heard) => heard,
             Err(code) => return Ok(Err(Failure::Recognition(code))),
         }
     };
@@ -1428,6 +1446,13 @@ pub(crate) async fn process(
         json!({"asr":worker.asr_model(options.fast)})
     };
     let mut timings = json!({"asr":elapsed});
+    // The server's own share of `asr`: waiting for the model, then
+    // recognition. Never more than the round trip it is part of.
+    for (key, ms) in times.as_object().into_iter().flatten() {
+        if ms.as_u64().is_some_and(|ms| u128::from(ms) <= elapsed) {
+            timings[key] = ms.clone();
+        }
+    }
     let mut tool_calls = None;
     let mut found: Option<Vec<crate::notes::Hit>> = None;
     let mut looked = 0;

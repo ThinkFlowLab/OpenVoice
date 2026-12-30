@@ -363,4 +363,65 @@ struct HostConfigurationTests {
         #expect(host.state == .external && host.runningHost == nil)
         #expect(requests.isEmpty && inputs.lastLaunch == nil)
     }
+
+    private func drainSwitches(_ host: HostSupervisor) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while host.switchingSpeed {
+            try #require(ContinuousClock.now < deadline, "Model switch did not finish: \(host.states)")
+            await Task.yield()
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func pendingModelChangesAndEndpointsDrainTogether(talkFirst: Bool) async throws {
+        endpoint("A")
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs, retiring: [.llm, .asr]) { requests.append($0) }
+        host.askStarted()
+        host.sessionStarted()
+        inputs.talk = true
+        if talkFirst { host.applyTalk() }
+        host.applySpeed()
+        if !talkFirst { host.applyTalk() }
+        endpoint("B")
+        host.applyEndpoints()
+        #expect(!host.switchingSpeed && host.restartPending && requests.isEmpty)
+        host.sessionEnded()
+        endpoint("C")
+        host.applyEndpoints()
+        #expect(!host.switchingSpeed && host.restartPending && requests.isEmpty)
+        host.askEnded()
+        try await drainSwitches(host)
+        #expect(host.carrying && !host.restartPending)
+        #expect(requests.count == 3 && Set(requests) == [.asr, .llm, .host])
+        #expect(inputs.lastLaunch == inputs.files)
+        let completed = requests
+        host.sessionStarted()
+        host.sessionEnded()
+        #expect(!host.switchingSpeed)
+        try await drainSwitches(host)
+        #expect(requests == completed)
+    }
+
+    // AgentChat checks the Host and only the text model before askStarted.
+    // Keep this turn synchronous until admission so the queued switch cannot run first.
+    @Test func queuedTalkSwitchProtectsAnAdmittedAnswer() async throws {
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs, retiring: [.llm]) { requests.append($0) }
+        try #require(host.hostIsUsable && host.wait(for: [.llm]) == nil)
+        inputs.talk = true
+        inputs.files.environment["OPENVOICE_LABS"] = "1"
+        host.applyTalk()
+        try #require(host.switchingSpeed && requests.isEmpty)
+        if host.hostIsUsable && host.wait(for: [.llm]) == nil {
+            host.askStarted()
+            defer { host.askEnded() }
+            try await drainSwitches(host)
+            #expect(!requests.contains(.llm), "Talk retired the text model during an admitted answer")
+            #expect(!requests.contains(.host))
+        }
+        try await drainSwitches(host)
+        #expect(requests.count == 2 && Set(requests) == [.llm, .host])
+        #expect(inputs.lastLaunch == inputs.files && !host.restartPending)
+    }
 }

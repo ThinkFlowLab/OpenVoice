@@ -1026,9 +1026,9 @@ impl Polish {
         let envelope: Value =
             serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
         assert!(envelope == json!({"settings":{},"transcript":raw}));
-        // As translation: room for an edit about as long as the transcript,
-        // so one that answers it or loops stops early (#334).
-        assert_eq!(payload["max_tokens"], 2 * raw.chars().count() + 64);
+        // The lookup lists no context, so no cap, as before #334: a server
+        // that hides its context may refuse one larger than it.
+        assert!(payload.get("max_tokens").is_none());
         stream
     }
 
@@ -1353,6 +1353,44 @@ fn cleanup_sends_no_cap_when_the_context_leaves_none() {
         reply(stream, 200, &completion("明天下午三点见", "stop"));
         let value = event(&mut ws, "final");
         assert_eq!(value["result"]["text"], "明天下午三点见", "{context}");
+        p.no_extra_calls();
+    }
+}
+
+// A server that names no context, or whose model list fails, gets no cap:
+// a long dictation's 2 × length + 64 could pass a context it hides, and
+// clean-up sent none before #334.
+#[test]
+fn cleanup_sends_no_cap_when_the_context_is_unknown() {
+    // About 2,100 characters: twice that plus 64 is past a 4,096 context.
+    let text = "We will ship the release on Monday after the team reviews the results. "
+        .repeat(29)
+        .trim()
+        .to_owned();
+    let raw = format!("um {text}");
+    assert!(2 * raw.chars().count() as u64 + 64 > 4096);
+    let lookups: [(u16, Value); 3] = [
+        (200, json!({"data":[{"id":"experimental-polish-stub"}]})),
+        (
+            200,
+            json!({"data":[{"id":"experimental-polish-stub","max_model_len":null}]}),
+        ),
+        (500, json!("model list unavailable")),
+    ];
+    for (status, list) in lookups {
+        let p = Polish::launch();
+        let mut ws = p.session(&raw, false);
+        let (stream, _) = worker_request(&p.chat, "GET", "/v1/models", 0);
+        let body = list
+            .as_str()
+            .map_or_else(|| list.to_string(), str::to_owned);
+        reply(stream, status, &body);
+        p.asked.set(true);
+        let (stream, body) = p.cleanup();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert!(payload.get("max_tokens").is_none(), "{status} {list}");
+        reply(stream, 200, &completion(&raw, "stop"));
+        assert_eq!(event(&mut ws, "final")["result"]["text"], raw, "{list}");
         p.no_extra_calls();
     }
 }

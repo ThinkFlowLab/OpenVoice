@@ -894,15 +894,22 @@ impl Worker {
     /// positive number (text, a list, an object, a negative number,
     /// `true`), instead of failing the request as `room` does. A context
     /// that is unknown (the lookup failed, or no context is listed) sends
-    /// `wanted`, as `room` does.
+    /// `wanted` when `cap_unknown`, as `room` does, and no cap otherwise:
+    /// clean-up sent none before, and a server that hides its context may
+    /// refuse a `wanted` larger than it.
     async fn budgeted(
         &self,
         mut body: Value,
         stage: &'static str,
         model: &str,
         wanted: u64,
+        cap_unknown: bool,
     ) -> String {
-        if let Some(tokens) = self.budget(stage, model, wanted, &body["messages"]).await {
+        let messages = &body["messages"];
+        if let Some(tokens) = self
+            .budget(stage, model, wanted, cap_unknown, messages)
+            .await
+        {
             body["max_tokens"] = json!(tokens);
         }
         body.to_string()
@@ -913,18 +920,20 @@ impl Worker {
         stage: &'static str,
         model: &str,
         wanted: u64,
+        cap_unknown: bool,
         messages: &Value,
     ) -> Option<u64> {
         self.stage(stage)?;
+        let unknown = cap_unknown.then_some(wanted);
         let Some(context) = self.known_context(stage, model).await else {
-            return Some(wanted);
+            return unknown;
         };
         let context = match &context {
-            Value::Null | Value::Bool(false) => return Some(wanted),
-            Value::String(s) if s.is_empty() => return Some(wanted),
-            Value::Array(a) if a.is_empty() => return Some(wanted),
-            Value::Object(o) if o.is_empty() => return Some(wanted),
-            Value::Number(n) if n.as_f64() == Some(0.0) => return Some(wanted),
+            Value::Null | Value::Bool(false) => return unknown,
+            Value::String(s) if s.is_empty() => return unknown,
+            Value::Array(a) if a.is_empty() => return unknown,
+            Value::Object(o) if o.is_empty() => return unknown,
+            Value::Number(n) if n.as_f64() == Some(0.0) => return unknown,
             Value::Number(n) => match (n.as_u64(), n.as_f64()) {
                 (Some(c), _) => c,
                 (None, Some(c)) if c > 0.0 => c as u64,
@@ -978,7 +987,9 @@ impl Worker {
         let route = self.chat.as_ref()?;
         let terms = dictionary.terms().collect::<Vec<_>>().join(", ");
         let body = crate::summary::request(source, form, &self.models.summary, &terms);
-        let body = self.budgeted(body, "llm", &self.models.summary, 600).await;
+        let body = self
+            .budgeted(body, "llm", &self.models.summary, 600, true)
+            .await;
         let data = self
             .chat_response(route, body, CHAT_BODY + 2 * terms.len())
             .await?;
@@ -1033,7 +1044,9 @@ impl Worker {
             "messages": crate::translate::messages(source, language, &terms),
             "temperature": 0,
         });
-        let body = self.budgeted(body, "mt", &self.models.mt, wanted).await;
+        let body = self
+            .budgeted(body, "mt", &self.models.mt, wanted, true)
+            .await;
         let data = self
             .chat_response(route, body, CHAT_BODY + 2 * (terms.len() + source.len()))
             .await?;
@@ -1066,7 +1079,9 @@ impl Worker {
             "messages": crate::polish::messages(raw, settings),
             "temperature": 0,
         });
-        let body = self.budgeted(body, "llm", &self.models.llm, wanted).await;
+        let body = self
+            .budgeted(body, "llm", &self.models.llm, wanted, false)
+            .await;
         // The options are at most 1 MiB, so this bounds the request.
         let data = self.chat_response(route, body, 2 << 20).await?;
         let choice = &data["choices"][0];

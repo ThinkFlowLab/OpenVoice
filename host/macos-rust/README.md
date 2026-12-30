@@ -501,8 +501,11 @@ reports, which vLLM would otherwise refuse:
   64 tokens, or the context is not a positive number (text, a list, an
   object, a negative number or `true`), no `max_tokens` is sent and the
   server bounds the reply by what the prompt leaves, as Python's clean-up
-  does. 0, null or empty sends `wanted`. Python's translation and
-  summaries cap at the whole context, which can refuse a long source.
+  does. A context that is unknown (a failed lookup, or 0, null or empty)
+  sends `wanted` for translation and summaries, and no cap for clean-up,
+  which sent none before: a server that hides its context may refuse a
+  cap larger than it. Python's translation and summaries cap at the whole
+  context, which can refuse a long source.
 
 As in Python, the reply must be HTTP 200 JSON whose first choice finished
 with `stop` (an absent `finish_reason` counts as `stop`). The content must
@@ -532,7 +535,8 @@ any change there.
   written as Python's `json.dumps` writes it. `max_tokens` is twice the
   transcript's Unicode scalar count plus 64, capped at what the model's
   context leaves after the prompt (see [Model context](#model-context)), so an answer to the transcript or a
-  loop stops early; Python sends no cap. The request may be up to 2 MiB; the
+  loop stops early; none when the context is unknown, as Python, which
+  sends no cap. The request may be up to 2 MiB; the
   reply up to 4 MiB, within 60 seconds. Disconnect cancels it.
 - The edit must finish with `stop` and pass Python's guard: a
   self-correction may only delete words, a question must stay the same

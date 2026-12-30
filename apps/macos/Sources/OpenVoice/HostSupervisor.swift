@@ -219,8 +219,9 @@ final class HostSupervisor: ObservableObject {
     /// The host to start: Rust when chosen and bundled, unless it kept
     /// stopping; in a build with only the Rust host, always Rust.
     var wantedHost: HostImplementation {
-        Self.host(chosen: HostImplementation.chosen, rustBundled: Self.bundledRustHost != nil,
-                  pythonBundled: Self.bundledHost != nil, fellBack: rustHostFellBack)
+        if let inputs { return inputs.host }
+        return Self.host(chosen: HostImplementation.chosen, rustBundled: Self.bundledRustHost != nil,
+                         pythonBundled: Self.bundledHost != nil, fellBack: rustHostFellBack)
     }
 
     /// Whether a pick in Settings restarts the host: a change, or Rust
@@ -283,11 +284,30 @@ final class HostSupervisor: ObservableObject {
     /// The tests' stand-in for restarts: told which service would restart.
     private var restarting: ((Service) -> Void)?
 
-    /// For the tests: a supervisor whose host runs already. It starts and stops nothing.
-    init(restarting: @escaping (Service) -> Void) {
+    /// In-memory launch inputs for the restart recorder. Model processes in
+    /// these tests represent old servers that the new selection retires.
+    @MainActor final class TestInputs {
+        var files = NotesAndTools.HostFiles()
+        var host = HostImplementation.rust
+        var talk = false
+        var computerUse = false
+        fileprivate(set) var lastLaunch: NotesAndTools.HostFiles?
+    }
+    private var inputs: TestInputs?
+
+    init(inputs: TestInputs = TestInputs(), external: Bool = false, retiring: [Service] = [],
+         restarting: @escaping (Service) -> Void) {
+        self.inputs = inputs
         self.restarting = restarting
+        states[.host] = external ? .external : .running
+        guard !external else { return }
         processes[.host] = Process()
+        runningHost = inputs.host
         hostSettings = notesAndToolsSettings()
+        for service in retiring {
+            processes[service] = Process()
+            states[service] = .running
+        }
     }
 
     private init() {
@@ -373,6 +393,7 @@ final class HostSupervisor: ObservableObject {
 
     /// How to start `service`, as start_local.sh does.
     private func launch(_ service: Service) -> Launch {
+        if inputs != nil { return .notNeeded }
         var environment = ProcessInfo.processInfo.environment
         if service == .host {
             guard Self.hasBundledHost else { return .notBundled }
@@ -473,6 +494,7 @@ final class HostSupervisor: ObservableObject {
     nonisolated static func textModelTokens(computerUse: Bool) -> Int { computerUse ? 16384 : 4096 }
 
     private func start(_ service: Service) async {
+        guard inputs == nil else { return }
         guard processes[service] == nil else { return }
         states[service] = .starting
         // Kept by the last quit for the other speed (or by a version that ran both): stopped, not adopted.
@@ -600,6 +622,7 @@ final class HostSupervisor: ObservableObject {
     /// The Mac actions server runs on the bundled Python: a build with only
     /// the Rust host leaves it out.
     private func notesAndToolsSettings() -> NotesAndTools.HostFiles {
+        if let inputs { return inputs.files }
         let host = Self.bundledHost
         var files = NotesAndTools.shared.hostFiles(
             python: host?.appending(path: "python/bin/python3").path,
@@ -654,7 +677,7 @@ final class HostSupervisor: ObservableObject {
         guard !inUse else { talkPending = true; return }
         talkPending = false
         switches.run { [self] in
-            carrying = Self.canCarry
+            carrying = inputs?.talk ?? Self.canCarry
             let servers: [Service] = [.asrFast, .llm, .voice]
             for service in servers where launch(service) == .notNeeded && (processes[service] != nil || adopted[service] != nil) {
                 await restart(service)  // stops it: nothing starts in its place
@@ -762,7 +785,7 @@ final class HostSupervisor: ObservableObject {
         // The text model runs with more context while computer use is on: restart it when that changed.
         let text = server(of: .llm)
         if processes[text] != nil || adopted[text] != nil,
-           textModelForComputerUse != AppSettings.shared.computerUse.enabled {
+           textModelForComputerUse != (inputs?.computerUse ?? AppSettings.shared.computerUse.enabled) {
             if inUse { restartPending = true } else { Task { await restart(text) } }
         }
         guard processes[.host] != nil, let running = hostSettings else { return applyNotesModel() }
@@ -772,7 +795,7 @@ final class HostSupervisor: ObservableObject {
             if inUse {
                 restartPending = true
             } else {
-                restartHost()
+                restartHost(with: settings)
             }
         } else if restarting == nil {
             NotesAndTools.shared.write(settings)
@@ -813,8 +836,11 @@ final class HostSupervisor: ObservableObject {
     }
 
     /// Writes the files as it starts the host.
-    private func restartHost() {
+    private func restartHost(with settings: NotesAndTools.HostFiles) {
         guard let restarting else { Task { await restart(.host) }; return }
+        hostSettings = settings
+        inputs?.lastLaunch = settings
+        runningHost = wantedHost
         holdsRemovedApproval = false
         restarting(.host)
     }
@@ -832,6 +858,12 @@ final class HostSupervisor: ObservableObject {
 
     /// Stops `service` and starts it again, with its settings read anew.
     private func restart(_ service: Service) async {
+        if let restarting {
+            processes[service] = nil
+            states[service] = .off
+            restarting(service)
+            return
+        }
         if let pid = adopted.removeValue(forKey: service) {
             states[service] = .starting
             await Self.end(pid)

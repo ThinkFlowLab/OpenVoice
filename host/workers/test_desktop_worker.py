@@ -478,6 +478,15 @@ def test_apps_are_quit_or_hidden_and_text_copied(desktop_worker, monkeypatch, tm
     assert call("copy_text", text="hello")["ok"] and runs[-1] == (["pbcopy"], "hello")
 
 
+def test_only_whether_the_clipboard_still_holds_a_text_is_told(desktop_worker, monkeypatch):
+    held = ["héllo “你好”\n".encode()]
+    monkeypatch.setattr(desktop_worker.subprocess, "run", lambda cmd, **k: types.SimpleNamespace(stdout=held[0] if cmd == ["pbpaste"] else b""))
+    call = lambda text: asyncio.run(desktop_worker.handle({"id": 1, "op": "copied", "args": {"text": text}}))["result"]
+    assert call("héllo “你好”\n") == {"same": True}
+    held[0] = b"the user's own"
+    assert call("héllo “你好”\n") == {"same": False}
+
+
 def test_a_folders_files_are_listed_newest_first(desktop_worker, monkeypatch, tmp_path):
     import os
     _, call = _faked(desktop_worker, monkeypatch, tmp_path)

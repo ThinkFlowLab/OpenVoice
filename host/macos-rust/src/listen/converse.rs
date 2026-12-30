@@ -168,6 +168,8 @@ struct State {
     overlaps: u64,
     partial_at: usize,
     partial: Option<AbortHandle>,
+    /// The text model reading them.
+    ahead: Option<AbortHandle>,
     /// Every task of this conversation, ended with it.
     jobs: Vec<AbortHandle>,
 }
@@ -217,6 +219,7 @@ impl State {
             overlaps: 0,
             partial_at: 0,
             partial: None,
+            ahead: None,
             jobs: Vec::new(),
         }
     }
@@ -512,9 +515,24 @@ impl Talk {
             let (talk, turn, pcm) = (self.clone(), s.turn, s.cut(utt));
             let job = async move {
                 let text = talk.engine.hear(pcm).await;
-                let s = talk.lock();
-                if !text.is_empty() && s.utt == Some(utt) && s.talking {
-                    talk.send(json!({"type":"partial","utterance":turn,"text":text}));
+                let mut s = talk.lock();
+                if text.is_empty() || s.utt != Some(utt) || !s.talking {
+                    return;
+                }
+                talk.send(json!({"type":"partial","utterance":turn,"text":text}));
+                // A job of its own, so that a slow model does not hold up
+                // the next words. Still at the last ones: it reads on.
+                if s.ahead.as_ref().is_none_or(AbortHandle::is_finished) {
+                    let (past, carried) = s.past();
+                    let reader = talk.clone();
+                    let ahead = async move {
+                        let history = said(&past);
+                        reader
+                            .engine
+                            .read_ahead(&text, &history, past, carried)
+                            .await;
+                    };
+                    s.ahead = Some(talk.spawn(&mut s, ahead).abort_handle());
                 }
             };
             s.partial = Some(self.spawn(s, job).abort_handle());
@@ -588,6 +606,10 @@ impl Talk {
         let Some(utt) = s.utt.filter(|_| s.overlap.is_none()) else {
             return;
         };
+        // Neither model must still be at half of it.
+        for job in [&s.partial, &s.ahead].into_iter().flatten() {
+            job.abort();
+        }
         let pcm = s.cut(utt);
         if let Some(id) = s.confirming() {
             let job = self.clone().judge(id, pcm, s.last_loud, (utt, s.n));
@@ -760,6 +782,23 @@ impl Talk {
     }
 }
 
+/// For the notes and the date in the prompt: what was said in `past`,
+/// without the tool calls, the last 20 (as the prototype).
+fn said(past: &[Value]) -> Vec<Turn> {
+    let said: Vec<Turn> = past
+        .iter()
+        .filter(|m| m["role"] != "tool")
+        .filter_map(|m| {
+            let content = m["content"].as_str().filter(|c| !c.is_empty())?;
+            Some(Turn {
+                user: m["role"] == "user",
+                content: content.to_owned(),
+            })
+        })
+        .collect();
+    said[said.len().saturating_sub(20)..].to_vec()
+}
+
 /// One try at answering a turn.
 struct Answer {
     talk: Arc<Talk>,
@@ -798,20 +837,7 @@ impl Answer {
             let voice = speak(talk.clone(), generation, queue, commit.clone());
             (s.past(), talk.spawn(&mut s, voice))
         };
-        // For the notes and the date in the prompt: what was said, without
-        // the tool calls, the last 20 (as the prototype).
-        let said: Vec<Turn> = past
-            .iter()
-            .filter(|m| m["role"] != "tool")
-            .filter_map(|m| {
-                let content = m["content"].as_str().filter(|c| !c.is_empty())?;
-                Some(Turn {
-                    user: m["role"] == "user",
-                    content: content.to_owned(),
-                })
-            })
-            .collect();
-        let history = said[said.len().saturating_sub(20)..].to_vec();
+        let history = said(&past);
         let _ending = Ending {
             talk: talk.clone(),
             generation,

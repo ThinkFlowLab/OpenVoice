@@ -411,10 +411,10 @@ below are checked against the Python functions themselves
    German word).
 3. Below both 40 runs of `[A-Za-z0-9']+` and 80 Han characters, the text
    is returned with `summary_not_needed`, without discovery or chat.
-4. For longer text, 600 output tokens capped at the model's context, as
-   Python's `room` (see [Model context](#model-context)).
+4. For longer text, 600 output tokens capped at what the model's context
+   leaves after the prompt (see [Model context](#model-context)).
 5. POST `/v1/chat/completions` on that same stub with Python's request:
-   temperature zero, the token cap, the system prompt for the form (with
+   temperature zero, the token cap (if any), the system prompt for the form (with
    the English words of Chinese text that has three or more of them, and
    the dictionary's terms) and the text. Chat has an 8 KiB serialized
    request cap, 4 MiB response cap and the 60-second worker timeout.
@@ -485,22 +485,24 @@ reports, which vLLM would otherwise refuse:
   `id` is the model gives its `max_model_len`.
 - A lookup that fails (no JSON, no list of rows, a row before the model's
   that is not an object with an `id`) asks for the tokens uncapped and is
-  tried again next time. One that works is kept for that server and model,
-  even when the model is missing or names no context.
-- For summaries and respond, the cap is Python's
+  tried again next time. One that timed out is not tried again for a
+  minute, so a model list that hangs does not add three seconds to every
+  request; Python tries again each time. One that works is kept for that
+  server and model, even when the model is missing or names no context.
+- For respond, the cap is Python's
   `min(wanted, context or wanted)`: 0, null or empty leaves `wanted`; a
   smaller number, even negative or fractional, is sent as given and the
   model may refuse it; a context given as text, a list or an object fails
   the request, as Python's `min` raises.
-- Translation and clean-up leave room for their prompt, which vLLM counts
+- Translation, clean-up and summaries leave room for their prompt, which vLLM counts
   against the same context: the cap is what the context leaves after an
   estimate of the prompt (a token per three ASCII characters, one per
   other character, plus 64 for the chat template). Where that leaves under
   64 tokens, or the context is not a positive number (text, a list, an
   object, a negative number or `true`), no `max_tokens` is sent and the
   server bounds the reply by what the prompt leaves, as Python's clean-up
-  does. 0, null or empty sends `wanted`. Python's translation caps at the
-  whole context, which can refuse a long source.
+  does. 0, null or empty sends `wanted`. Python's translation and
+  summaries cap at the whole context, which can refuse a long source.
 
 As in Python, the reply must be HTTP 200 JSON whose first choice finished
 with `stop` (an absent `finish_reason` counts as `stop`). The content must

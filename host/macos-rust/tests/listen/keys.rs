@@ -208,9 +208,9 @@ fn text_and_translation_use_their_own_models_keys_and_contexts() {
             assert_eq!(auth.as_deref(), key);
             let body: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(body["model"], model);
-            // Translation keeps room for its prompt: 4096 leaves the 98
-            // it wants. Summaries cap at the context, as Python's `room`.
-            let sent = if translating { 98 } else { cap };
+            // Each stage's own context: 4096 leaves translation the 98 it
+            // wants; 13 leaves a summary's prompt no room, so no cap.
+            let sent = if translating { json!(98) } else { Value::Null };
             assert_eq!(body["max_tokens"], sent);
             reply(stream, 200, &completion(answer, "stop"));
             assert_eq!(client.join().unwrap().0, 200);

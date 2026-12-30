@@ -414,6 +414,23 @@ fn summarize_skips_short_text_and_fails_soft() {
 }
 
 #[test]
+fn malformed_translation_options_are_invalid_even_without_a_model() {
+    let host = Host::launch(false, true);
+    for body in [
+        r#"{"text":"Hi","output_language":42}"#,
+        r#"{"text":"Hi","output_language":"en_US"}"#,
+        r#"{"text":"Hi","translation_pair":["en",false]}"#,
+        r#"{"text":"Hi","translation_pair":["en","fr"],"language":"en--US"}"#,
+    ] {
+        failed(
+            post(&host, "/v1/translate", body).join().unwrap(),
+            400,
+            "bad_request",
+        );
+    }
+}
+
+#[test]
 fn text_endpoints_without_a_model_are_unsupported() {
     let host = Host::launch(false, true);
     failed(

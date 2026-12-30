@@ -77,9 +77,6 @@ impl Text {
         if output.is_none() && pair.is_none() || output.is_some_and(|value| value == "") {
             return invalid();
         }
-        let Some(worker) = self.worker.as_ref().filter(|w| w.can_translate()) else {
-            return unsupported("This host has no translation model.");
-        };
         let language = match fields.get("language") {
             None => "auto",
             Some(value) if pair.is_some() => {
@@ -95,7 +92,7 @@ impl Text {
             Some(_) => return invalid(),
         };
         let target = match translate::Target::parse(output, pair) {
-            Ok(target) => target.resolve(text, language),
+            Ok(target) => target,
             Err(translate::PairError::Invalid) => return invalid(),
             Err(translate::PairError::Unsupported) if pair.is_none() => {
                 return unsupported("Unsupported output_language.");
@@ -104,6 +101,10 @@ impl Text {
                 return unsupported("Use either output_language or a supported translation_pair.");
             }
         };
+        let Some(worker) = self.worker.as_ref().filter(|w| w.can_translate()) else {
+            return unsupported("This host has no translation model.");
+        };
+        let target = target.resolve(text, language);
         let Some(translation) = worker.translate(text, target, &dictionary, &[]).await else {
             return fail(
                 StatusCode::BAD_GATEWAY,

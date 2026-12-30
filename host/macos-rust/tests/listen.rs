@@ -477,6 +477,13 @@ fn check_final(ws: &mut Socket, raw: &str, text: &str, language: &str) {
     done(ws);
 }
 
+/// Answers the context lookup a model server gets before its first chat
+/// request with a cap, as Python's `room`: no context listed, so none applies.
+fn context(listener: &TcpListener) {
+    let (stream, _) = worker_request(listener, "GET", "/v1/models", 0);
+    reply(stream, 200, r#"{"data":[]}"#);
+}
+
 fn reply(mut stream: TcpStream, status: u16, body: &str) {
     write!(
         stream,
@@ -970,6 +977,8 @@ struct Polish {
     host: Host,
     chat: TcpListener,
     trap: TcpListener,
+    // The host asks for the model's context once, before its first clean-up.
+    asked: std::cell::Cell<bool>,
 }
 
 impl Polish {
@@ -993,7 +1002,12 @@ impl Polish {
             }
             extra(cmd);
         });
-        Self { host, chat, trap }
+        Self {
+            host,
+            chat,
+            trap,
+            asked: Default::default(),
+        }
     }
 
     fn session(&self, raw: &str, explicit: bool) -> Socket {
@@ -1019,8 +1033,17 @@ impl Polish {
         ws
     }
 
+    /// The next clean-up request, after the context lookup the first one
+    /// brings.
+    fn cleanup(&self) -> (TcpStream, Vec<u8>) {
+        if !self.asked.replace(true) {
+            context(&self.chat);
+        }
+        request(&self.chat, "/v1/chat/completions", 1 << 20)
+    }
+
     fn pending(&self, raw: &str) -> TcpStream {
-        let (stream, body) = request(&self.chat, "/v1/chat/completions", 1 << 20);
+        let (stream, body) = self.cleanup();
         let payload: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["model"], "experimental-polish-stub");
         assert_eq!(payload["temperature"], 0);
@@ -1035,6 +1058,9 @@ impl Polish {
         let envelope: Value =
             serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
         assert!(envelope == json!({"settings":{},"transcript":raw}));
+        // The lookup lists no context, so no cap, as before #334: a server
+        // that hides its context may refuse one larger than it.
+        assert!(payload.get("max_tokens").is_none());
         stream
     }
 
@@ -1213,7 +1239,7 @@ fn mixed_language_polish_preserves_raw_on_http_and_listen() {
                 assert_eq!(transcript["raw"], raw);
                 assert_eq!(transcript["language"], "zh");
             }
-            let (stream, sent) = request(&p.chat, "/v1/chat/completions", 1 << 20);
+            let (stream, sent) = p.cleanup();
             let sent: Value = serde_json::from_slice(&sent).unwrap();
             let envelope: Value =
                 serde_json::from_str(sent["messages"][1]["content"].as_str().unwrap()).unwrap();
@@ -1284,6 +1310,119 @@ fn polish_failure_timeout_redirect_and_bounds_preserve_raw() {
         let ws = p.session(&raw, true);
         reply(p.pending(&raw), 200, &completion(&raw[3..], "stop"));
         polished(ws, &raw, &raw[3..], None, true);
+        p.no_extra_calls();
+    }
+}
+
+/// The model's context, as the next `/v1/models` lookup reports it.
+fn context_of(listener: &TcpListener, model: &str, context: Value) {
+    let (stream, _) = worker_request(listener, "GET", "/v1/models", 0);
+    let list = json!({"data":[{"id":model,"max_model_len":context}]});
+    reply(stream, 200, &list.to_string());
+}
+
+/// The `max_tokens` the host sends for `payload` (a chat request) when the
+/// model's context is `context`: `wanted`, capped at what the prompt
+/// leaves; none when it leaves under 64. The host's estimate of a prompt:
+/// a token per three ASCII characters, one per other character, plus 64
+/// for the chat template (#334).
+fn budget(payload: &Value, context: u64, wanted: u64) -> Option<u64> {
+    let (mut ascii, mut other) = (0, 0);
+    for message in payload["messages"].as_array().unwrap() {
+        for c in message["content"].as_str().unwrap().chars() {
+            if c.is_ascii() {
+                ascii += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    let left = context.checked_sub(u64::div_ceil(ascii, 3) + other + 64)?;
+    (left >= 64).then_some(wanted.min(left))
+}
+
+// vLLM refuses a request whose prompt and `max_tokens` pass the model's
+// context. A long dictation's cap leaves room for the clean-up prompt.
+#[test]
+fn cleanup_cap_leaves_room_for_the_prompt() {
+    let p = Polish::launch();
+    // About 1,650 characters, some 95 seconds of English: with no room
+    // left for the prompt, vLLM would refuse its clean-up.
+    let text = "We will ship the release on Monday after the team reviews the results. "
+        .repeat(23)
+        .trim()
+        .to_owned();
+    let raw = format!("um {text}");
+    let wanted = 2 * raw.chars().count() as u64 + 64;
+    assert!(wanted < 4096);
+    let mut ws = p.session(&raw, false);
+    context_of(&p.chat, "experimental-polish-stub", json!(4096));
+    p.asked.set(true);
+    let (stream, body) = p.cleanup();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    let sent = budget(&payload, 4096, wanted).unwrap();
+    assert!(sent < wanted);
+    assert_eq!(payload["max_tokens"], sent);
+    // The request is what this pins; the edit is the transcript as is.
+    reply(stream, 200, &completion(&raw, "stop"));
+    assert_eq!(event(&mut ws, "final")["result"]["text"], raw);
+    p.no_extra_calls();
+}
+
+// A context the prompt fills, or one given as text or a negative number,
+// sends no cap: the server bounds the reply, and clean-up still runs.
+#[test]
+fn cleanup_sends_no_cap_when_the_context_leaves_none() {
+    for context in [json!(40), json!("4096"), json!(-1), json!(true)] {
+        let p = Polish::launch();
+        let raw = "um 明天下午三点见";
+        let mut ws = p.session(raw, false);
+        context_of(&p.chat, "experimental-polish-stub", context.clone());
+        p.asked.set(true);
+        let (stream, body) = p.cleanup();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert!(payload.get("max_tokens").is_none(), "{context}");
+        reply(stream, 200, &completion("明天下午三点见", "stop"));
+        let value = event(&mut ws, "final");
+        assert_eq!(value["result"]["text"], "明天下午三点见", "{context}");
+        p.no_extra_calls();
+    }
+}
+
+// A server that names no context, or whose model list fails, gets no cap:
+// a long dictation's 2 × length + 64 could pass a context it hides, and
+// clean-up sent none before #334.
+#[test]
+fn cleanup_sends_no_cap_when_the_context_is_unknown() {
+    // About 2,100 characters: twice that plus 64 is past a 4,096 context.
+    let text = "We will ship the release on Monday after the team reviews the results. "
+        .repeat(29)
+        .trim()
+        .to_owned();
+    let raw = format!("um {text}");
+    assert!(2 * raw.chars().count() as u64 + 64 > 4096);
+    let lookups: [(u16, Value); 3] = [
+        (200, json!({"data":[{"id":"experimental-polish-stub"}]})),
+        (
+            200,
+            json!({"data":[{"id":"experimental-polish-stub","max_model_len":null}]}),
+        ),
+        (500, json!("model list unavailable")),
+    ];
+    for (status, list) in lookups {
+        let p = Polish::launch();
+        let mut ws = p.session(&raw, false);
+        let (stream, _) = worker_request(&p.chat, "GET", "/v1/models", 0);
+        let body = list
+            .as_str()
+            .map_or_else(|| list.to_string(), str::to_owned);
+        reply(stream, status, &body);
+        p.asked.set(true);
+        let (stream, body) = p.cleanup();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert!(payload.get("max_tokens").is_none(), "{status} {list}");
+        reply(stream, 200, &completion(&raw, "stop"));
+        assert_eq!(event(&mut ws, "final")["result"]["text"], raw, "{list}");
         p.no_extra_calls();
     }
 }

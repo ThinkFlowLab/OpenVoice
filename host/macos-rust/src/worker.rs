@@ -22,6 +22,9 @@ pub struct Worker {
     /// Context lengths once looked up. Credentials can change what a
     /// server lists, even when two stages name the same model.
     contexts: Arc<Mutex<HashMap<(&'static str, String), Value>>>,
+    /// When a context lookup last timed out, per stage and model: for
+    /// `SLOW_LOOKUP` after, requests go without one rather than wait again.
+    slow: Arc<Mutex<HashMap<(&'static str, String), Instant>>>,
     polish: bool,
     summarize: bool,
     mt: Option<Route>,
@@ -98,6 +101,15 @@ const CHAT_BODY: usize = 8192;
 /// A model list's size limit (`/v1/health`, and the context lookups).
 /// Cloud lists are large: OpenRouter's was 977 KB in December 2026.
 const MODEL_LIST: usize = 16 << 20;
+/// Tokens kept for the chat template around a prompt, past its estimate.
+const PROMPT_MARGIN: u64 = 64;
+/// Below this much room for the reply, no `max_tokens` is sent and the
+/// server bounds the reply by what the prompt leaves.
+const MIN_OUTPUT: u64 = 64;
+/// How long a context lookup that timed out is not tried again. A server
+/// whose model list hangs would otherwise add its three seconds to every
+/// clean-up, translation, summary and answer.
+const SLOW_LOOKUP: Duration = Duration::from_secs(60);
 /// A recognition's or completion's size limit. Python reads any size. Four
 /// hours of Chinese is about 430 KB even with every character escaped as
 /// `\uXXXX`, and a cloud reasoning model adds its reasoning to the reply.
@@ -287,6 +299,7 @@ impl Worker {
             cua: cua_route(&llm)?,
             chat: Some(llm),
             contexts: Arc::default(),
+            slow: Arc::default(),
             polish: true,
             summarize: true,
             mt: Some(mt),
@@ -537,6 +550,7 @@ impl Worker {
             fast: None,
             chat,
             contexts: Arc::default(),
+            slow: Arc::default(),
             polish,
             summarize,
             mt,
@@ -910,51 +924,138 @@ impl Worker {
     /// raises (a context given as text, a list or an object): the request
     /// then fails, as Python's does.
     async fn room(&self, stage: &'static str, model: &str, wanted: u64) -> Option<Value> {
+        self.stage(stage)?;
+        match self.known_context(stage, model).await {
+            Some(context) => capped(wanted, &context),
+            None => Some(json!(wanted)),
+        }
+    }
+
+    /// The context the model's server reports, kept once a lookup works;
+    /// `None` while lookups fail. One that fails is tried again next time,
+    /// unless it timed out: then not for `SLOW_LOOKUP`.
+    async fn known_context(&self, stage: &'static str, model: &str) -> Option<Value> {
         let route = self.stage(stage)?;
         let key = (stage, model.to_owned());
-        let known = self.contexts.lock().unwrap().get(&key).cloned();
-        let context = match known {
-            Some(context) => context,
-            None => {
-                let Some(found) = self.context(route, model).await else {
-                    return Some(json!(wanted));
-                };
-                self.contexts
-                    .lock()
-                    .unwrap()
-                    .entry(key)
-                    .or_insert(found)
-                    .clone()
+        if let Some(context) = self.contexts.lock().unwrap().get(&key) {
+            return Some(context.clone());
+        }
+        if self
+            .slow
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < SLOW_LOOKUP)
+        {
+            return None;
+        }
+        let found = match self.context(route, model).await {
+            Ok(found) => found,
+            Err(timed_out) => {
+                if timed_out {
+                    self.slow.lock().unwrap().insert(key, Instant::now());
+                }
+                return None;
             }
         };
-        capped(wanted, &context)
+        Some(
+            self.contexts
+                .lock()
+                .unwrap()
+                .entry(key)
+                .or_insert(found)
+                .clone(),
+        )
+    }
+
+    /// `body` (translation, clean-up or a summary) with `max_tokens`:
+    /// `wanted`, capped at what the model's context leaves once the prompt
+    /// (`body["messages"]`) is in it. vLLM refuses a request whose prompt
+    /// and `max_tokens` together pass the context, and sends what room is
+    /// left when there is no `max_tokens`. So the cap is left out when the
+    /// context leaves less than `MIN_OUTPUT` after the prompt, or is not a
+    /// positive number (text, a list, an object, a negative number,
+    /// `true`), instead of failing the request as `room` does. A context
+    /// that is unknown (the lookup failed, or no context is listed) sends
+    /// `wanted` when `cap_unknown`, as `room` does, and no cap otherwise:
+    /// clean-up sent none before, and a server that hides its context may
+    /// refuse a `wanted` larger than it.
+    async fn budgeted(
+        &self,
+        mut body: Value,
+        stage: &'static str,
+        model: &str,
+        wanted: u64,
+        cap_unknown: bool,
+    ) -> String {
+        let messages = &body["messages"];
+        if let Some(tokens) = self
+            .budget(stage, model, wanted, cap_unknown, messages)
+            .await
+        {
+            body["max_tokens"] = json!(tokens);
+        }
+        body.to_string()
+    }
+
+    async fn budget(
+        &self,
+        stage: &'static str,
+        model: &str,
+        wanted: u64,
+        cap_unknown: bool,
+        messages: &Value,
+    ) -> Option<u64> {
+        self.stage(stage)?;
+        let unknown = cap_unknown.then_some(wanted);
+        let Some(context) = self.known_context(stage, model).await else {
+            return unknown;
+        };
+        let context = match &context {
+            Value::Null | Value::Bool(false) => return unknown,
+            Value::String(s) if s.is_empty() => return unknown,
+            Value::Array(a) if a.is_empty() => return unknown,
+            Value::Object(o) if o.is_empty() => return unknown,
+            Value::Number(n) if n.as_f64() == Some(0.0) => return unknown,
+            Value::Number(n) => match (n.as_u64(), n.as_f64()) {
+                (Some(c), _) => c,
+                (None, Some(c)) if c > 0.0 => c as u64,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let left = context.checked_sub(prompt_tokens(messages) + PROMPT_MARGIN)?;
+        (left >= MIN_OUTPUT).then_some(wanted.min(left))
     }
 
     /// Python's lookup: `next((row.get("max_model_len") for row in
     /// r.json()["data"] if row["id"] == model), None)`, whatever the
-    /// status. `None` where Python's raises: no JSON, no list of rows, or a
-    /// row before the model's that is not an object with an `id`.
-    async fn context(&self, route: &Route, model: &str) -> Option<Value> {
+    /// status. An error where Python's raises: no JSON, no list of rows, or
+    /// a row before the model's that is not an object with an `id`; `true`
+    /// when the three seconds ran out.
+    async fn context(&self, route: &Route, model: &str) -> Result<Value, bool> {
         let mut response = route
             .request(&self.client, Method::GET, "/v1/models")
             .timeout(Duration::from_secs(3))
             .send()
             .await
-            .ok()?;
+            .map_err(|e| e.is_timeout())?;
         let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.is_timeout())? {
             if body.len() + chunk.len() > MODEL_LIST {
-                return None;
+                return Err(false);
             }
             body.extend_from_slice(&chunk);
         }
-        let data: Value = serde_json::from_slice(&body).ok()?;
-        for row in data.get("data")?.as_array()? {
-            if row.as_object()?.get("id")? == model {
-                return Some(row.get("max_model_len").cloned().unwrap_or(Value::Null));
+        let data: Value = serde_json::from_slice(&body).map_err(|_| false)?;
+        let rows = data.get("data").and_then(Value::as_array).ok_or(false)?;
+        for row in rows {
+            let id = row.as_object().and_then(|row| row.get("id")).ok_or(false)?;
+            if id == model {
+                return Ok(row.get("max_model_len").cloned().unwrap_or(Value::Null));
             }
         }
-        Some(Value::Null)
+        Ok(Value::Null)
     }
 
     pub async fn summarize(
@@ -967,9 +1068,11 @@ impl Worker {
             return None;
         }
         let route = self.chat.as_ref()?;
-        let limit = self.room("llm", &self.models.summary, 600).await?;
         let terms = dictionary.terms().collect::<Vec<_>>().join(", ");
-        let body = crate::summary::request(source, form, limit, &self.models.summary, &terms);
+        let body = crate::summary::request(source, form, &self.models.summary, &terms);
+        let body = self
+            .budgeted(body, "llm", &self.models.summary, 600, true)
+            .await;
         let data = self
             .chat_response(route, body, CHAT_BODY + 2 * terms.len())
             .await?;
@@ -1023,9 +1126,10 @@ impl Worker {
             "model": self.models.mt,
             "messages": crate::translate::messages(source, language, &terms),
             "temperature": 0,
-            "max_tokens": self.room("mt", &self.models.mt, wanted).await?,
-        })
-        .to_string();
+        });
+        let body = self
+            .budgeted(body, "mt", &self.models.mt, wanted, true)
+            .await;
         let data = self
             .chat_response(route, body, CHAT_BODY + 2 * (terms.len() + source.len()))
             .await?;
@@ -1050,12 +1154,17 @@ impl Worker {
         dictionary: &crate::dictionary::Dictionary,
     ) -> Option<String> {
         let route = self.chat.as_ref()?;
+        // As translation: an edit is about as long as the transcript, so a
+        // reply that answers it or loops is cut off and the raw text kept.
+        let wanted = 2 * raw.chars().count() as u64 + 64;
         let body = json!({
             "model": self.models.llm,
             "messages": crate::polish::messages(raw, settings),
             "temperature": 0,
-        })
-        .to_string();
+        });
+        let body = self
+            .budgeted(body, "llm", &self.models.llm, wanted, false)
+            .await;
         // The options are at most 1 MiB, so this bounds the request.
         let data = self.chat_response(route, body, 2 << 20).await?;
         let choice = &data["choices"][0];
@@ -1154,6 +1263,27 @@ impl Worker {
             .body(body);
         response_json(request, REPLY).await.ok()
     }
+}
+
+/// A high estimate of the tokens `messages` take: a token for every
+/// three ASCII characters (English runs about four), and one for every
+/// other character (Chinese runs under one). Close enough to leave the
+/// reply room; `PROMPT_MARGIN` covers the chat template.
+fn prompt_tokens(messages: &Value) -> u64 {
+    let Some(messages) = messages.as_array() else {
+        return 0;
+    };
+    let (mut ascii, mut other) = (0u64, 0u64);
+    for message in messages {
+        for c in message["content"].as_str().unwrap_or_default().chars() {
+            if c.is_ascii() {
+                ascii += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    ascii.div_ceil(3) + other
 }
 
 /// Python's `min(wanted, context or wanted)`: a context that is 0, null,

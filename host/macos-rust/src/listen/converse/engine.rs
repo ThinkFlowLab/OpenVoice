@@ -4,20 +4,21 @@
 // through `Engine`: what was said, the answer to a turn, and the voice for
 // a piece of it.
 //
-// There is one kind of engine today, a pipeline of three model servers:
-// speech to text, the text model, and a voice. A model that hears and
-// speaks by itself would be a second kind here, with the session unchanged.
+// It is a pipeline of three model servers: speech to text, the text model,
+// and a voice. A model that hears and speaks by itself also decides the
+// turns, so it has a session of its own (live.rs), which only uses `hear`.
 use super::{
     super::{Failure, Options, Result, Waiter, process},
     Answering,
 };
 use crate::{
-    noise, respond,
+    noise,
+    respond::{self, Turn},
     talk::{for_voice, quiet_start},
-    worker::Worker,
+    worker::{Work, Worker},
 };
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 /// The voices the speech model is told by name; others go without a hint.
 const VOICES: [(&str, &str); 10] = [
@@ -52,8 +53,16 @@ impl Engine {
     /// voice, a yes or no. As a transcription: without coughs, then with
     /// the shortcuts. Empty when nothing was said, or recognition failed.
     pub(super) async fn hear(&self, pcm: Vec<u8>) -> String {
+        self.recognize(pcm).await.unwrap_or_default()
+    }
+
+    /// The same, where a failure is not the same as no words: its code.
+    pub(super) async fn recognize(
+        &self,
+        pcm: Vec<u8>,
+    ) -> std::result::Result<String, &'static str> {
         if pcm.iter().all(|&b| b == 0) {
-            return String::new();
+            return Ok(String::new());
         }
         let options = &self.options;
         let prompt = options.dictionary.prompt();
@@ -64,13 +73,10 @@ impl Engine {
                 options.fast,
                 prompt.as_deref(),
                 &options.language,
-                false,
+                Work::Final,
             )
             .await;
-        match heard {
-            Ok((raw, _)) => options.replacements.apply(&noise::without_noise(&raw)),
-            Err(_) => String::new(),
-        }
+        heard.map(|(raw, ..)| options.replacements.apply(&noise::without_noise(&raw)))
     }
 
     /// Recognises a turn and writes its answer, as any respond-mode
@@ -122,6 +128,35 @@ impl Engine {
             carried: false,
         });
         respond::respond(&self.worker, &hello, &[], None).await;
+    }
+
+    /// The text model reads the conversation and what the user has said of
+    /// this turn so far, while they go on: only the last words are then left
+    /// to read. It is stopped at the first word it writes. Nothing can be
+    /// done for it, as in `prime`, and no lookup is made: every tool waits
+    /// for a `finished` that never comes.
+    pub(super) async fn read_ahead(
+        &self,
+        said: &str,
+        history: &[Turn],
+        past: Vec<Value>,
+        carried: bool,
+    ) {
+        if !self.worker.llm_is_local() {
+            return;
+        }
+        let mut ask = self.options.ask(said, history);
+        ask.spoken = Some(respond::Spoken {
+            finished: watch::channel(false).1,
+            past,
+            carried,
+        });
+        let (events, mut written) = mpsc::unbounded_channel();
+        tokio::select! {
+            _ = respond::respond(&self.worker, &ask, &[], Some(&events)) => {}
+            // `private` comes before the model is asked.
+            () = async { while written.recv().await.is_some_and(|(kind, _)| kind == "private") {} } => {}
+        }
     }
 
     pub(super) fn keep_warm(&self) {

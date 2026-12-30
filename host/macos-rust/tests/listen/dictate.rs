@@ -440,6 +440,7 @@ fn app_mode_sends_the_configured_model_names() {
     assert!(upload.windows(field.len()).any(|w| w == field));
     reply(stream, 200, r#"{"text":"um hi there","language":"en"}"#);
 
+    models(&host);
     let (stream, chat) = request(&host.stub, "/v1/chat/completions", 8192);
     let chat: Value = serde_json::from_slice(&chat).unwrap();
     assert_eq!(chat["model"], "fixture/llm");
@@ -491,6 +492,7 @@ fn app_mode_routes_fast_speech_and_sends_dictionary_terms() {
         200,
         r#"{"text":"we run qwen 3 on vllm","language":"en"}"#,
     );
+    models(&host);
     let (stream, chat) = request(&host.stub, "/v1/chat/completions", 1 << 20);
     let chat: Value = serde_json::from_slice(&chat).unwrap();
     let envelope: Value =
@@ -654,6 +656,7 @@ fn app_mode_takes_the_apps_language_context_and_history() {
         200,
         r#"{"text":"Um, btw the build is green for you and me."}"#,
     );
+    models(&host);
     let (stream, _) = request(&host.stub, "/v1/chat/completions", 1 << 20);
     reply(
         stream,
@@ -729,8 +732,8 @@ fn app_mode_takes_the_apps_language_context_and_history() {
     }
 }
 
-// Before its first translation the host asks the server for the model's
-// context, as Python's `room` does.
+// Before its first clean-up, and again before its first translation, the
+// host asks the server for the model's context, as Python's `room` does.
 fn models(host: &Host) {
     let (stream, _) = worker_request(&host.stub, "GET", "/v1/models", 0);
     reply(stream, 200, r#"{"data":[]}"#);

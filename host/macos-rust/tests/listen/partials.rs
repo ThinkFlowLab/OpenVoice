@@ -58,6 +58,36 @@ fn push_to_talk_partial_by_default_then_final() {
     done(&mut ws);
 }
 
+// For mlx_asr.py, which serves a waiting final before queued partials
+// (#334): a partial says what it is, a final says nothing, and the worker's
+// own times come back in `timings_ms`, never past the round trip.
+#[test]
+fn partials_say_so_and_the_workers_own_times_are_kept() {
+    let host = Host::launch(false, true);
+    let mut ws = open(&host, json!({"model":"off"}));
+    let audio = loud(960);
+    send(&mut ws, &audio);
+    speech(&mut ws, "speech_start", 1);
+    let path = "/v1/audio/transcriptions";
+    let (stream, _, work) = worker_request_work(&host.stub, "POST", path, 99_999);
+    assert_eq!(work.as_deref(), Some("partial"));
+    reply(stream, 200, &text("so far"));
+    speech(&mut ws, "partial", 1);
+    stop(&mut ws);
+    speech(&mut ws, "speech_end", 1);
+    let (stream, _, work) = worker_request_work(&host.stub, "POST", path, 99_999);
+    assert_eq!(work, None);
+    let times = json!({"asr_queue":3_600_000,"asr_infer":0,"decode":7});
+    let answer = json!({"text":"done","language":"en","timings_ms":times,"asr_tokens":2});
+    reply(stream, 200, &answer.to_string());
+    speech(&mut ws, "transcript", 1);
+    let timings = speech(&mut ws, "final", 1)["result"]["timings_ms"].clone();
+    assert_eq!(timings["asr_infer"], 0);
+    assert!(timings["asr"].is_u64() && timings["decode"] != 7);
+    assert!(timings.get("asr_queue").is_none());
+    done(&mut ws);
+}
+
 #[test]
 fn one_partial_at_a_time_after_enough_new_audio_and_misses_are_silent() {
     let host = Host::launch(false, true);
@@ -126,6 +156,9 @@ fn failed_fast_preview_does_not_prevent_accurate_polish() {
         let raw = "Um, the final item is ready.";
         reply(host.upload(&audio), 200, &text(raw));
         assert_eq!(speech(&mut ws, "transcript", 1)["raw"], raw);
+        if unavailable {
+            context(&host.stub);
+        }
         let (stream, _) = request(&host.stub, "/v1/chat/completions", 1 << 20);
         reply(stream, 200, &completion("The final item is ready.", "stop"));
         let final_event = speech(&mut ws, "final", 1);

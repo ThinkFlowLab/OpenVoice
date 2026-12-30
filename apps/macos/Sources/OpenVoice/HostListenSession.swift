@@ -63,12 +63,32 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     // anything else can reach this object; the flags and the startup audio
     // are behind a lock; the rest is immutable. URLSession calls the delegate
     // methods and the receive handler on `queue`, one at a time.
+    private struct PendingMessage {
+        typealias Completion = @Sendable (Bool) -> Void
+
+        var message: URLSessionWebSocketTask.Message
+        var completion: Completion?
+    }
+
     private struct Flags {
+        enum End { case cancelled, finished }
+
         var isOpen = false
-        var isOver = false
-        /// Audio captured before the handshake finished, sent after `start`.
-        var pending: [Data] = []
+        private(set) var end: End?
+        var isOver: Bool { end != nil }
+        var stopRequested = false
+        /// Audio and controls submitted before the upgrade, in wire order after start.
+        var pending: [PendingMessage] = []
         var pendingBytes = 0
+
+        mutating func terminate(_ reason: End) -> (terminated: Bool, completions: [PendingMessage.Completion]) {
+            guard !isOver else { return (false, []) }
+            end = reason
+            let completions = pending.compactMap(\.completion)
+            pending.removeAll()
+            pendingBytes = 0
+            return (true, completions)
+        }
     }
     /// At most 5 s of startup audio (16 kHz × 2 bytes) is kept; a handshake
     /// that takes longer than that has failed in practice.
@@ -91,6 +111,14 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     }()
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
+
+    /// Observe startup atomically without retaining the task or buffered audio.
+    var startupState: (isOpen: Bool, cancelled: Bool, pendingCount: Int, pendingBytes: Int, stopRequested: Bool) {
+        flags.withLock {
+            ($0.isOpen, $0.end == .cancelled, $0.pending.count, $0.pendingBytes, $0.stopRequested)
+        }
+    }
+
     /// Talking: plays the Agent's voice. The host's voice pieces and orders go
     /// to it from `queue`, without waiting for the main thread.
     private let voice: TalkAudio?
@@ -184,24 +212,26 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// Audio from before the handshake finishes is kept and sent right
     /// after `start`, so a word spoken as soon as dictation starts isn't lost.
     func sendAudio(_ data: Data) {
-        let (sendNow, kept) = flags.withLock { flags in
-            if flags.isOver { return (false, false) }
-            if flags.isOpen { return (true, true) }
-            guard flags.pendingBytes + data.count <= Self.maxPendingBytes else { return (false, false) }
-            flags.pending.append(data)
-            flags.pendingBytes += data.count
-            return (false, true)
+        flags.withLock { flags in
+            guard !flags.isOver, !flags.stopRequested else { return }
+            if !flags.isOpen {
+                guard flags.pendingBytes + data.count <= Self.maxPendingBytes else { return }
+                flags.pendingBytes += data.count
+            }
+            // Retry offsets must follow the same order as the frames on the wire.
+            audio.append(data)
+            _ = enqueue(.data(data), flags: &flags)
         }
-        // Exactly what the host gets, so its times point at the same audio.
-        if kept { audio.append(data) }
-        guard sendNow else { return }
-        task?.send(.data(data)) { _ in }  // a failed send also fails receive(), which reports it
     }
 
     /// Ends the session: the host finishes the sentence in progress,
     /// answers it, then sends `done`.
     func stop() {
-        send(["type": "stop"])
+        flags.withLock { flags in
+            guard !flags.isOver, !flags.stopRequested else { return }
+            flags.stopRequested = true
+            _ = enqueue(.string(#"{"type":"stop"}"#), flags: &flags)
+        }
     }
 
     /// Answers a `confirmRequest`.
@@ -230,12 +260,12 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         send(["type": "reset"])
     }
 
-    /// Drops the session without waiting for the host. No more events follow.
+    /// Drops the session, including callbacks still waiting on the main queue.
+    /// Once done or failure has won, its callbacks still run in order.
     func cancel() {
-        guard flags.withLock({ flags in
-            defer { flags.isOver = true }
-            return !flags.isOver
-        }) else { return }
+        let result = flags.withLock { $0.terminate(.cancelled) }
+        guard result.terminated else { return }
+        result.completions.forEach { $0(false) }
         task?.cancel(with: .goingAway, reason: nil)
         session?.invalidateAndCancel()
     }
@@ -243,13 +273,16 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     // MARK: - URLSessionWebSocketDelegate (on `queue`)
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
-        // The task sends frames in the order they are queued: start, then the
-        // startup audio, all under the lock, so sendAudio (on the audio
-        // thread) queues nothing of its own until isOpen is set.
+        // URLSession also queues pre-upgrade writes. Keep them here instead,
+        // so even an early stop cannot precede start or overtake accepted audio.
         flags.withLock { flags in
+            guard !flags.isOver, !flags.isOpen else { return }
             task?.send(.string(startMessage)) { _ in }
-            for data in flags.pending { task?.send(.data(data)) { _ in } }
+            for pending in flags.pending {
+                webSocketTask.send(pending.message) { pending.completion?($0 == nil) }
+            }
             flags.pending = []
+            flags.pendingBytes = 0
             flags.isOpen = true
         }
     }
@@ -262,7 +295,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     private func receive() {
         task?.receive { [weak self] result in
-            guard let self else { return }
+            guard let self, !self.flags.withLock({ $0.isOver }) else { return }
             switch result {
             case .failure(let error):
                 self.finish(.failed(error.localizedDescription))
@@ -327,10 +360,10 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
                 let pcm = error?["retryable"] as? Bool == true ? span.flatMap { audio.slice(startMs: $0.start, endMs: $0.end) } : nil
                 deliver(.sentenceFailed(message, retry: pcm.map { SentenceAudio(wav: SessionAudio.wav($0), options: options) }))
             } else {
-                finish(.failed(message))
+                finish(.failed(message), closeSocket: true)
             }
         case "done":
-            finish(.done)
+            finish(.done, closeSocket: true)
         default:
             break  // transcript: not used yet
         }
@@ -390,29 +423,56 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     /// Sent at once, in order: nothing may follow `stop`. `done`: whether it went out.
     private func send(_ object: [String: Any], done: AgentChat.Done? = nil) {
-        let report = { @Sendable (sent: Bool) in
-            guard let done else { return }
-            Task { @MainActor in done(sent ? .delivered : .failed) }
+        let completion: PendingMessage.Completion?
+        if let done {
+            completion = { @Sendable sent in
+                Task { @MainActor in done(sent ? .delivered : .failed) }
+            }
+        } else {
+            completion = nil
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: object), let task else { return report(false) }
-        task.send(.string(String(decoding: data, as: UTF8.self))) { report($0 == nil) }
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else {
+            completion?(false)
+            return
+        }
+        let accepted = flags.withLock { flags in
+            guard !flags.isOver, !flags.stopRequested else { return false }
+            return enqueue(.string(String(decoding: data, as: UTF8.self)), completion: completion, flags: &flags)
+        }
+        if !accepted { completion?(false) }
     }
 
-    private func deliver(_ event: Event) {
-        let onEvent = onEvent
-        DispatchQueue.main.async {
+    private func enqueue(_ message: URLSessionWebSocketTask.Message,
+                         completion: PendingMessage.Completion? = nil, flags: inout Flags) -> Bool {
+        if flags.isOpen {
+            guard let task else { return false }
+            task.send(message) { completion?($0 == nil) }
+        } else {
+            flags.pending.append(PendingMessage(message: message, completion: completion))
+        }
+        return true
+    }
+
+    // Internal so tests can queue an event and cancel in the same main actor turn.
+    func deliver(_ event: Event) {
+        // Capture the shared lock, not the delegate. Never hold it across user code.
+        DispatchQueue.main.async { [flags, onEvent] in
+            guard !flags.withLock({ $0.end == .cancelled }) else { return }
             MainActor.assumeIsolated { onEvent(event) }
         }
     }
 
     /// Reports the end of the session once, and releases the URLSession,
     /// which otherwise keeps itself and this delegate alive.
-    private func finish(_ event: Event) {
-        guard flags.withLock({ flags in
-            defer { flags.isOver = true }
-            return !flags.isOver
-        }) else { return }
+    private func finish(_ event: Event, closeSocket: Bool = false) {
+        let result = flags.withLock { $0.terminate(.finished) }
+        guard result.terminated else { return }
         deliver(event)
+        result.completions.forEach { $0(false) }
+        // After a terminal text frame we stop receiving. Invalidation alone
+        // waits for the still-running WebSocket, so close our side explicitly.
+        // A receive failure or task completion already ends the transport.
+        if closeSocket { task?.cancel(with: .normalClosure, reason: nil) }
         session?.finishTasksAndInvalidate()
     }
 }

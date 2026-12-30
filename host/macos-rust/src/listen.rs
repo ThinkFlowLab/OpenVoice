@@ -9,7 +9,7 @@ use crate::{
     replacements::Replacements,
     respond::{self, Turn},
     summary, translate,
-    worker::Worker,
+    worker::{Work, Worker},
 };
 use axum::{
     extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
@@ -281,7 +281,7 @@ fn start(value: Value, worker: Option<&Worker>) -> Result<Start> {
         Some(flag) => flag.as_bool().ok_or(BAD)?,
     };
     if talk {
-        if !worker.is_some_and(Worker::can_speak) {
+        if !worker.is_some_and(Worker::can_talk) {
             return Err(SPEAK_OFF);
         }
         let given = |key: &str| value.get(key).is_some_and(|v| !crate::talk::falsy(v));
@@ -559,6 +559,10 @@ async fn capture(ws: &mut WebSocket, worker: Option<&Worker>) -> Result<()> {
         return Err(UNSUPPORTED);
     }
     if let (true, Some(worker)) = (config.talk, worker) {
+        if let Some(url) = worker.live() {
+            worker.warm_session(worker.has_fast(), false, false, false);
+            return converse::live::converse(ws, worker, url, config.options).await;
+        }
         worker.warm_session(worker.has_fast(), true, false, true);
         return converse::converse(ws, worker, config.options).await;
     }
@@ -810,7 +814,13 @@ impl<'a> Session<'a> {
                 n,
                 request: Box::pin(async move {
                     worker
-                        .recognize(&pcm, worker.has_fast(), prompt.as_deref(), &language, false)
+                        .recognize(
+                            &pcm,
+                            worker.has_fast(),
+                            prompt.as_deref(),
+                            &language,
+                            Work::Partial,
+                        )
                         .await
                         .ok()
                         .map(|r| r.0)
@@ -1049,7 +1059,7 @@ impl<'a> Session<'a> {
                                                 fast,
                                                 prompt.as_deref(),
                                                 &language,
-                                                false,
+                                                Work::Final,
                                             )
                                             .await
                                             .ok()
@@ -1382,26 +1392,26 @@ pub(crate) async fn process(
 ) -> Result<std::result::Result<Value, Failure>> {
     let began = Instant::now();
     let silence = pcm.iter().all(|&b| b == 0);
-    let (raw, language) = if silence {
-        (String::new(), options.language.clone())
+    let (raw, language, times) = if silence {
+        (String::new(), options.language.clone(), json!({}))
     } else {
         let prompt = options.dictionary.prompt_with(&waiter.session_terms());
-        let paired = matches!(
-            options.mode,
+        let work = match options.mode {
             Mode::Translate {
                 target: translate::Target::Pair { .. },
                 ..
-            }
-        );
+            } => Work::PairedFinal,
+            _ => Work::Final,
+        };
         let recognition = worker.recognize(
             pcm,
             options.fast,
             prompt.as_deref(),
             &options.language,
-            paired,
+            work,
         );
         match waiter.wait(recognition).await? {
-            Ok(pair) => pair,
+            Ok(heard) => heard,
             Err(code) => return Ok(Err(Failure::Recognition(code))),
         }
     };
@@ -1436,6 +1446,13 @@ pub(crate) async fn process(
         json!({"asr":worker.asr_model(options.fast)})
     };
     let mut timings = json!({"asr":elapsed});
+    // The server's own share of `asr`: waiting for the model, then
+    // recognition. Never more than the round trip it is part of.
+    for (key, ms) in times.as_object().into_iter().flatten() {
+        if ms.as_u64().is_some_and(|ms| u128::from(ms) <= elapsed) {
+            timings[key] = ms.clone();
+        }
+    }
     let mut resolved_target = None;
     let mut tool_calls = None;
     let mut found: Option<Vec<crate::notes::Hit>> = None;

@@ -250,7 +250,7 @@ fn translation_context_lookup_retries_then_caches() {
     let source = r#"{"text":"Bonjour","output_language":"en"}"#;
     for failure in [None, Some("{invalid"), Some("{}")] {
         let t = Text::launch();
-        for (index, budget) in [78, 32, 32].into_iter().enumerate() {
+        for index in 0..3 {
             let client = post(&t.host, "/v1/translate", source);
             if index == 0 {
                 let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
@@ -264,12 +264,21 @@ fn translation_context_lookup_retries_then_caches() {
                 reply(
                     stream,
                     200,
-                    r#"{"data":[{"id":"experimental-mt-stub","max_model_len":32}]}"#,
+                    r#"{"data":[{"id":"experimental-mt-stub","max_model_len":180}]}"#,
                 );
             }
             let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
             let sent: Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(sent["max_tokens"], budget);
+            // Unknown at first: the 78 wanted. Then what the 180 the
+            // lookup found leaves after the prompt, kept for the third.
+            let expected = if index == 0 {
+                78
+            } else {
+                let left = budget(&sent, 180, 78).unwrap();
+                assert!(left < 78);
+                left
+            };
+            assert_eq!(sent["max_tokens"], expected);
             reply(stream, 200, &completion("Hello.", "stop"));
             let (status, result) = client.join().unwrap();
             assert_eq!(status, 200);

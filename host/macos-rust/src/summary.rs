@@ -62,14 +62,9 @@ fn mixed(source: &str) -> String {
     )
 }
 
-/// `terms`: the dictionary's terms, comma-separated, or empty.
-pub fn request(
-    source: &str,
-    form: Form,
-    limit: serde_json::Value,
-    model: &str,
-    terms: &str,
-) -> String {
+/// `terms`: the dictionary's terms, comma-separated, or empty. The worker
+/// adds `max_tokens`, once it knows the room the prompt leaves.
+pub fn request(source: &str, form: Form, model: &str, terms: &str) -> serde_json::Value {
     let instruction = match form {
         Form::Paragraph => "Write one short paragraph.",
         Form::Bullets => {
@@ -85,9 +80,8 @@ pub fn request(
     } else {
         format!("{system} Spell these as written: {terms}.")
     };
-    serde_json::json!({"model":model,"temperature":0,"max_tokens":limit,
+    serde_json::json!({"model":model,"temperature":0,
         "messages":[{"role":"system","content":system},{"role":"user","content":source}]})
-    .to_string()
 }
 
 static LINE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]+\n").unwrap());
@@ -147,9 +141,7 @@ mod tests {
     #[test]
     fn mixed_english_matches_python() {
         let system = |source: &str| {
-            let body: serde_json::Value =
-                serde_json::from_str(&request(source, Form::Paragraph, 9.into(), "m", "T"))
-                    .unwrap();
+            let body: serde_json::Value = request(source, Form::Paragraph, "m", "T");
             body["messages"][0]["content"].as_str().unwrap().to_owned()
         };
         // Python: prompts.summary(text, "paragraph", [Term(term="T")])
@@ -178,9 +170,7 @@ mod tests {
     #[test]
     fn dictionary_terms_are_spelled_as_written() {
         let system = |terms: &str| {
-            let body: serde_json::Value =
-                serde_json::from_str(&request("text", Form::Paragraph, 600.into(), "m", terms))
-                    .unwrap();
+            let body: serde_json::Value = request("text", Form::Paragraph, "m", terms);
             body["messages"][0]["content"].as_str().unwrap().to_owned()
         };
         assert!(system("").ends_with("Write one short paragraph."));
@@ -242,9 +232,7 @@ mod tests {
                 .map(|t| t.as_str().unwrap())
                 .filter(|t| !t.is_empty())
                 .collect();
-            let body: serde_json::Value =
-                serde_json::from_str(&request(text, form, 600.into(), "m", &terms.join(", ")))
-                    .unwrap();
+            let body: serde_json::Value = request(text, form, "m", &terms.join(", "));
             (body["messages"] != c["messages"]).then(|| format!("{text:?}: {}", body["messages"]))
         });
     }

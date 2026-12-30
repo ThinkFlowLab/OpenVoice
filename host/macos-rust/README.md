@@ -93,6 +93,14 @@ warm-up when its URL, model or key differs from the text route.
 `OPENVOICE_WARM_UP=0` turns warming off; the
 `--contract-*` stubs are never warmed.
 
+A speech server on this Mac is told what each request is for in
+`X-OpenVoice-Work`: `partial` for a partial, `warm` for a warm-up, nothing
+for a final. `mlx_asr.py` then serves a waiting final before queued
+partials and warm-ups. Its `timings_ms.asr_queue` and `asr_infer` are added
+to the result's `timings_ms`, each only when it is no longer than the
+round trip (`asr`). A server elsewhere gets no header, and its timings are
+not read.
+
 As in Python, `speed: "fast"` selects the fast speech model, live partials
 use it whenever it is configured, and `/v1/capabilities` lists `speeds`
 accordingly. Without one, `speed: "fast"` is `unsupported_option`.
@@ -416,10 +424,10 @@ below are checked against the Python functions themselves
    German word).
 3. Below both 40 runs of `[A-Za-z0-9']+` and 80 Han characters, the text
    is returned with `summary_not_needed`, without discovery or chat.
-4. For longer text, 600 output tokens capped at the model's context, as
-   Python's `room` (see [Model context](#model-context)).
+4. For longer text, 600 output tokens capped at what the model's context
+   leaves after the prompt (see [Model context](#model-context)).
 5. POST `/v1/chat/completions` on that same stub with Python's request:
-   temperature zero, the token cap, the system prompt for the form (with
+   temperature zero, the token cap (if any), the system prompt for the form (with
    the English words of Chinese text that has three or more of them, and
    the dictionary's terms) and the text. Chat has an 8 KiB serialized
    request cap, 4 MiB response cap and the 60-second worker timeout.
@@ -533,15 +541,15 @@ heard. `result.raw` keeps the transcript either way.
 
 One POST to `/v1/chat/completions` with the MT model, temperature zero and
 Hy-MT2's single user prompt. `max_tokens` is twice the source's Unicode
-scalar count plus 64, capped at the model's context as Python's `room`
-(see [Model context](#model-context)). The serialized request limit is
+scalar count plus 64, capped at what the model's context leaves after the
+prompt (see [Model context](#model-context)). The serialized request limit is
 8 KiB plus twice the source and terms, the response body limit 4 MiB and the
 worker timeout 60 seconds. Disconnect cancels the pending response.
 
 ### Model context
 
-Translation, summaries and respond's answers ask for some output tokens
-and, as Python's `room`, cap them at the context the model's server
+Translation, clean-up, summaries and respond's answers ask for some output
+tokens and, as Python's `room`, cap them at the context the model's server
 reports, which vLLM would otherwise refuse:
 
 - `GET /v1/models` on the model's server, with Python's three-second
@@ -549,12 +557,27 @@ reports, which vLLM would otherwise refuse:
   `id` is the model gives its `max_model_len`.
 - A lookup that fails (no JSON, no list of rows, a row before the model's
   that is not an object with an `id`) asks for the tokens uncapped and is
-  tried again next time. One that works is kept for that server and model,
-  even when the model is missing or names no context.
-- The cap is Python's `min(wanted, context or wanted)`: 0, null or empty
-  leaves `wanted`; a smaller number, even negative or fractional, is sent as
-  given and the model may refuse it; a context given as text, a list or an
-  object fails the request, as Python's `min` raises.
+  tried again next time. One that timed out is not tried again for a
+  minute, so a model list that hangs does not add three seconds to every
+  request; Python tries again each time. One that works is kept for that
+  server and model, even when the model is missing or names no context.
+- For respond, the cap is Python's
+  `min(wanted, context or wanted)`: 0, null or empty leaves `wanted`; a
+  smaller number, even negative or fractional, is sent as given and the
+  model may refuse it; a context given as text, a list or an object fails
+  the request, as Python's `min` raises.
+- Translation, clean-up and summaries leave room for their prompt, which vLLM counts
+  against the same context: the cap is what the context leaves after an
+  estimate of the prompt (a token per three ASCII characters, one per
+  other character, plus 64 for the chat template). Where that leaves under
+  64 tokens, or the context is not a positive number (text, a list, an
+  object, a negative number or `true`), no `max_tokens` is sent and the
+  server bounds the reply by what the prompt leaves, as Python's clean-up
+  does. A context that is unknown (a failed lookup, or 0, null or empty)
+  sends `wanted` for translation and summaries, and no cap for clean-up,
+  which sent none before: a server that hides its context may refuse a
+  cap larger than it. Python's translation and summaries cap at the whole
+  context, which can refuse a long source.
 
 As in Python, the reply must be HTTP 200 JSON whose first choice finished
 with `stop` (an absent `finish_reason` counts as `stop`). The content must
@@ -581,8 +604,12 @@ any change there.
 - The request is Python's: the `cleanup.txt` policy and the transcript's
   language as the system message; the settings (style, dictionary, context,
   as the request set them) and the transcript as the user's JSON envelope,
-  written as Python's `json.dumps` writes it. The request may be up to
-  2 MiB; the reply up to 4 MiB, within 60 seconds. Disconnect cancels it.
+  written as Python's `json.dumps` writes it. `max_tokens` is twice the
+  transcript's Unicode scalar count plus 64, capped at what the model's
+  context leaves after the prompt (see [Model context](#model-context)), so an answer to the transcript or a
+  loop stops early; none when the context is unknown, as Python, which
+  sends no cap. The request may be up to 2 MiB; the
+  reply up to 4 MiB, within 60 seconds. Disconnect cancels it.
 - The edit must finish with `stop` and pass Python's guard: a
   self-correction may only delete words, a question must stay the same
   question, and any other edit must keep 70% of the words (difflib's
@@ -868,6 +895,10 @@ repository.
   either start-up form; capabilities then show `listen.talk: true`.
   Otherwise `talk: true` gets `speak_off`. With `vad`, `speakers` or another
   mode it is `bad_request`.
+- `OPENVOICE_LIVE_URL` (Labs, `ws://` on this machine) hands the whole talk
+  to a live model that hears, speaks and decides the turns by itself:
+  `src/listen/converse/live.rs`. Which of the rules below then step aside is
+  in [full-duplex](../../docs/subsystems/full-duplex.md#a-live-model-instead).
 - `src/talk.rs` holds the rules that need no model: what counts as a
   listener's "yeah", when a sentence sounds unfinished, how an answer is
   cut into pieces for the voice, figures in words, an action's question,

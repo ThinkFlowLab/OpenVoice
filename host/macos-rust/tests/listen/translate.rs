@@ -547,6 +547,7 @@ fn a_self_correction_is_cleaned_before_translation() {
     let t = Mt::launch(true);
     let raw = "at two, no, three.";
     let ws = t.recognize(raw, "en", input());
+    context(&t.polish);
     t.cleanup(raw, "at three.");
     reply(
         t.pending("at three."),
@@ -763,13 +764,17 @@ fn max_tokens_is_capped_at_the_models_context() {
     let mut rows: Vec<Value> = (0..400)
         .map(|i| json!({"id": format!("cloud/other-model-{i:04}"), "max_model_len": 8}))
         .collect();
-    rows.push(json!({"id": "experimental-mt-stub", "max_model_len": 40}));
+    rows.push(json!({"id": "experimental-mt-stub", "max_model_len": 200}));
     let list = json!({ "data": rows }).to_string();
     assert!(list.len() > 16 << 10);
     reply(stream, 200, &list);
     let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
     let payload: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(payload["max_tokens"], 40);
+    // What the context leaves after the prompt, under the 98 wanted.
+    let wanted = 2 * raw.chars().count() as u64 + 64;
+    let sent = budget(&payload, 200, wanted).unwrap();
+    assert!(sent < wanted);
+    assert_eq!(payload["max_tokens"], sent);
     reply(stream, 200, &completion("À trois heures.", "stop"));
     t.finish(ws, raw, "en", Some("À trois heures."), true);
     // Known now: no second lookup.
@@ -777,7 +782,7 @@ fn max_tokens_is_capped_at_the_models_context() {
     let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
     assert_eq!(
         serde_json::from_slice::<Value>(&body).unwrap()["max_tokens"],
-        40
+        sent
     );
     reply(stream, 200, &completion("À trois heures.", "stop"));
     t.finish(ws, raw, "en", Some("À trois heures."), true);

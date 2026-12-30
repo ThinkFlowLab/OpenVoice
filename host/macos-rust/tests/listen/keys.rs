@@ -189,11 +189,12 @@ fn text_and_translation_use_their_own_models_keys_and_contexts() {
                 mt_base.unwrap_or("/text"),
                 mt_model.unwrap_or("same-model"),
                 expected_key,
-                17,
+                4096,
                 "À trois heures.",
             ),
         ] {
             let client = text::post(&host, path, &payload.to_string());
+            let translating = path == "/v1/translate";
             let (stream, path, auth, _) = accept(&host.stub);
             assert_eq!(path, format!("{base}/v1/models"));
             assert_eq!(auth.as_deref(), key);
@@ -207,7 +208,10 @@ fn text_and_translation_use_their_own_models_keys_and_contexts() {
             assert_eq!(auth.as_deref(), key);
             let body: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(body["model"], model);
-            assert_eq!(body["max_tokens"], cap);
+            // Each stage's own context: 4096 leaves translation the 98 it
+            // wants; 13 leaves a summary's prompt no room, so no cap.
+            let sent = if translating { json!(98) } else { Value::Null };
+            assert_eq!(body["max_tokens"], sent);
             reply(stream, 200, &completion(answer, "stop"));
             assert_eq!(client.join().unwrap().0, 200);
         }

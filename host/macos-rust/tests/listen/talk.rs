@@ -302,6 +302,27 @@ fn what_was_heard_does_not_depend_on_the_network_pieces_of_the_voice() {
     );
 }
 
+// While the voice is turned down no more of it is sent, so what the client
+// has can end before the words are read. Without a stop it stayed turned
+// down, and the next answer was hardly heard.
+#[test]
+fn an_interruption_ends_the_pause_when_all_of_the_voice_was_played() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    speech(&mut ws);
+    t.hears("What is the capital of France?");
+    t.writes(&["Paris."]);
+    t.speaks("Paris.", 300);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 300);
+    speech(&mut ws);
+    event(&mut ws, "voice_pause");
+    ws.send(Message::text(r#"{"type":"played","ms":300}"#))
+        .unwrap();
+    t.hears("No, tell me about Spain.");
+    assert_eq!(event(&mut ws, "voice_stop"), json!({"type":"voice_stop"}));
+    event(&mut ws, "interrupted");
+}
+
 #[test]
 fn an_answer_that_came_too_early_is_taken_back() {
     let t = Talk::launch(false, true);
@@ -393,6 +414,151 @@ fn nothing_is_done_for_half_a_request() {
     );
     stop(&mut ws);
     done(&mut ws);
+}
+
+#[test]
+fn the_model_reads_along_while_the_user_speaks_and_does_nothing_yet() {
+    let t = Talk::launch(true, true);
+    let mut ws = t.open();
+    goes_on(&mut ws, 0.0..1.0);
+    event(&mut ws, "speech_start");
+    t.hears("Tell me the time");
+    assert_eq!(event(&mut ws, "partial")["text"], "Tell me the time");
+    let (chat, early) = t.agent.chat();
+    assert_eq!(early["messages"][1]["content"], "Tell me the time");
+    reply(
+        chat,
+        200,
+        &streamed(&[], Some(("clock", "{}")), "tool_calls"),
+    );
+    quiet(&mut ws);
+    t.hears("Tell me the time you like best.");
+    let (chat, payload) = t.agent.chat();
+    // The same conversation up to the last words, so those are what is left
+    // to read; the half request and its call are no part of it.
+    assert_eq!(payload["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(payload["messages"][0], early["messages"][0]);
+    assert_eq!(payload["tools"], early["tools"]);
+    reply(chat, 200, &streamed(&["Noon."], None, "stop"));
+    t.speaks("Noon.", 100);
+    let seen = sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 100);
+    assert!(!has(&seen, "tool") && !has(&seen, "confirm"));
+    assert_eq!(t.agent.called(), "");
+    stop(&mut ws);
+    done(&mut ws);
+}
+
+/// `seconds` of something Silero takes for speech without a pause: a low
+/// voice with two formants, five syllables a second.
+fn goes_on(ws: &mut Socket, seconds: std::ops::Range<f32>) {
+    let wave = |turns: f32| (std::f32::consts::TAU * turns).sin();
+    let samples = (seconds.start * 16000.0) as usize..(seconds.end * 16000.0) as usize;
+    let sound: Vec<u8> = samples
+        .flat_map(|i| {
+            let t = i as f32 / 16000.0;
+            let shift = 1.0 + 0.3 * wave(2.75 * t);
+            let near = |hz: f32, formant: f32, width: f32| {
+                1.0 / (1.0 + ((hz - formant * shift) / width).powi(2))
+            };
+            let sum: f32 = (1..=20)
+                .map(|h| {
+                    let hz = 110.0 * h as f32;
+                    (near(hz, 700.0, 120.0) + 0.5 * near(hz, 1200.0, 180.0)) * wave(hz * t)
+                })
+                .sum();
+            let syllable = 0.55 - 0.45 * wave(5.5 * t + 0.25);
+            ((sum * syllable * 7000.0) as i16).to_le_bytes()
+        })
+        .collect();
+    for part in sound.chunks(3200) {
+        ws.send(Message::binary(part.to_vec())).unwrap();
+    }
+}
+
+/// The user stops: 640 ms of silence.
+fn quiet(ws: &mut Socket) {
+    for part in vec![0; 20 * 1024].chunks(3200) {
+        ws.send(Message::binary(part.to_vec())).unwrap();
+    }
+}
+
+#[test]
+fn a_text_model_that_is_slow_to_read_along_holds_nothing_up() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    goes_on(&mut ws, 0.0..1.0);
+    event(&mut ws, "speech_start");
+    t.hears("Tell me");
+    event(&mut ws, "partial");
+    // It does not answer. The next words are shown all the same.
+    let (mut chat, _) = t.agent.chat();
+    goes_on(&mut ws, 1.0..1.6);
+    t.hears("Tell me about");
+    assert_eq!(event(&mut ws, "partial")["text"], "Tell me about");
+    // The turn ends: it must not still be reading half of it.
+    quiet(&mut ws);
+    event(&mut ws, "speech_end");
+    chat.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let hung_up = chat.read(&mut [0]);
+    assert!(!matches!(hung_up, Err(e) if e.kind() == ErrorKind::WouldBlock));
+    t.hears("Tell me about tea.");
+    let asked = t.writes(&["It is a drink."]);
+    assert_eq!(asked[1]["content"], "Tell me about tea.");
+    stop(&mut ws);
+    sent(&mut ws, |seen| has(seen, "done"));
+}
+
+#[test]
+fn a_text_model_on_another_machine_gets_no_half_sentence() {
+    use super::warm::listener;
+    let ((asr, asr_url), (llm, llm_url), (_tts, tts_url)) = (listener(), listener(), listener());
+    let host = Host::configured(|command, _| {
+        command
+            .arg("--app")
+            .env("OPENVOICE_WARM_UP", "0")
+            .env("OPENVOICE_LABS", "1")
+            .env("OPENVOICE_ASR_URL", asr_url)
+            .env("OPENVOICE_ASR_MODEL", "fixture/asr")
+            .env("OPENVOICE_ASR_FAST_URL", "none")
+            .env(
+                "OPENVOICE_LLM_URL",
+                llm_url.replace("127.0.0.1", "localhost."),
+            )
+            .env("OPENVOICE_LLM_MODEL", "fixture/llm")
+            .env("OPENVOICE_TTS_URL", tts_url);
+    });
+    let hears = |text: &str| {
+        let (heard, _) = request(&asr, "/v1/audio/transcriptions", 1 << 22);
+        reply(
+            heard,
+            200,
+            &json!({"text": text, "language": "en"}).to_string(),
+        );
+    };
+    let mut ws = host.connect("", &[]);
+    ws.send(Message::text(talk().to_string())).unwrap();
+    event(&mut ws, "ready");
+    goes_on(&mut ws, 0.0..1.0);
+    event(&mut ws, "speech_start");
+    hears("My password is");
+    event(&mut ws, "partial");
+    sleep(Duration::from_millis(500));
+    assert!(llm.accept().is_err(), "it was sent half a sentence");
+    // What the user has finished saying is still for it to answer.
+    quiet(&mut ws);
+    event(&mut ws, "speech_end");
+    hears("My password is too short.");
+    let (models, _) = worker_request(&llm, "GET", "/v1/models", 0);
+    reply(
+        models,
+        200,
+        r#"{"data":[{"id":"fixture/llm","max_model_len":32768}]}"#,
+    );
+    let (_chat, body) = request(&llm, "/v1/chat/completions", 1 << 20);
+    let asked: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(asked["messages"][1]["content"], "My password is too short.");
+    stop(&mut ws);
+    sent(&mut ws, |seen| has(seen, "done"));
 }
 
 /// "Ring Sam." is asked for, the model calls `ring`, and the voice asks.

@@ -35,4 +35,5 @@ breaks it.
    lint or CI check, not another comment.
 
 Approve only at a head whose required checks (`host`, `repo-rules`, `docs`,
-`app`) passed, on a branch that is up to date with `dev`.
+`app`) passed. The branch need not be up to date with `dev`: the merge queue
+runs the checks again on the PR merged onto the latest `dev`.

@@ -93,6 +93,11 @@ const CHAT_BODY: usize = 8192;
 /// A model list's size limit (`/v1/health`, and the context lookups).
 /// Cloud lists are large: OpenRouter's was 977 KB in December 2026.
 const MODEL_LIST: usize = 16 << 20;
+/// Tokens kept for the chat template around a prompt, past its estimate.
+const PROMPT_MARGIN: u64 = 64;
+/// Below this much room for the reply, no `max_tokens` is sent and the
+/// server bounds the reply by what the prompt leaves.
+const MIN_OUTPUT: u64 = 64;
 /// A recognition's or completion's size limit. Python reads any size. Four
 /// hours of Chinese is about 430 KB even with every character escaped as
 /// `\uXXXX`, and a cloud reasoning model adds its reasoning to the reply.
@@ -827,24 +832,80 @@ impl Worker {
     /// raises (a context given as text, a list or an object): the request
     /// then fails, as Python's does.
     async fn room(&self, stage: &'static str, model: &str, wanted: u64) -> Option<Value> {
+        self.stage(stage)?;
+        match self.known_context(stage, model).await {
+            Some(context) => capped(wanted, &context),
+            None => Some(json!(wanted)),
+        }
+    }
+
+    /// The context the model's server reports, kept once a lookup works;
+    /// `None` while lookups fail.
+    async fn known_context(&self, stage: &'static str, model: &str) -> Option<Value> {
         let route = self.stage(stage)?;
         let key = (stage, model.to_owned());
-        let known = self.contexts.lock().unwrap().get(&key).cloned();
-        let context = match known {
-            Some(context) => context,
-            None => {
-                let Some(found) = self.context(route, model).await else {
-                    return Some(json!(wanted));
-                };
-                self.contexts
-                    .lock()
-                    .unwrap()
-                    .entry(key)
-                    .or_insert(found)
-                    .clone()
-            }
+        if let Some(context) = self.contexts.lock().unwrap().get(&key) {
+            return Some(context.clone());
+        }
+        let found = self.context(route, model).await?;
+        Some(
+            self.contexts
+                .lock()
+                .unwrap()
+                .entry(key)
+                .or_insert(found)
+                .clone(),
+        )
+    }
+
+    /// `body` with `max_tokens`: `wanted`, capped at what the model's
+    /// context leaves once the prompt (`body["messages"]`) is in it. vLLM
+    /// refuses a request whose prompt and `max_tokens` together pass the
+    /// context, and sends what room is left when there is no `max_tokens`.
+    /// So the cap is left out when the context leaves less than
+    /// `MIN_OUTPUT` after the prompt, or is not a positive whole number
+    /// (text, a list, an object, a negative number, `true`), instead of failing
+    /// the request as `room` does. A context that is unknown (the lookup
+    /// failed, or no context is listed) sends `wanted`, as `room` does.
+    async fn budgeted(
+        &self,
+        mut body: Value,
+        stage: &'static str,
+        model: &str,
+        wanted: u64,
+    ) -> String {
+        if let Some(tokens) = self.budget(stage, model, wanted, &body["messages"]).await {
+            body["max_tokens"] = json!(tokens);
+        }
+        body.to_string()
+    }
+
+    async fn budget(
+        &self,
+        stage: &'static str,
+        model: &str,
+        wanted: u64,
+        messages: &Value,
+    ) -> Option<u64> {
+        self.stage(stage)?;
+        let Some(context) = self.known_context(stage, model).await else {
+            return Some(wanted);
         };
-        capped(wanted, &context)
+        let context = match &context {
+            Value::Null | Value::Bool(false) => return Some(wanted),
+            Value::String(s) if s.is_empty() => return Some(wanted),
+            Value::Array(a) if a.is_empty() => return Some(wanted),
+            Value::Object(o) if o.is_empty() => return Some(wanted),
+            Value::Number(n) if n.as_f64() == Some(0.0) => return Some(wanted),
+            Value::Number(n) => match (n.as_u64(), n.as_f64()) {
+                (Some(c), _) => c,
+                (None, Some(c)) if c > 0.0 => c as u64,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let left = context.checked_sub(prompt_tokens(messages) + PROMPT_MARGIN)?;
+        (left >= MIN_OUTPUT).then_some(wanted.min(left))
     }
 
     /// Python's lookup: `next((row.get("max_model_len") for row in
@@ -940,9 +1001,8 @@ impl Worker {
             "model": self.models.mt,
             "messages": crate::translate::messages(source, language, &terms),
             "temperature": 0,
-            "max_tokens": self.room("mt", &self.models.mt, wanted).await?,
-        })
-        .to_string();
+        });
+        let body = self.budgeted(body, "mt", &self.models.mt, wanted).await;
         let data = self
             .chat_response(route, body, CHAT_BODY + 2 * (terms.len() + source.len()))
             .await?;
@@ -974,9 +1034,8 @@ impl Worker {
             "model": self.models.llm,
             "messages": crate::polish::messages(raw, settings),
             "temperature": 0,
-            "max_tokens": self.room("llm", &self.models.llm, wanted).await?,
-        })
-        .to_string();
+        });
+        let body = self.budgeted(body, "llm", &self.models.llm, wanted).await;
         // The options are at most 1 MiB, so this bounds the request.
         let data = self.chat_response(route, body, 2 << 20).await?;
         let choice = &data["choices"][0];
@@ -1026,6 +1085,27 @@ impl Worker {
             .body(body);
         response_json(request, REPLY).await.ok()
     }
+}
+
+/// A high estimate of the tokens `messages` take: a token for every
+/// three ASCII characters (English runs about four), and one for every
+/// other character (Chinese runs under one). Close enough to leave the
+/// reply room; `PROMPT_MARGIN` covers the chat template.
+fn prompt_tokens(messages: &Value) -> u64 {
+    let Some(messages) = messages.as_array() else {
+        return 0;
+    };
+    let (mut ascii, mut other) = (0u64, 0u64);
+    for message in messages {
+        for c in message["content"].as_str().unwrap_or_default().chars() {
+            if c.is_ascii() {
+                ascii += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    ascii.div_ceil(3) + other
 }
 
 /// Python's `min(wanted, context or wanted)`: a context that is 0, null,

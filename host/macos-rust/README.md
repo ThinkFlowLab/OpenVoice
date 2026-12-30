@@ -469,8 +469,8 @@ heard. `result.raw` keeps the transcript either way.
 
 One POST to `/v1/chat/completions` with the MT model, temperature zero and
 Hy-MT2's single user prompt. `max_tokens` is twice the source's Unicode
-scalar count plus 64, capped at the model's context as Python's `room`
-(see [Model context](#model-context)). The serialized request limit is
+scalar count plus 64, capped at what the model's context leaves after the
+prompt (see [Model context](#model-context)). The serialized request limit is
 8 KiB plus twice the source and terms, the response body limit 4 MiB and the
 worker timeout 60 seconds. Disconnect cancels the pending response.
 
@@ -487,10 +487,20 @@ reports, which vLLM would otherwise refuse:
   that is not an object with an `id`) asks for the tokens uncapped and is
   tried again next time. One that works is kept for that server and model,
   even when the model is missing or names no context.
-- The cap is Python's `min(wanted, context or wanted)`: 0, null or empty
-  leaves `wanted`; a smaller number, even negative or fractional, is sent as
-  given and the model may refuse it; a context given as text, a list or an
-  object fails the request, as Python's `min` raises.
+- For summaries and respond, the cap is Python's
+  `min(wanted, context or wanted)`: 0, null or empty leaves `wanted`; a
+  smaller number, even negative or fractional, is sent as given and the
+  model may refuse it; a context given as text, a list or an object fails
+  the request, as Python's `min` raises.
+- Translation and clean-up leave room for their prompt, which vLLM counts
+  against the same context: the cap is what the context leaves after an
+  estimate of the prompt (a token per three ASCII characters, one per
+  other character, plus 64 for the chat template). Where that leaves under
+  64 tokens, or the context is not a positive number (text, a list, an
+  object, a negative number or `true`), no `max_tokens` is sent and the
+  server bounds the reply by what the prompt leaves, as Python's clean-up
+  does. 0, null or empty sends `wanted`. Python's translation caps at the
+  whole context, which can refuse a long source.
 
 As in Python, the reply must be HTTP 200 JSON whose first choice finished
 with `stop` (an absent `finish_reason` counts as `stop`). The content must
@@ -518,8 +528,8 @@ any change there.
   language as the system message; the settings (style, dictionary, context,
   as the request set them) and the transcript as the user's JSON envelope,
   written as Python's `json.dumps` writes it. `max_tokens` is twice the
-  transcript's Unicode scalar count plus 64, capped at the model's context
-  (see [Model context](#model-context)), so an answer to the transcript or a
+  transcript's Unicode scalar count plus 64, capped at what the model's
+  context leaves after the prompt (see [Model context](#model-context)), so an answer to the transcript or a
   loop stops early; Python sends no cap. The request may be up to 2 MiB; the
   reply up to 4 MiB, within 60 seconds. Disconnect cancels it.
 - The edit must finish with `stop` and pass Python's guard: a

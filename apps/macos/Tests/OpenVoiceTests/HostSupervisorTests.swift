@@ -216,3 +216,151 @@ struct HostSupervisorTests {
         #expect(restarts == [.host, .host])
     }
 }
+
+/// The recorder completes Host replacement synchronously. The supervisor
+/// decides whether and when to request it, and which launch inputs to use.
+@MainActor
+struct HostConfigurationTests {
+    private let inputs = HostSupervisor.TestInputs()
+
+    private func endpoint(_ model: String) {
+        inputs.files.environment["OPENVOICE_ASR_MODEL"] = model
+    }
+
+    @Test func unchangedInputsAndLiveNotesAvoidRestarts() {
+        inputs.files.environment["OPENVOICE_NOTES"] = "/fixture/notes.json"
+        inputs.files.notes = Data(#"{"folders":["/first"]}"#.utf8)
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs) { requests.append($0) }
+        host.applyEndpoints()
+        host.applyHostImplementation()
+        host.sessionStarted()
+        inputs.files.notes = Data(#"{"folders":["/second"]}"#.utf8)
+        host.applyNotesAndTools()
+        #expect(!host.restartPending)
+        host.sessionEnded()
+        #expect(requests.isEmpty)
+    }
+
+    @Test func idleChangesApplyOnceAndLaterEditsWaitForRelease() {
+        endpoint("A")
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs) { requests.append($0) }
+        endpoint("B")
+        host.applyEndpoints()
+        #expect(requests == [.host])
+        #expect(inputs.lastLaunch == inputs.files)
+        #expect(!host.restartPending)
+        host.applyEndpoints()
+        #expect(requests == [.host])
+
+        host.sessionStarted()
+        endpoint("C")
+        host.applyEndpoints()
+        #expect(host.restartPending && requests == [.host])
+        #expect(inputs.lastLaunch?.environment["OPENVOICE_ASR_MODEL"] == "B")
+        host.sessionEnded()
+        #expect(requests == [.host, .host])
+        #expect(inputs.lastLaunch == inputs.files)
+        #expect(!host.restartPending)
+    }
+
+    @Test(arguments: ["C", "A"])
+    func deferredEndpointsUseOnlyTheFinalSelection(final: String) {
+        endpoint("A")
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs) { requests.append($0) }
+        host.sessionStarted()
+        endpoint("B")
+        host.applyEndpoints()
+        #expect(host.restartPending && requests.isEmpty)
+        endpoint(final)
+        host.applyEndpoints()
+        #expect(requests.isEmpty)
+        host.sessionEnded()
+        if final == "A" {
+            #expect(requests.isEmpty)
+            #expect(inputs.lastLaunch == nil)
+        } else {
+            #expect(requests == [.host])
+            #expect(inputs.lastLaunch == inputs.files)
+        }
+        #expect(!host.restartPending)
+        let completed = requests
+        host.askStarted()
+        host.askEnded()
+        host.applyEndpoints()
+        #expect(requests == completed)
+    }
+
+    @Test(arguments: [false, true])
+    func serverReloadWaitsForBothConsumers(askEndsFirst: Bool) {
+        inputs.files.environment["OPENVOICE_MCP"] = "/fixture/mcp.json"
+        inputs.files.servers = Data(#"{"mcpServers":{}}"#.utf8)
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs) { requests.append($0) }
+        host.sessionStarted()
+        host.askStarted()
+        inputs.files.servers = Data(#"{"mcpServers":{"one":{"command":"fixture"}}}"#.utf8)
+        host.applyNotesAndTools()
+        #expect(host.restartPending && requests.isEmpty)
+        if askEndsFirst { host.askEnded() } else { host.sessionEnded() }
+        #expect(host.inUse && host.restartPending && requests.isEmpty)
+        if askEndsFirst { host.sessionEnded() } else { host.askEnded() }
+        #expect(!host.inUse && !host.restartPending)
+        #expect(requests == [.host])
+        #expect(inputs.lastLaunch == inputs.files)
+        host.applyNotesAndTools()
+        #expect(requests == [.host])
+    }
+
+    @Test func revertingAnEndpointDoesNotUndoRevocation() {
+        endpoint("A")
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs) { requests.append($0) }
+        host.askStarted()
+        endpoint("B")
+        host.applyEndpoints()
+        host.approvalRemoved()
+        endpoint("A")
+        host.applyEndpoints()
+        #expect(requests.isEmpty && host.restartPending)
+        host.askEnded()
+        #expect(requests == [.host])
+        #expect(inputs.lastLaunch == inputs.files)
+        host.applyNotesAndTools()
+        #expect(requests == [.host] && !host.restartPending)
+    }
+
+    @Test func aHostPickCanBeRevertedDuringAnAnswer() {
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs) { requests.append($0) }
+        inputs.host = .python
+        host.applyHostImplementation()
+        #expect(requests == [.host] && host.runningHost == .python)
+        host.askStarted()
+        inputs.host = .rust
+        host.applyHostImplementation()
+        #expect(host.restartPending && requests == [.host])
+        inputs.host = .python
+        host.applyHostImplementation()
+        host.askEnded()
+        #expect(!host.restartPending && requests == [.host])
+        #expect(host.runningHost == .python)
+    }
+
+    @Test func externalHostKeepsItsOwnSettings() {
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs, external: true) { requests.append($0) }
+        host.sessionStarted()
+        endpoint("B")
+        host.applyEndpoints()
+        host.approvalRemoved()
+        #expect(!host.restartPending)
+        host.sessionEnded()
+        inputs.host = .python
+        host.applyHostImplementation()
+        #expect(host.state == .external && host.runningHost == nil)
+        #expect(requests.isEmpty && inputs.lastLaunch == nil)
+    }
+}

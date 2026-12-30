@@ -140,7 +140,9 @@ final class HostSupervisor: ObservableObject {
 
     /// Whether something that needs `services` must wait, and why.
     func wait(for services: [Service]) -> Wait? {
-        Self.wait(for: services.map(server(of:)), in: states, switching: switchingSpeed)
+        // When leaving Talk the standalone LLM may not even be starting yet.
+        if changingTalkServers && services.contains(.llm) { return .loading(.llm) }
+        return Self.wait(for: services.map(server(of:)), in: states, switching: switchingSpeed)
     }
 
     /// Why a task can't run in the Mac's apps now: with the text model off this Mac, computer use stays on the
@@ -240,6 +242,7 @@ final class HostSupervisor: ObservableObject {
     private var speedPending = false
     /// So does turning the talk window on or off (applyTalk).
     private var talkPending = false
+    private var changingTalkServers = false
     /// Speed and speech-model switches, run one at a time: two at once could start 8100 twice (#321 review).
     private let switches = SerialTasks()
     /// One speech server is stopping and the other starting: no session starts (`wait`).
@@ -278,7 +281,8 @@ final class HostSupervisor: ObservableObject {
     private func applyPending() {
         guard !inUse else { return }
         if talkPending { applyTalk() }
-        if speedPending { applySpeed() } else if restartPending { applyNotesAndTools() }
+        // Both switches reconcile Host settings after the model changes.
+        if speedPending { applySpeed() } else if restartPending && !talkPending { applyNotesAndTools() }
     }
 
     /// The tests' stand-in for restarts: told which service would restart.
@@ -674,9 +678,14 @@ final class HostSupervisor: ObservableObject {
     /// The talk window was turned on or off, or one of its models came or went: what the one worker takes over stops
     /// before it loads the same models, and starts again after it. Waits for a running session to end.
     func applyTalk() {
-        guard !inUse else { talkPending = true; return }
-        talkPending = false
+        talkPending = true
+        guard !inUse else { return }
         switches.run { [self] in
+            // A typed answer can start while waiting for the previous switch.
+            // Leave the request for the last consumer to release, without polling.
+            guard talkPending, !inUse else { return }
+            talkPending = false
+            changingTalkServers = true
             carrying = inputs?.talk ?? Self.canCarry
             let servers: [Service] = [.asrFast, .llm, .voice]
             for service in servers where launch(service) == .notNeeded && (processes[service] != nil || adopted[service] != nil) {
@@ -685,6 +694,9 @@ final class HostSupervisor: ObservableObject {
             for service in servers where Self.needsStart(states[service], hasProcess: processes[service] != nil || adopted[service] != nil) {
                 await start(service)
             }
+            // A newer Talk edit may have arrived during a stop or probe.
+            // Keep admission closed until its topology is reconciled too.
+            changingTalkServers = talkPending
             applyNotesAndTools()
         }
     }
@@ -719,6 +731,7 @@ final class HostSupervisor: ObservableObject {
         guard !inUse else { speedPending = true; return }
         speedPending = false
         switches.run { [self] in
+            guard !inUse else { speedPending = true; return }
             let speech: [Service] = [.asr, .asrFast]
             let steps = Self.speedSteps(running: Set(speech.filter { processes[$0] != nil || adopted[$0] != nil }),
                                         needed: Set(speech.filter { launch($0) != .notNeeded }), states: states)
@@ -782,17 +795,23 @@ final class HostSupervisor: ObservableObject {
         guard Self.hasBundledHost || restarting != nil else { return }
         let settings = notesAndToolsSettings()
         restartPending = false
+        let deferRestart = inUse || talkPending || changingTalkServers
         // The text model runs with more context while computer use is on: restart it when that changed.
         let text = server(of: .llm)
         if processes[text] != nil || adopted[text] != nil,
            textModelForComputerUse != (inputs?.computerUse ?? AppSettings.shared.computerUse.enabled) {
-            if inUse { restartPending = true } else { Task { await restart(text) } }
+            if deferRestart {
+                restartPending = true
+            } else {
+                states[text] = .starting
+                Task { await restart(text) }
+            }
         }
         guard processes[.host] != nil, let running = hostSettings else { return applyNotesModel() }
         // The host rereads the notes file by itself; the rest it reads only when it starts.
         if !Self.sameEnvironment(running.environment, settings.environment) || running.servers != settings.servers
             || (runningHost != nil && runningHost != wantedHost) || holdsRemovedApproval {
-            if inUse {
+            if deferRestart {
                 restartPending = true
             } else {
                 restartHost(with: settings)
@@ -837,12 +856,15 @@ final class HostSupervisor: ObservableObject {
 
     /// Writes the files as it starts the host.
     private func restartHost(with settings: NotesAndTools.HostFiles) {
+        // Close admission before yielding to the task that replaces the Host.
+        states[.host] = .starting
         guard let restarting else { Task { await restart(.host) }; return }
         hostSettings = settings
         inputs?.lastLaunch = settings
         runningHost = wantedHost
         holdsRemovedApproval = false
         restarting(.host)
+        states[.host] = .running
     }
 
     private func applyNotesModel() {

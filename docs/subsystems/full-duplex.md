@@ -118,6 +118,50 @@ A live model hears and speaks by itself, all the time, and decides the turns. Wi
 
 **What it can't do:** no tools, actions, notes or web lookups, and `history` in `start` is not used. The model only talks, so nothing can be done without asking. It runs on this machine only: another address is refused at start-up.
 
+## Live models compared
+
+| Model | Published weights | In OpenVoice |
+|---|---|---|
+| AmphionLive-1.0 (4B) | not part of this comparison | Labs, as above |
+| [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5-gguf) (35B, mixture of experts) | 69 GB (BF16); Apache-2.0 | Tested only, not supported |
+| [LLaDA3.0-Live](https://huggingface.co/inclusionAI/LLaDA3.0-Live) (7.9B, mixture of experts) | 22 GB; Apache-2.0 | Tested only, not supported |
+
+The last two were run at full size against the three models above, on a Mac Studio (M3 Ultra, 96 GB, macOS 27.2.1) on 30 December 2026. Best in bold.
+
+**Real voices:** 30 recordings of 12 people, from Full-Duplex-Bench v3. They are full of hesitations on purpose.
+
+| | Three models | LLaDA3.0-Live | MiniCPM-o 5.5 |
+|---|---:|---:|---:|
+| The user's last sound to the first of the answer: median (middle half) | **0.68 s** (0.59–0.77) | 0.87 s (0.83–0.99) | 2.12 s (1.98–2.33) |
+| Spoke before the user was done | 21 of 30 | 27 of 30 | **10 of 30** |
+| For how long, when it did: median | **0.4 s** | 2.0 s | 1.9 s |
+| Answered the right request* | **27 of 30** | 22 of 30 | 26 of 30 |
+| Made up a result or an action* | **2 of 30** | not counted: it said "I'll check…" and stopped | 14 of 30 |
+
+**Synthetic voices:** ten scripted conversations, each with a "yeah" and an interruption. Times are medians over the seven that were not used to choose LLaDA3.0-Live's instructions.
+
+| | Three models | LLaDA3.0-Live | MiniCPM-o 5.5 |
+|---|---:|---:|---:|
+| The user's last sound to the first of the answer | **0.56 s** | 0.93 s | 2.41 s |
+| An interruption starts to the voice is silent | **0.11 s** | 0.48 s | 2.53 s |
+| An interruption ends to its answer starts | **0.57 s** | 0.90 s | 2.67 s |
+| Went on after "yeah"* | 7 of 9 | 2 of 10 | **10 of 10** |
+| Conversations with answers off the topic* | **0 of 10** | 3 of 10 | **0 of 10** |
+| Memory in use, about | **7 GB** | 41 GB | 75 GB |
+
+\* Judged once, by a language model that read the answers, so approximate.
+
+**What it says.** The three models answer soonest, stop soonest and need the least memory. MiniCPM-o 5.5 is much better at waiting for a user who stops to think, which is what to improve here. Smaller versions (MiniCPM-o 5.5 in 4-bit, LLaDA3.0-Live in 8-bit) answered no sooner.
+
+**How it was measured:**
+
+- One client played the recordings as the microphone in real time and timed all three the same way: sound louder than 0.008 RMS, in steps of 10 ms. No echo, no room, no tools connected.
+- Replies are timed only where the voice was silent when the user finished: 30, 24 and 25 of the 30 recordings.
+- The three models are the ones under [Speed](#speed), on the host of 4d223d4. The real voices were run with the fix of #413; without it one synthetic conversation could not be timed.
+- LLaDA3.0-Live ran in a community [MLX port](https://github.com/flyfishxu/llada3-live-mlx) (18f9890) with the original weights (a6f6eff). It was also told to answer in English, in one or two sentences, and not to ask for account details, as it did so in most answers before.
+- MiniCPM-o 5.5 ran in [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (93d0246) with the settings its guide gives, and what it had sent was played to the end after an interruption.
+- These are not Full-Duplex-Bench scores: the benchmark grades tool use.
+
 ## Echo
 
 The client removes its own playback from the microphone; the macOS app's talk window does it with the system's voice processing ([macOS app](../../apps/macos/README.md), Talk with Agent aloud). The host only checks the words: sounds over the voice that are mostly the voice's own last words are not an interruption. A "no", "stop", "cannot" or any "n't" the voice is not saying is always the user's.

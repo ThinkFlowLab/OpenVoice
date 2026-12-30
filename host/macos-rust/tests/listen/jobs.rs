@@ -573,6 +573,141 @@ fn an_upload_takes_one_of_the_four_request_slots() {
     assert_eq!(submit(&host, &pcm, TRANSCRIBE).0, 202);
 }
 
+fn delete(host: &Host, id: &str) -> (u16, Value) {
+    http(host, "DELETE", &format!("/v1/jobs/{id}"), "", b"")
+}
+
+// A removal that stops part way may have taken job.json already. The job
+// is renamed aside first, so it is gone at once, whole, and the same DELETE
+// can be sent again until the rest is removed, never a 404 with files
+// left (#357).
+#[test]
+fn a_delete_that_stops_part_way_can_be_repeated() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let data = Data::new();
+    let host = launch(&data);
+    let id = submit(&host, &speech(2000), TRANSCRIBE).1["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    reply(piece(&host).0, 200, &text("short job"));
+    poll(&host, &id, "done");
+    // A folder inside it that can't be emptied stops the removal part way.
+    let stuck = data.job(&id).join("stuck");
+    std::fs::create_dir(&stuck).unwrap();
+    std::fs::write(stuck.join("file"), b"x").unwrap();
+    std::fs::set_permissions(&stuck, Permissions::from_mode(0o500)).unwrap();
+    let first = delete(&host, &id);
+    let after = get(&host, &id);
+    let again = delete(&host, &id);
+    let aside = data.0.join("jobs").join(format!(".deleted-{id}"));
+    // Restored before any assert, so the folder can always be removed.
+    std::fs::set_permissions(aside.join("stuck"), Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        (first.0, &first.1["error"]["code"]),
+        (500, &json!("internal"))
+    );
+    assert_eq!(after.0, 404);
+    assert!(!data.job(&id).exists());
+    assert_eq!(again.0, 500);
+    assert_eq!(delete(&host, &id).0, 204);
+    assert!(!aside.exists());
+    assert_eq!(delete(&host, &id).0, 404);
+}
+
+// A delete that fails before it removes anything must not leave a job
+// that runs: it is saved as cancelled first, and a restart doesn't resume
+// it (#357).
+#[test]
+fn a_failed_delete_of_a_running_job_leaves_it_cancelled_after_a_restart() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let data = Data::new();
+    let jobs = data.0.join("jobs");
+    let id = {
+        let host = launch(&data);
+        let id = submit(&host, &speech(2000), TRANSCRIBE).1["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let _held = piece(&host);
+        // The folder can't be renamed aside, so nothing is removed.
+        std::fs::set_permissions(&jobs, Permissions::from_mode(0o500)).unwrap();
+        let refused = delete(&host, &id);
+        let stored = get(&host, &id).1;
+        std::fs::set_permissions(&jobs, Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            (refused.0, &refused.1["error"]["code"]),
+            (500, &json!("internal"))
+        );
+        assert_eq!(stored["status"], "cancelled");
+        id
+    };
+    assert!(data.job(&id).join("job.json").exists());
+    assert!(!data.job(&id).join("audio.pcm").exists());
+    let host = launch(&data);
+    sleep(Duration::from_millis(200));
+    assert_eq!(
+        host.stub.accept().unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+    assert_eq!(get(&host, &id).1["status"], "cancelled");
+    assert_eq!(delete(&host, &id).0, 204);
+    assert!(!data.job(&id).exists());
+}
+
+// Left by an older host or a crash: a job folder without a readable
+// job.json is no job, but DELETE still removes it. A start removes what a
+// delete left aside. Unknown and invalid ids stay 404.
+#[test]
+fn leftover_job_folders_can_be_deleted_and_a_start_clears_deleted_ones() {
+    let data = Data::new();
+    let jobs = data.0.join("jobs");
+    let (broken, deleted) = ("1".repeat(32), "2".repeat(32));
+    std::fs::create_dir_all(jobs.join(&broken)).unwrap();
+    std::fs::write(jobs.join(&broken).join("audio.pcm"), speech(1000)).unwrap();
+    let aside = jobs.join(format!(".deleted-{deleted}"));
+    std::fs::create_dir_all(aside.join("inner")).unwrap();
+    std::fs::write(aside.join("inner").join("audio.pcm"), speech(1000)).unwrap();
+    let host = launch(&data);
+    assert!(!aside.exists());
+    assert_eq!(get(&host, &broken).0, 404);
+    assert_eq!(delete(&host, &broken).0, 204);
+    assert!(!jobs.join(&broken).exists());
+    assert_eq!(delete(&host, &"3".repeat(32)).0, 404);
+    assert_eq!(delete(&host, &"A".repeat(32)).0, 404);
+    assert_eq!(delete(&host, &format!(".deleted-{deleted}")).0, 404);
+}
+
+// `end` saves the status before it removes the recording, so a crash
+// between the two leaves a done job with its audio. A restart removes it,
+// and keeps a failed job's recording for its retry (#357).
+#[test]
+fn a_restart_removes_recordings_a_done_job_left() {
+    let data = Data::new();
+    let (done, failed) = {
+        let host = launch(&data);
+        let done = submit(&host, &speech(1000), TRANSCRIBE).1["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        reply(piece(&host).0, 200, &text("short job"));
+        poll(&host, &done, "done");
+        let failed = submit(&host, &speech(1000), TRANSCRIBE).1["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        reply(piece(&host).0, 200, r#"{"text":["invalid"]}"#);
+        poll(&host, &failed, "failed");
+        (done, failed)
+    };
+    let left = data.job(&done).join("audio.pcm");
+    std::fs::write(&left, speech(1000)).unwrap();
+    let host = launch(&data);
+    assert_eq!(get(&host, &done).1["status"], "done");
+    assert!(!left.exists());
+    assert!(data.job(&failed).join("audio.pcm").exists());
+}
+
 // A job stored with omitted options means polish. Resumed on a host that
 // can't polish, it fails instead of silently running as transcribe.
 #[test]

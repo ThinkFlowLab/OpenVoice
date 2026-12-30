@@ -254,8 +254,66 @@ impl Store {
         }
     }
 
-    fn delete(&self, id: &str) {
-        let _ = fs::remove_dir_all(self.dir.join(id));
+    /// Where a job's folder goes while it is deleted. Not a job id, so no
+    /// route or restart reads it as a job.
+    fn aside(&self, id: &str) -> PathBuf {
+        self.dir.join(format!(".deleted-{id}"))
+    }
+
+    /// Whether `id` names a job folder, or one a delete left part way.
+    /// Either can be deleted, even without a readable job.json.
+    fn holds(&self, id: &str) -> bool {
+        valid_id(id)
+            && (fs::symlink_metadata(self.dir.join(id)).is_ok()
+                || fs::symlink_metadata(self.aside(id)).is_ok())
+    }
+
+    /// The job's folder, gone. It is renamed aside first, at once and
+    /// whole, and only then removed: a removal that stops part way leaves
+    /// the renamed folder, never a job without its job.json. Deleting the
+    /// job again, or the next start, removes what is left. A folder
+    /// already gone is no error.
+    fn delete(&self, id: &str) -> io::Result<()> {
+        let aside = self.aside(id);
+        gone(fs::remove_dir_all(&aside))?;
+        gone(fs::rename(self.dir.join(id), &aside))?;
+        gone(fs::remove_dir_all(&aside))
+    }
+
+    /// At start: what deletes left part way.
+    fn clear_deleted(&self) {
+        for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(".deleted-")
+                && let Err(e) = gone(fs::remove_dir_all(entry.path()))
+            {
+                eprintln!(
+                    "Jobs: a deleted job's files could not be removed ({:?})",
+                    e.kind()
+                );
+            }
+        }
+    }
+
+    /// The recording of a done or cancelled job, if a crash in `end` left
+    /// it: the status is saved first, so the job never resumes without it.
+    fn tidy(&self, job: &Job) {
+        if !job.active()
+            && job.status != "failed"
+            && let Err(e) = gone(fs::remove_file(self.dir.join(&job.id).join("audio.pcm")))
+        {
+            eprintln!(
+                "Jobs: a finished job's recording could not be removed ({:?})",
+                e.kind()
+            );
+        }
+    }
+}
+
+/// An error, unless it is that the file is already gone.
+fn gone(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }
 
@@ -295,8 +353,12 @@ impl Jobs {
             running: Mutex::default(),
             uploads: Semaphore::new(1),
         });
-        for job in inner.store.all().into_iter().filter(Job::active) {
-            let _ = inner.queue.send(job.id);
+        inner.store.clear_deleted();
+        for job in inner.store.all() {
+            inner.store.tidy(&job);
+            if job.active() {
+                let _ = inner.queue.send(job.id);
+            }
         }
         tokio::spawn(work(inner.clone(), rx));
         Ok(Self(Some(inner)))
@@ -431,13 +493,37 @@ impl Jobs {
     }
 
     /// Stops the job if it runs, and deletes its folder, recording included.
+    /// What a delete left part way can be deleted again.
     pub async fn delete(&self, id: &str) -> Response {
-        let inner = match self.find(id) {
-            Ok((inner, _)) => inner,
+        let inner = match self.on() {
+            Ok(inner) => inner,
             Err(response) => return response,
         };
+        if !inner.store.holds(id) {
+            return fail(StatusCode::NOT_FOUND, "not_found", "No job with that id.");
+        }
         stop(inner, id).await;
-        inner.store.delete(id);
+        // Saved as cancelled before anything is removed, as cancel does: a
+        // delete that then fails leaves a job that doesn't run again, after
+        // a restart either.
+        if let Some(mut job) = inner.store.load(id).filter(Job::active)
+            && inner.store.end(&mut job, "cancelled", None).is_err()
+        {
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Could not delete the job.",
+            );
+        }
+        // Kept on disk, the files would stay: never report that as deleted.
+        // The client can delete again.
+        if inner.store.delete(id).is_err() {
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Could not delete the job.",
+            );
+        }
         StatusCode::NO_CONTENT.into_response()
     }
 }
@@ -642,8 +728,21 @@ mod tests {
         fs::write(dir.join(&job.id).join("job.json"), b"{\"id\":1}").unwrap();
         assert!(store.load(&job.id).is_none());
         assert!(store.all().is_empty());
-        store.delete(&job.id);
+        assert!(store.holds(&job.id));
+        store.delete(&job.id).unwrap();
         assert!(!dir.join(&job.id).exists());
+        assert!(!store.aside(&job.id).exists());
+        assert!(!store.holds(&job.id));
+        store.delete(&job.id).unwrap();
+        // What a delete left aside is deleted with the job, or at start.
+        fs::create_dir_all(store.aside(&job.id).join("inner")).unwrap();
+        assert!(store.holds(&job.id));
+        store.delete(&job.id).unwrap();
+        assert!(!store.aside(&job.id).exists());
+        fs::create_dir_all(store.aside(&job.id).join("inner")).unwrap();
+        store.clear_deleted();
+        assert!(!store.aside(&job.id).exists());
+        assert!(!store.holds("../etc") && !store.holds(&"A".repeat(32)));
         fs::remove_dir(dir).unwrap();
     }
 }

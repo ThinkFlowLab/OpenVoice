@@ -49,6 +49,19 @@ def language_code(hint):
     return code if code in LANGUAGES else "auto"
 
 
+def decode(data):
+    """16 kHz mono 16-bit WAV as float32 samples; ValueError for anything else. Run in a thread, as a long recording
+    would otherwise hold the event loop, and with it the queue's turns and hang-up checks."""
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
+                raise ValueError
+            pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    except (wave.Error, EOFError) as e:
+        raise ValueError from e
+    return pcm.astype(np.float32) / 32768
+
+
 class Turns:
     """One transcription at a time, as MLX shares one GPU stream. When the model is free, the most urgent waiting
     request has it next: a final before a partial before a warm-up, each kind in the order it came."""
@@ -105,13 +118,9 @@ def create_app(model, name, mode):
         if transcript_mode not in ("verbatim", "clean"):
             raise HTTPException(400, "transcript_mode must be verbatim or clean.")
         try:  # the host always sends 16 kHz mono 16-bit WAV
-            with wave.open(io.BytesIO(await file.read())) as w:
-                if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
-                    raise ValueError
-                pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
-        except (wave.Error, EOFError, ValueError):
+            audio = await run_in_threadpool(decode, await file.read())
+        except ValueError:
             raise HTTPException(400, "Send 16 kHz mono 16-bit WAV.") from None
-        audio = pcm.astype(np.float32) / 32768
         if cohere:
             code = language_code(language)
             out = await run(request, lambda: model.generate(audio, language=code, transcript_mode=transcript_mode))
@@ -129,6 +138,9 @@ def create_app(model, name, mode):
         asked = time.monotonic()
         if not await turns.take(kind if kind in KINDS else "final", request.is_disconnected):
             raise HTTPException(503, "The caller hung up before its turn.")  # nobody reads it
+        if await request.is_disconnected():  # it left as its turn came, or before a free model took it at once
+            turns.give()
+            raise HTTPException(503, "The caller hung up before its turn.")
         started = time.monotonic()
         job = asyncio.ensure_future(run_in_threadpool(generate))
         job.add_done_callback(lambda _: turns.give())  # only once the model is done, even if this request is cancelled

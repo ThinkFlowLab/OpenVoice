@@ -506,6 +506,8 @@ components:
             asr: { type: integer }
             polish: { type: integer }
             notes: { type: integer, description: "respond, with notes on: the notes lookup" }
+            asr_queue: { type: integer, description: "Rust host, with mlx_asr.py on this Mac: the speech server's wait for its model, part of asr" }
+            asr_infer: { type: integer, description: "Rust host, with mlx_asr.py on this Mac: the speech server's recognition, part of asr" }
             total: { type: integer }
         models:
           type: object

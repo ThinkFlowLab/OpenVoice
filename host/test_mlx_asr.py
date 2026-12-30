@@ -130,3 +130,39 @@ def test_a_caller_that_hangs_up_while_queued_is_never_transcribed():
     assert post("next", "final").json()["text"] == "next"
     server.should_exit = True
     assert model.heard == ["first", "next"]
+
+
+def test_a_caller_that_left_before_a_free_model_took_it_is_not_transcribed():
+    """The model is free, so the request has it at once; its caller is already gone, so it hands the model back."""
+    model = Model()
+    app = create_app(model, "fixture/asr", "verbatim")
+    sent = httpx.Request("POST", "http://worker/v1/audio/transcriptions", files={"file": ("a.wav", wav(), "audio/wav")},
+                         data={"prompt": "stale"})
+    body, out = sent.read(), []
+    messages = iter([{"type": "http.request", "body": body, "more_body": False}])
+
+    async def receive():
+        return next(messages, {"type": "http.disconnect"})
+
+    async def send(message):
+        out.append(message)
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+             "path": "/v1/audio/transcriptions", "raw_path": b"/v1/audio/transcriptions", "query_string": b"",
+             "root_path": "", "headers": [(k.lower().encode(), v.encode()) for k, v in sent.headers.items()],
+             "client": ("127.0.0.1", 1), "server": ("worker", 80)}
+    asyncio.run(app(scope, receive, send))
+    assert out[0]["status"] == 503
+    assert model.heard == [] and not app.state.turns.busy
+
+
+def test_audio_that_is_not_16_khz_mono_wav_is_refused():
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate(16000)
+        w.writeframes(b"\0\0\0\0" * 160)
+    model = Model()
+    with TestClient(create_app(model, "fixture/asr", "verbatim")) as c:
+        for data in (out.getvalue(), b"not a wav"):
+            r = c.post("/v1/audio/transcriptions", files={"file": ("a.wav", data, "audio/wav")})
+            assert r.status_code == 400
+    assert model.heard == []

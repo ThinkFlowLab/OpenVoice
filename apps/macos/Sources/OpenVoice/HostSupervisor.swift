@@ -538,7 +538,9 @@ final class HostSupervisor: ObservableObject {
                 if service == .embed { await NotesAndTools.shared.reindex() }
                 return
             }
-            try? await Task.sleep(for: .seconds(1))
+            // Dictation waits on this, and a probe before the port opens is
+            // refused at once, so probing often costs next to nothing.
+            try? await Task.sleep(for: .milliseconds(100))
         }
         if processes[service] === process {
             states[service] = .failed(tr("It didn't answer in time.", "没有及时响应。"))

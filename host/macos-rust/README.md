@@ -109,7 +109,12 @@ The `dictionary` option is accepted in every mode, with Python's limits (500
 terms, 10 aliases each, 100 characters). Its terms go to the speech model as
 `prompt`, to translation as Hy-MT2's terminology prompt, and to summaries as
 "Spell these as written". In polish mode an alias sends the transcript to the
-clean-up model, which writes it as its term, as in Python. A listen `start`
+clean-up model, which writes it as its term, as in Python. Where aliases
+become terms here (the literal style, and the clean-up guard), they are
+replaced in one pass over the text: the longest alias at a place wins, and a
+term written in is not matched again. Python replaces one entry after
+another, so a term holding another entry's alias changes again there, and
+the text can grow without bound (#357). A listen `start`
 message may be up to 1 MiB, the same room as `/v1/dictate` options.
 
 `language`, `context` and `history` are accepted in every mode and checked as
@@ -742,12 +747,21 @@ and `host/jobs/__init__.py`, with the same routes, statuses and errors
   for `POST /v1/jobs/{id}/retry`. `done` and `cancelled` delete the audio.
 - **Restart:** startup queues every `queued` or `running` job, oldest
   first, from its first piece not done. A `SIGKILL` loses only the piece in
-  flight.
+  flight. Startup also removes the audio a `done` or `cancelled` job left:
+  the status is saved before the audio goes, so a crash between the two
+  leaves it (#357).
 - **Cancel and delete:** both abort the job's task, which drops its model
   request at once, and wait for it. A job that finished meanwhile stays
-  `done`. Delete then removes the folder. A cancel that cannot be saved
-  gets `500 internal`, as in Python, and can be repeated: the job would
-  otherwise resume after a restart.
+  `done`. Delete then saves an active job as `cancelled`, renames its
+  folder aside (`.deleted-<id>`) and removes it. A cancel that cannot be
+  saved gets `500 internal`, as in Python, and can be repeated: the job
+  would otherwise resume after a restart. So does a delete that cannot
+  finish (#357), and the job doesn't run again meanwhile, after a restart
+  either; Python answers `204` there. A removal that stops part way leaves
+  only the folder aside: the job is gone, and the same `DELETE` removes the
+  rest, as does the next start. `DELETE` also removes a job folder without
+  a readable `job.json`. Startup logs a recording or folder it cannot
+  remove, by error kind only.
 
 ## Respond mode, tools and confirmations (#318)
 
@@ -757,8 +771,9 @@ the Python host's `respond`, `ask` and `resolve`: the same prompt (date only
 when the request is about time or tools may act, the answer's language,
 the selection), the streamed tool loop with at most two tool rounds, a tool
 call the model writes as text, and `tidy` on the answer. A cut-off answer
-(`finish_reason: "length"`) is never returned; the result then carries
-`respond_failed`, with `tool_calls` either way.
+(`finish_reason: "length"`, or `"content_filter"` from a server that
+filters) is never returned; the result then carries `respond_failed`, with
+`tool_calls` either way. Python returns a filtered answer.
 
 - `OPENVOICE_TOOLS=1` offers `get_weather` (wttr.in) and `web_search`
   (Wikipedia), never with selected text. `OPENVOICE_CONTACT` goes in the
@@ -799,6 +814,10 @@ repository.
   either start-up form; capabilities then show `listen.talk: true`.
   Otherwise `talk: true` gets `speak_off`. With `vad`, `speakers` or another
   mode it is `bad_request`.
+- `OPENVOICE_LIVE_URL` (Labs, `ws://` on this machine) hands the whole talk
+  to a live model that hears, speaks and decides the turns by itself:
+  `src/listen/converse/live.rs`. Which of the rules below then step aside is
+  in [full-duplex](../../docs/subsystems/full-duplex.md#a-live-model-instead).
 - `src/talk.rs` holds the rules that need no model: what counts as a
   listener's "yeah", when a sentence sounds unfinished, how an answer is
   cut into pieces for the voice, figures in words, an action's question,

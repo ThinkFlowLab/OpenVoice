@@ -292,6 +292,9 @@ impl Turns {
                 self.cut_in();
             }
             self.take();
+            // The last quiet can be long ago: this turn waits for its answer
+            // from now on.
+            self.ended = self.n;
             self.event(json!({"type":"interrupted","utterance":self.turn,"joined":false}));
             if !self.talking {
                 self.speech_end();

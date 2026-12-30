@@ -327,6 +327,41 @@ fn a_live_model_is_a_labs_feature_on_this_machine() {
     }
 }
 
+#[test]
+fn an_interruption_only_the_model_heard_is_a_turn_after_a_long_answer() {
+    let t = Live::launch(true);
+    let (mut ws, mut model) = t.open();
+    let mut said = speech(&mut ws).len();
+    event(&mut ws, "speech_start");
+    event(&mut ws, "speech_end");
+    says(&mut model, json!({"type":"reply.started"}));
+    speaks(&mut model, 3000);
+    voice(&mut ws, 3000);
+    t.hears("Tell me a story.");
+    event(&mut ws, "transcript");
+    // The user listens for longer than an answer may take, and then speaks
+    // too quietly for the voice detector.
+    for _ in 0..6 {
+        ws.send(Message::binary([1, 0].repeat(16000))).unwrap();
+        said += 32000;
+    }
+    microphone(&mut model, said);
+    says(&mut model, json!({"type":"yield"}));
+    event(&mut ws, "voice_stop");
+    assert_eq!(event(&mut ws, "interrupted")["utterance"], 2);
+    event(&mut ws, "speech_end");
+    // The turn is still open: what comes next is part of it.
+    ws.send(Message::binary([2, 0].repeat(16000))).unwrap();
+    microphone(&mut model, 31 * 1024);
+    says(&mut model, json!({"type":"reply.started"}));
+    let (asr, body) = request(&t.agent.host.stub, "/v1/audio/transcriptions", 1 << 22);
+    assert!(body.windows(1024).any(|w| w == [2, 0].repeat(512)));
+    reply(asr, 200, r#"{"text":"Wait.","language":"en"}"#);
+    assert_eq!(event(&mut ws, "transcript")["utterance"], 2);
+    stop(&mut ws);
+    done(&mut ws);
+}
+
 /// The host asks for what was said to be written down, and gets no answer
 /// yet.
 fn asked(t: &Live) -> TcpStream {

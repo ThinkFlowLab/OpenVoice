@@ -372,6 +372,14 @@ struct HostConfigurationTests {
         }
     }
 
+    private func drainRestarts(_ requests: () -> [HostSupervisor.Service]) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while requests().isEmpty {
+            try #require(ContinuousClock.now < deadline, "Deferred model restart did not run")
+            await Task.yield()
+        }
+    }
+
     @Test(arguments: [false, true])
     func pendingModelChangesAndEndpointsDrainTogether(talkFirst: Bool) async throws {
         endpoint("A")
@@ -413,7 +421,8 @@ struct HostConfigurationTests {
         inputs.files.environment["OPENVOICE_LABS"] = "1"
         host.applyTalk()
         try #require(host.switchingSpeed && requests.isEmpty)
-        if host.hostIsUsable && host.wait(for: [.llm]) == nil {
+        try #require(host.hostIsUsable && host.wait(for: [.llm]) == nil)
+        do {
             host.askStarted()
             defer { host.askEnded() }
             try await drainSwitches(host)
@@ -452,6 +461,24 @@ struct HostConfigurationTests {
         host.askStarted()
         host.askEnded()
         #expect(!host.switchingSpeed && requests.count == 3)
+    }
+
+    @Test(arguments: [false, true])
+    func computerUseTextRestartWaitsForLastConsumer(askEndsFirst: Bool) async throws {
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs, retiring: [.llm]) { requests.append($0) }
+        host.askStarted()
+        host.sessionStarted()
+        inputs.computerUse = true
+        host.applyNotesAndTools()
+        #expect(host.restartPending && requests.isEmpty)
+
+        if askEndsFirst { host.askEnded() } else { host.sessionEnded() }
+        #expect(host.inUse && host.restartPending && requests.isEmpty)
+        if askEndsFirst { host.sessionEnded() } else { host.askEnded() }
+
+        try await drainRestarts { requests }
+        #expect(requests == [.llm])
     }
 
     @Test func revertedTalkDoesNotLaunchObsoleteSettings() async throws {

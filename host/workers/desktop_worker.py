@@ -594,6 +594,12 @@ def _copy_text(a):
     return {}
 
 
+def _copied(a):
+    """Whether the clipboard still holds this text. What else is on it is the user's: it is not sent."""
+    return {"same": subprocess.run(["pbpaste"], capture_output=True, timeout=5, env={**os.environ, "LC_CTYPE": "UTF-8"}).stdout
+            == str(a.get("text")).encode()}
+
+
 def _move_files(a):
     """Moves files (not folders) into a folder; checks every one before moving any, and never overwrites."""
     files = a.get("files")
@@ -642,6 +648,7 @@ _SYNC = {
     "quit_app": _app_do("quit"),
     "hide_app": _app_do("hide"),
     "copy_text": _copy_text,
+    "copied": _copied,
     # no ref: into the app's own input (Calculator takes "23*47=" as keys)
     "type_text": lambda a: (_app(a["app"]).element(int(a["ref"])).type_text(a["text"], replace=a.get("replace") is True)
                             if "ref" in a else _app(a["app"]).type_text(a["text"]),

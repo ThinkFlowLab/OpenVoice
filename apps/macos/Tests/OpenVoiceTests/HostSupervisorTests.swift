@@ -424,4 +424,104 @@ struct HostConfigurationTests {
         #expect(requests.count == 2 && Set(requests) == [.llm, .host])
         #expect(inputs.lastLaunch == inputs.files && !host.restartPending)
     }
+
+    @Test(arguments: [false, true])
+    func queuedChangesWaitForTheLastConsumer(askEndsFirst: Bool) async throws {
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs, retiring: [.llm, .asr]) { requests.append($0) }
+        inputs.talk = true
+        host.applyTalk()
+        host.applySpeed()
+        // A typed answer and a session using remote stages can both enter
+        // before the queued work runs. Exercise admission unconditionally.
+        try #require(host.hostIsUsable && host.wait(for: [.llm]) == nil && host.switchingSpeed)
+        host.askStarted()
+        host.sessionStarted()
+        endpoint("B")
+        host.applyEndpoints()
+        try await drainSwitches(host)
+        #expect(requests.isEmpty && !host.carrying && host.restartPending)
+        if askEndsFirst { host.askEnded() } else { host.sessionEnded() }
+        endpoint("C")
+        host.applyEndpoints()
+        #expect(host.inUse && !host.switchingSpeed && requests.isEmpty)
+        if askEndsFirst { host.sessionEnded() } else { host.askEnded() }
+        try await drainSwitches(host)
+        #expect(requests.count == 3 && Set(requests) == [.llm, .asr, .host])
+        #expect(inputs.lastLaunch == inputs.files && host.carrying && !host.restartPending)
+        host.askStarted()
+        host.askEnded()
+        #expect(!host.switchingSpeed && requests.count == 3)
+    }
+
+    @Test func revertedTalkDoesNotLaunchObsoleteSettings() async throws {
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs) { requests.append($0) }
+        inputs.talk = true
+        inputs.files.environment["OPENVOICE_LABS"] = "1"
+        host.applyTalk()
+        try #require(host.hostIsUsable && host.wait(for: [.llm]) == nil)
+        host.askStarted()
+        try await drainSwitches(host)
+        #expect(!host.carrying && requests.isEmpty)
+        inputs.talk = false
+        inputs.files.environment.removeValue(forKey: "OPENVOICE_LABS")
+        host.applyTalk()
+        host.askEnded()
+        try await drainSwitches(host)
+        #expect(!host.carrying && !host.restartPending)
+        #expect(requests.isEmpty && inputs.lastLaunch == nil)
+    }
+
+    @Test func leavingTalkProtectsTheGapBeforeStandaloneTextStarts() async throws {
+        inputs.talk = true
+        inputs.files.environment["OPENVOICE_LABS"] = "1"
+        weak var observed: HostSupervisor?
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs, retiring: [.voice]) { service in
+            requests.append(service)
+            if service == .voice {
+                // Routing already points to the standalone LLM, but its start
+                // follows this retirement. A missing state alone permits entry.
+                #expect(observed?.carrying == false)
+                #expect(observed?.wait(for: [.llm]) == .loading(.llm))
+            } else if service == .host {
+                #expect(observed?.hostIsUsable == false)
+            }
+        }
+        observed = host
+        try #require(host.carrying && host.wait(for: [.llm]) == nil)
+        inputs.talk = false
+        inputs.files.environment.removeValue(forKey: "OPENVOICE_LABS")
+        host.applyTalk()
+        try await drainSwitches(host)
+        #expect(requests == [.voice, .host])
+        #expect(host.hostIsUsable && host.wait(for: [.llm]) == nil)
+        #expect(inputs.lastLaunch == inputs.files && !host.restartPending)
+    }
+
+    @Test func editDuringRetirementUsesOnlyTheFinalTopology() async throws {
+        endpoint("A")
+        weak var observed: HostSupervisor?
+        var requests: [HostSupervisor.Service] = []
+        let host = HostSupervisor(inputs: inputs, retiring: [.llm]) { [inputs] service in
+            requests.append(service)
+            if service == .llm {
+                inputs.talk = false
+                inputs.files.environment["OPENVOICE_ASR_MODEL"] = "C"
+                observed?.applyTalk()
+                observed?.applyEndpoints()
+            } else if service == .host {
+                #expect(observed?.carrying == false, "Host restarted against the superseded Talk topology")
+            }
+        }
+        observed = host
+        inputs.talk = true
+        endpoint("B")
+        host.applyTalk()
+        try await drainSwitches(host)
+        #expect(requests == [.llm, .host])
+        #expect(inputs.lastLaunch?.environment["OPENVOICE_ASR_MODEL"] == "C")
+        #expect(!host.carrying && !host.restartPending && host.wait(for: [.llm]) == nil)
+    }
 }

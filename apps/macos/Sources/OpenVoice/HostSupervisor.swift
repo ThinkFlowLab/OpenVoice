@@ -305,6 +305,7 @@ final class HostSupervisor: ObservableObject {
         self.restarting = restarting
         states[.host] = external ? .external : .running
         guard !external else { return }
+        carrying = inputs.talk
         processes[.host] = Process()
         runningHost = inputs.host
         hostSettings = notesAndToolsSettings()

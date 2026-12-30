@@ -64,8 +64,10 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     // are behind a lock; the rest is immutable. URLSession calls the delegate
     // methods and the receive handler on `queue`, one at a time.
     private struct PendingMessage {
+        typealias Completion = @Sendable (Bool) -> Void
+
         var message: URLSessionWebSocketTask.Message
-        var completion: (@Sendable (Bool) -> Void)?
+        var completion: Completion?
     }
 
     private struct Flags {
@@ -79,12 +81,13 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         var pending: [PendingMessage] = []
         var pendingBytes = 0
 
-        mutating func terminate(_ reason: End) -> Bool {
-            guard !isOver else { return false }
+        mutating func terminate(_ reason: End) -> (terminated: Bool, completions: [PendingMessage.Completion]) {
+            guard !isOver else { return (false, []) }
             end = reason
+            let completions = pending.compactMap(\.completion)
             pending.removeAll()
             pendingBytes = 0
-            return true
+            return (true, completions)
         }
     }
     /// At most 5 s of startup audio (16 kHz × 2 bytes) is kept; a handshake
@@ -215,7 +218,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
             }
             // Retry offsets must follow the same order as the frames on the wire.
             audio.append(data)
-            enqueue(.data(data), flags: &flags)
+            _ = enqueue(.data(data), flags: &flags)
         }
     }
 
@@ -225,7 +228,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         flags.withLock { flags in
             guard !flags.isOver, !flags.stopRequested else { return }
             flags.stopRequested = true
-            enqueue(.string(#"{"type":"stop"}"#), flags: &flags)
+            _ = enqueue(.string(#"{"type":"stop"}"#), flags: &flags)
         }
     }
 
@@ -258,7 +261,9 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// Drops the session, including callbacks still waiting on the main queue.
     /// Once done or failure has won, its callbacks still run in order.
     func cancel() {
-        guard flags.withLock({ $0.terminate(.cancelled) }) else { return }
+        let result = flags.withLock { $0.terminate(.cancelled) }
+        guard result.terminated else { return }
+        result.completions.forEach { $0(false) }
         task?.cancel(with: .goingAway, reason: nil)
         session?.invalidateAndCancel()
     }
@@ -412,7 +417,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
 
     /// Sent at once, in order: nothing may follow `stop`. `done`: whether it went out.
     private func send(_ object: [String: Any], done: AgentChat.Done? = nil) {
-        let completion: (@Sendable (Bool) -> Void)?
+        let completion: PendingMessage.Completion?
         if let done {
             completion = { @Sendable sent in
                 Task { @MainActor in done(sent ? .delivered : .failed) }
@@ -425,14 +430,14 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
             return
         }
         let accepted = flags.withLock { flags in
-            guard !flags.isOver else { return false }
+            guard !flags.isOver, !flags.stopRequested else { return false }
             return enqueue(.string(String(decoding: data, as: UTF8.self)), completion: completion, flags: &flags)
         }
         if !accepted { completion?(false) }
     }
 
     private func enqueue(_ message: URLSessionWebSocketTask.Message,
-                         completion: (@Sendable (Bool) -> Void)? = nil, flags: inout Flags) -> Bool {
+                         completion: PendingMessage.Completion? = nil, flags: inout Flags) -> Bool {
         if flags.isOpen {
             guard let task else { return false }
             task.send(message) { completion?($0 == nil) }
@@ -454,8 +459,10 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// Reports the end of the session once, and releases the URLSession,
     /// which otherwise keeps itself and this delegate alive.
     private func finish(_ event: Event, closeSocket: Bool = false) {
-        guard flags.withLock({ $0.terminate(.finished) }) else { return }
+        let result = flags.withLock { $0.terminate(.finished) }
+        guard result.terminated else { return }
         deliver(event)
+        result.completions.forEach { $0(false) }
         // After a terminal text frame we stop receiving. Invalidation alone
         // waits for the still-running WebSocket, so close our side explicitly.
         // A receive failure or task completion already ends the transport.

@@ -245,18 +245,30 @@ struct HostListenSessionTests {
                                         endSilenceMs: 512, dictionary: [], speed: "accurate", cleanUp: true) { _ in }
         defer { session.cancel() }
         try await host.waitForClient()
+        var deliveries: [HostRespond.Delivery] = []
         let chunks = (1...3).map { Data(repeating: UInt8($0), count: 3200) }
         for chunk in chunks { session.sendAudio(chunk) }
+        session.confirm(id: "queued", approve: true) { deliveries.append($0) }
+        #expect(deliveries.isEmpty, "A queued control is not delivered before the handshake")
 
         try host.open()
-        try await waitFor("start and three chunks") { host.received.count >= 4 }
+        try await waitFor("start, three chunks and control send completion") {
+            host.received.count >= 5 && deliveries.count == 1
+        }
         let received = host.received
 
-        try #require(received.count == 4)
+        try #require(received.count == 5)
         guard case .text(let start) = received[0] else { Issue.record("first message isn't start"); return }
         #expect(start.contains("\"type\":\"start\""))
         #expect(start.contains("\"mode\":\"polish\""))
-        #expect(Array(received.dropFirst()) == chunks.map { .data($0) })
+        #expect(Array(received[1...3]) == chunks.map { .data($0) })
+        guard case .text(let confirm) = received[4],
+              let object = try JSONSerialization.jsonObject(with: Data(confirm.utf8)) as? [String: Any]
+        else { Issue.record("queued confirmation wasn't sent last"); return }
+        #expect(object["type"] as? String == "confirm")
+        #expect(object["id"] as? String == "queued")
+        #expect(object["approve"] as? Bool == true)
+        #expect(deliveries == [.delivered])
     }
 
     @Test @MainActor func holdingStartsAPushToTalkSessionWithoutVoiceDetection() async throws {
@@ -448,13 +460,36 @@ struct HostListenLifecycleTests {
         defer { host.shutdown() }
         let port = try await host.start()
         let trace = ListenTrace()
+        var deliveries: [HostRespond.Delivery] = []
         try await trace.run(port: port, host: host) { session in
             session.sendAudio(pcm)
+            session.confirm(id: "queued", approve: true) { deliveries.append($0) }
             session.stop()
             // Refuse any transparent retry too.
             host.shutdown()
         }
+        try await waitFor("buffered control failure") { deliveries.count == 1 }
+        #expect(deliveries == [.failed])
         try trace.expectFailure(after: [])
+    }
+
+    @Test @MainActor func cancelFailsBufferedControlExactlyOnce() async throws {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let trace = ListenTrace()
+        var deliveries: [HostRespond.Delivery] = []
+        try await trace.run(port: port, host: host, cancelling: true) { session in
+            session.confirm(id: "queued", approve: true) { deliveries.append($0) }
+            #expect(deliveries.isEmpty)
+            session.cancel()
+            try await waitFor("buffered control cancellation") { deliveries.count == 1 }
+            #expect(deliveries == [.failed])
+            session.cancel()
+            await Task.yield()
+            #expect(deliveries == [.failed], "Repeated cancellation must not complete twice")
+        }
+        #expect(deliveries == [.failed])
     }
 
     @Test func disconnectAfterStopThenReconnect() async throws {

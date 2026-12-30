@@ -194,6 +194,23 @@ fn pair_switches_in_one_session() {
 }
 
 #[test]
+fn traditional_chinese_pair_switches_on_recognizer_labels() {
+    check_pair_session(
+        ["zh-Hant", "en"],
+        [
+            ("请发文件", "zh", "en", "English", "Send the file"),
+            (
+                "Send the file",
+                "en",
+                "zh-Hant",
+                "Traditional Chinese",
+                "請發文件",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn french_german_pair_uses_recognizer_labels() {
     check_pair_session(
         ["fr", "de"],
@@ -202,6 +219,30 @@ fn french_german_pair_uses_recognizer_labels() {
             ("Hallo", "de", "fr", "French", "Bonjour"),
         ],
     );
+}
+
+#[test]
+fn paired_json_language_overrides_the_prefix_and_is_normalized() {
+    let t = Mt::launch(false);
+    for label in ["english", "en-US"] {
+        let mut ws = send_audio(t.start(pair_input()), &[vec![1; 640]]);
+        reply(
+            t.host.upload(&[1; 640]),
+            200,
+            &json!({"text":"language Chinese<asr_text>Hello","language":label}).to_string(),
+        );
+        assert_eq!(event(&mut ws, "transcript")["language"], "en");
+        reply(
+            t.pending_into("Hello", "Simplified Chinese"),
+            200,
+            &completion("你好", "stop"),
+        );
+        let result = &event(&mut ws, "final")["result"];
+        assert_eq!(result["language"], "en");
+        assert_eq!(result["output_language"], "zh");
+        done(&mut ws);
+    }
+    t.idle();
 }
 
 #[test]
@@ -325,7 +366,11 @@ fn every_python_target_and_no_implicit_polish() {
     let pairs = caps["translation_pairs"].as_array().unwrap();
     assert!(pairs.contains(&json!(["en", "zh"])));
     assert!(pairs.contains(&json!(["de", "fr"])));
-    assert_eq!(pairs.len(), 35 * 34 / 2);
+    // The four Chinese codes cannot be distinguished reliably from speech.
+    assert_eq!(pairs.len(), 35 * 34 / 2 - 6);
+    assert!(pairs.contains(&json!(["en", "zh-Hant"])));
+    assert!(!pairs.contains(&json!(["zh", "zh-Hans"])));
+    assert!(!pairs.contains(&json!(["yue", "zh-Hant"])));
     // Only clear hesitations go first; "I mean" and repeats are left to
     // the translation unless the speaker corrected themselves.
     for (raw, source, cleanup) in [
@@ -426,6 +471,8 @@ fn rejects_unsupported_targets_and_options_before_upload() {
         (json!(["en", 4]), "bad_request"),
         (json!(["en", "z"]), "bad_request"),
         (json!(["en", "en"]), "unsupported_option"),
+        (json!(["zh", "zh-Hans"]), "unsupported_option"),
+        (json!(["zh-Hant", "yue"]), "unsupported_option"),
         (json!(["en", "xx"]), "unsupported_option"),
     ] {
         let mut request = pair_input();

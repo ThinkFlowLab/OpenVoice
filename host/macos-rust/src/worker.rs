@@ -792,7 +792,12 @@ impl Worker {
                 "English" => "en",
                 "Chinese" => "zh",
                 label if paired_translation => {
-                    crate::translate::code_for_name(label).unwrap_or(language)
+                    let code = crate::translate::source_code(label);
+                    if crate::translate::name(code).is_some() {
+                        code
+                    } else {
+                        language
+                    }
                 }
                 _ => language,
             };
@@ -801,7 +806,13 @@ impl Worker {
         // other type is a malformed reply.
         match data.get("language") {
             None | Some(Value::Null) => (),
-            Some(Value::String(given)) if (1..=32).contains(&given.len()) => language = given,
+            Some(Value::String(given)) if (1..=32).contains(&given.len()) => {
+                language = if paired_translation {
+                    crate::translate::source_code(given)
+                } else {
+                    given
+                };
+            }
             Some(_) => return Err(FAILED),
         }
         // As Python's str.strip: the transcript without surrounding

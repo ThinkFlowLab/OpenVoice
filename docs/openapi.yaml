@@ -394,7 +394,7 @@ components:
       maxItems: 2
       uniqueItems: true
       items: { type: string }
-      description: "Rust only, when advertised. Two distinct output language codes. Either order works. The first is the fallback."
+      description: "Rust only, when advertised. Two output codes from different families. zh, zh-Hans, zh-Hant and yue form one family. Either order works. The first is the fallback."
     DictateOptions:
       type: object
       additionalProperties: false

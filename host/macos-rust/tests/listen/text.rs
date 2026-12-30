@@ -137,23 +137,23 @@ fn pair_rechecks_edited_text() {
 #[test]
 fn typed_pair_accepts_an_explicit_source_language() {
     let t = Text::launch();
-    let body = json!({"text":"Bonjour","language":"fr","translation_pair":["de","fr"]});
-    let client = post(&t.host, "/v1/translate", &body.to_string());
-    let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
-    reply(stream, 200, r#"{"data":[]}"#);
-    let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
-    let payload: Value = serde_json::from_slice(&body).unwrap();
-    assert!(
-        payload["messages"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("into German.")
-    );
-    reply(stream, 200, &completion("Hallo", "stop"));
-    let (status, result) = client.join().unwrap();
-    assert_eq!(status, 200);
-    assert_eq!(result["output_language"], "de");
-    assert_eq!(result["text"], "Hallo");
+    for (index, language) in ["en", "english", "en-US"].into_iter().enumerate() {
+        let body = json!({"text":"Hello","language":language,"translation_pair":["en","de"]});
+        let client = post(&t.host, "/v1/translate", &body.to_string());
+        if index == 0 {
+            let (stream, _) = worker_request(&t.mt, "GET", "/v1/models", 0);
+            reply(stream, 200, r#"{"data":[]}"#);
+        }
+        let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        let prompt = payload["messages"][0]["content"].as_str().unwrap();
+        assert!(prompt.contains("into German."));
+        reply(stream, 200, &completion("Hallo", "stop"));
+        let (status, result) = client.join().unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(result["output_language"], "de");
+        assert_eq!(result["text"], "Hallo");
+    }
     t.idle();
 }
 
@@ -162,6 +162,7 @@ fn rejects_invalid_typed_pairs_before_translation() {
     let t = Text::launch();
     for (pair, code) in [
         (json!(["en", "en"]), "unsupported_option"),
+        (json!(["zh-Hant", "zh-Hans"]), "unsupported_option"),
         (json!("en-zh"), "bad_request"),
     ] {
         let body = json!({"text":"Hello","translation_pair":pair});
@@ -293,6 +294,7 @@ fn invalid_typed_requests_never_reach_a_model() {
         r#"{"text":"Hi","output_language":"fr","extra":1}"#,
         r#"{"text":"Hi","output_language":"fr","language":"en"}"#,
         r#"{"text":"Hi","translation_pair":["en","fr"],"language":null}"#,
+        r#"{"text":"Hi","translation_pair":["en","fr"],"language":"en--US"}"#,
         r#"{"text":"Hi","output_language":"f"}"#,
         r#"{"text":"Hi","output_language":"fr","dictionary":"OpenVoice"}"#,
         &format!(

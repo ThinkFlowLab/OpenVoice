@@ -336,6 +336,7 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
                 .iter()
                 .enumerate()
                 .flat_map(|(i, first)| codes[i + 1..].iter().map(move |second| [first, second]))
+                .filter(|[a, b]| translate::language_family(a) != translate::language_family(b))
                 .collect();
             response["translation_pairs"] = json!(pairs);
         }

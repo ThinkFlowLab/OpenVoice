@@ -83,7 +83,11 @@ impl Text {
         let language = match fields.get("language") {
             None => "auto",
             Some(value) if pair.is_some() => {
-                let Some(language) = value.as_str().filter(|s| tag(s)) else {
+                let Some(language) = value
+                    .as_str()
+                    .map(translate::source_code)
+                    .filter(|s| tag(s))
+                else {
                     return invalid();
                 };
                 language

@@ -452,7 +452,7 @@ speech routes. Partials are plain recognized text, never translated.
 ### Paired translation
 
 With MT enabled, `GET /v1/capabilities` lists the supported
-`translation_pairs`. Choose any two distinct codes from `output_languages`.
+`translation_pairs`. Choose a listed pair in either order.
 For example, to switch between French and German within a listening session,
 use these options with voice detection enabled.
 
@@ -471,19 +471,26 @@ the recording. For nonempty speech, `result.language` reports the source
 and `result.output_language` reports the chosen target, even on
 `translate_failed`. The same options work on `POST /v1/dictate`.
 
-The host uses the recognizer's language code or a recognized name in a
-prefix such as `language French<asr_text>`. If the recognizer supplies no
+The host matches language names and codes, including regional tags such as
+`en-US`, in the recognizer's `language` field or a prefix such as
+`language French<asr_text>`. If the recognizer supplies no
 language, the existing transcript detector can infer English or Chinese.
 For other languages, switching directions depends on the recognizer
 supplying a matching code. The target list describes the translation model's
 outputs. Speech recognition support depends on the configured recognizer.
 
-For the English ⇄ Chinese pair, mixed speech uses the transcript before
+For direction selection, `zh`, `zh-Hans`, `zh-Hant` and `yue` form one family.
+The host rejects pairs within this family because the recognizer may label
+all four as Chinese. With `["zh-Hant","en"]`, speech labeled `zh` goes to
+English and English goes to Traditional Chinese. The output keeps the exact
+target code.
+
+For English paired with any of these codes, mixed speech uses the transcript before
 cleanup and replacements. A recognizer label outside the pair takes
 precedence and selects the fallback. Otherwise, when both scripts occur,
 the host counts Han characters and runs of ASCII letters. A tie or more Han
 characters selects English. With more Latin runs, the host needs enough
-common English words to select Chinese. Otherwise it uses the fallback.
+common English words to select the paired Chinese target. Otherwise it uses the fallback.
 French words also count as Latin runs. For example, “请把这份文件发给我
 by email, merci” has nine Han characters and three Latin runs, so the
 whole passage goes to English. If the recognizer reports a third language,

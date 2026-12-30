@@ -73,7 +73,7 @@ impl Target {
                 };
                 let first = language_code(first)?;
                 let second = language_code(second)?;
-                if first == second {
+                if language_family(first) == language_family(second) {
                     return Err(PairError::Unsupported);
                 }
                 Ok(Self::Pair { first, second })
@@ -87,9 +87,11 @@ impl Target {
             Self::Fixed(code) => return code,
             Self::Pair { first, second } => (first, second),
         };
-        let spoken = crate::context::translation_language(source, language, [first, second]);
+        let families = [language_family(first), language_family(second)];
+        let spoken =
+            crate::context::translation_language(source, language_family(language), families);
         // The first language is also the fallback for unknown or unrelated speech.
-        if spoken == first { second } else { first }
+        if spoken == families[0] { second } else { first }
     }
 }
 
@@ -105,7 +107,34 @@ fn language_code(value: &serde_json::Value) -> Result<&'static str, PairError> {
         .ok_or(PairError::Unsupported)
 }
 
-pub(crate) fn code_for_name(name: &str) -> Option<&'static str> {
+/// Preserve specific codes such as yue and zh-Hant in the transcript.
+/// For a regional tag, use the primary code if the host supports it.
+pub(crate) fn source_code(label: &str) -> &str {
+    if let Some(code) = code_for_name(label) {
+        return code;
+    }
+    if let Some((primary, _)) = label.split_once('-')
+        && crate::context::valid_language(label)
+        && name(label).is_none()
+        && name(primary).is_some()
+    {
+        return primary;
+    }
+    label
+}
+
+/// A recognizer can report Chinese for any of the four Chinese targets.
+pub(crate) fn language_family(code: &str) -> &str {
+    match code {
+        "zh" | "zh-Hans" | "zh-Hant" | "yue" => "zh",
+        code => code,
+    }
+}
+
+fn code_for_name(name: &str) -> Option<&'static str> {
+    if name.eq_ignore_ascii_case("Chinese") {
+        return Some("zh");
+    }
     LANGUAGES
         .iter()
         .find(|(_, label)| label.eq_ignore_ascii_case(name))
@@ -156,16 +185,42 @@ mod tests {
     fn every_pair_resolves_in_both_directions() {
         for &(first, _) in LANGUAGES {
             for &(second, _) in LANGUAGES {
-                if first == second {
+                let pair = serde_json::json!([first, second]);
+                let target = Target::parse(None, Some(&pair));
+                if language_family(first) == language_family(second) {
+                    assert!(matches!(target, Err(PairError::Unsupported)));
                     continue;
                 }
-                let pair = serde_json::json!([first, second]);
-                let target = Target::parse(None, Some(&pair)).unwrap();
+                let target = target.unwrap();
                 assert_eq!(target.resolve("test", first), second);
                 assert_eq!(target.resolve("test", second), first);
                 assert_eq!(target.resolve("123", "auto"), first);
                 assert_eq!(target.resolve("test", "und"), first);
             }
+        }
+    }
+
+    #[test]
+    fn chinese_pair_variants_match_the_spoken_language_and_keep_the_target_script() {
+        for chinese in ["zh", "zh-Hans", "zh-Hant", "yue"] {
+            let pair = Target::Pair {
+                first: chinese,
+                second: "en",
+            };
+            for spoken in ["zh", "zh-Hans", "zh-Hant", "yue"] {
+                assert_eq!(
+                    pair.resolve("你好", spoken),
+                    "en",
+                    "{chinese} with {spoken}"
+                );
+                assert_eq!(pair.resolve("Please send it to me 文件", spoken), chinese);
+            }
+            let reversed = Target::Pair {
+                first: "en",
+                second: chinese,
+            };
+            assert_eq!(reversed.resolve("请发文件 now", "en"), "en");
+            assert_eq!(reversed.resolve("你好", "auto"), "en");
         }
     }
 

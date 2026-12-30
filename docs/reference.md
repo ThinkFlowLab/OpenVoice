@@ -37,7 +37,7 @@ Without a token, the host serves only this machine's own pages: a request whose 
 | `mode` | `"transcribe"` \| `"polish"` \| `"translate"` \| `"respond"` \| `"summarize"` | `"polish"` | `transcribe` = recognition only (plus the user's own `replacements`, if sent). `polish` = recognition, then LLM clean-up (fillers, false starts, self-corrections such as "2 p.m. No, 3 p.m." → "3 p.m.", punctuation, formatting). `translate` = recognition, then translation of the **raw** transcript into the fixed or paired target; `raw` keeps what was said. `summarize` = recognition, then a short summary in the language spoken (see Summarize mode). Reserved for later: `"rewrite"`, `"command"`. |
 | `language` | string | `"auto"` | BCP-47 hint (`en`, `zh`, `zh-Hant`, `yue`, ...) or `auto`. Mixed Chinese-English is normal and needs no flag. |
 | `output_language` | string | none | For `translate`, send exactly one of `output_language` and `translation_pair`. A fixed target is one of `capabilities.output_languages` (`en`, `zh`, `zh-Hant`, `yue`, `ja`, `ko`, `fr`, `de`, `es`, …). Optional for `respond`. |
-| `translation_pair` | two distinct language codes | none | For `translate` on the Rust host when advertised in `capabilities.translation_pairs`. Either order works. The first language is the fallback. |
+| `translation_pair` | two codes from different language families | none | For `translate` on the Rust host when advertised in `capabilities.translation_pairs`. Either order works. The first language is the fallback. |
 | `speed` | `"accurate"` \| `"fast"` | `"accurate"` | `fast` uses the 4-bit speech model: about 100 ms faster, slightly more errors on mixed Chinese-English. `400 unsupported_option` when `capabilities.speeds` lacks it. |
 | `clean_up` | boolean | `true` | For `translate`: drop hesitations (`um`, `uh`, `ah`, `er`, `hmm`, `呃`, `嗯`) from English and Chinese speech before translating (in other languages such words can mean something: German `er` is "he"), so the translation has none. Words that may mean something (`you know`, `那个`, repeats) stay. A spoken self-correction ("at 2 p.m. No, 3 p.m.", "John. Sorry, I mean Jake", "两点的会。不对，三点") is resolved by the clean-up model first, so only "3 p.m." is translated; that one extra call (~0.2–0.3 s) happens only when such a cue is heard. `false` translates every word; `raw` always keeps them. Ignored by other modes (`polish` always resolves self-corrections). |
 | `form` | `"paragraph"` \| `"bullets"` | `"paragraph"` | For `summarize`: one short paragraph, or lines starting with `- `. Rejected for other modes (`400 unsupported_option`). |
@@ -182,6 +182,11 @@ in the pair, it translates into the other. If the language is uncertain or
 outside the pair, it translates into the **first language**. Reverse the
 order to change the fallback. With voice detection off, the entire recording
 is one utterance.
+
+For direction selection, the host groups `zh`, `zh-Hans`, `zh-Hant` and `yue`
+into one family. A pair can include only one of these codes. With
+`["zh-Hant","en"]`, speech labeled `zh` goes to English and speech labeled
+`en-US` goes to Traditional Chinese. The output keeps the selected code.
 
 For a nonempty transcript, `output_language` reports the chosen target even
 on `translate_failed`. See the [Rust direction rules](../host/macos-rust/README.md#paired-translation)

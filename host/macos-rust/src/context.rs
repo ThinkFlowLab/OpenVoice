@@ -220,8 +220,8 @@ pub fn spoken_language(text: &str) -> Option<&'static str> {
     language_from_counts(text, script_counts(text))
 }
 
-/// The transcript can distinguish mixed English and Chinese. For other pairs
-/// keep the recognizer's label, including a language outside the pair.
+/// The pair and source are language families here, so all Chinese scripts
+/// share the mixed English and Chinese rule. Keep a label outside the pair.
 pub(crate) fn translation_language<'a>(text: &str, language: &'a str, pair: [&str; 2]) -> &'a str {
     if language == "auto" {
         return spoken_language(text).unwrap_or("auto");

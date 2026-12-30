@@ -61,8 +61,8 @@ final class PCMStreamer {
 /// Resamples one captured buffer at a time to 16 kHz mono Int16. Used only
 /// by the tap, which the audio engine calls serially on its audio thread;
 /// that is what makes the unchecked Sendable safe.
-private final class PCMConverter: @unchecked Sendable {
-    private let outputFormat: AVAudioFormat
+final class PCMConverter: @unchecked Sendable {
+    let outputFormat: AVAudioFormat
     private let converter: AVAudioConverter
 
     /// `firstChannelOnly`: with voice processing, the cleaned voice is the first

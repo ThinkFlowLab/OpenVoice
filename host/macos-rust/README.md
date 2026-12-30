@@ -101,7 +101,12 @@ The `dictionary` option is accepted in every mode, with Python's limits (500
 terms, 10 aliases each, 100 characters). Its terms go to the speech model as
 `prompt`, to translation as Hy-MT2's terminology prompt, and to summaries as
 "Spell these as written". In polish mode an alias sends the transcript to the
-clean-up model, which writes it as its term, as in Python. A listen `start`
+clean-up model, which writes it as its term, as in Python. Where aliases
+become terms here (the literal style, and the clean-up guard), they are
+replaced in one pass over the text: the longest alias at a place wins, and a
+term written in is not matched again. Python replaces one entry after
+another, so a term holding another entry's alias changes again there, and
+the text can grow without bound (#357). A listen `start`
 message may be up to 1 MiB, the same room as `/v1/dictate` options.
 
 `language`, `context` and `history` are accepted in every mode and checked as
@@ -796,12 +801,21 @@ and `host/jobs/__init__.py`, with the same routes, statuses and errors
   for `POST /v1/jobs/{id}/retry`. `done` and `cancelled` delete the audio.
 - **Restart:** startup queues every `queued` or `running` job, oldest
   first, from its first piece not done. A `SIGKILL` loses only the piece in
-  flight.
+  flight. Startup also removes the audio a `done` or `cancelled` job left:
+  the status is saved before the audio goes, so a crash between the two
+  leaves it (#357).
 - **Cancel and delete:** both abort the job's task, which drops its model
   request at once, and wait for it. A job that finished meanwhile stays
-  `done`. Delete then removes the folder. A cancel that cannot be saved
-  gets `500 internal`, as in Python, and can be repeated: the job would
-  otherwise resume after a restart.
+  `done`. Delete then saves an active job as `cancelled`, renames its
+  folder aside (`.deleted-<id>`) and removes it. A cancel that cannot be
+  saved gets `500 internal`, as in Python, and can be repeated: the job
+  would otherwise resume after a restart. So does a delete that cannot
+  finish (#357), and the job doesn't run again meanwhile, after a restart
+  either; Python answers `204` there. A removal that stops part way leaves
+  only the folder aside: the job is gone, and the same `DELETE` removes the
+  rest, as does the next start. `DELETE` also removes a job folder without
+  a readable `job.json`. Startup logs a recording or folder it cannot
+  remove, by error kind only.
 
 ## Respond mode, tools and confirmations (#318)
 
@@ -811,8 +825,9 @@ the Python host's `respond`, `ask` and `resolve`: the same prompt (date only
 when the request is about time or tools may act, the answer's language,
 the selection), the streamed tool loop with at most two tool rounds, a tool
 call the model writes as text, and `tidy` on the answer. A cut-off answer
-(`finish_reason: "length"`) is never returned; the result then carries
-`respond_failed`, with `tool_calls` either way.
+(`finish_reason: "length"`, or `"content_filter"` from a server that
+filters) is never returned; the result then carries `respond_failed`, with
+`tool_calls` either way. Python returns a filtered answer.
 
 - `OPENVOICE_TOOLS=1` offers `get_weather` (wttr.in) and `web_search`
   (Wikipedia), never with selected text. `OPENVOICE_CONTACT` goes in the
@@ -1000,6 +1015,69 @@ Python's own functions. With the real library and model, both hosts gave the
 same labels for a three-voice recording, overlaps included; only the order
 of the `speaker` object's keys differs. CI has neither, so the listen tests
 use a test labeller (`OPENVOICE_EXPERIMENTAL_SPEAKERS=fake`).
+
+## Computer use (Labs)
+
+Agent mode does a task in the apps on this Mac, as the task loop of a
+Python prototype did (it was never in the Python host):
+what it does, its limits and what it never does are in
+[computer-use](../../docs/subsystems/computer-use.md). With
+`OPENVOICE_LABS=1` and `OPENVOICE_CUA_PYTHON` naming the Python of the
+user's engine build, capabilities show `computer: {"enabled": true}` and a
+respond request that sends `computer.enabled: true` is offered `do_on_mac`.
+The computer-use model is the text model unless `OPENVOICE_CUA_URL`,
+`OPENVOICE_CUA_MODEL` and `OPENVOICE_CUA_KEY` name another; off this
+device only `OPENVOICE_CUA_URL` names it, else computer use is off;
+`OPENVOICE_CUA_IMAGES=1` sends it screenshots too. Without Labs these
+settings do nothing, and a valid `computer` option changes nothing.
+
+The engine worker stays in Python (`host/workers/desktop_worker.py`): the
+host carries its source and runs it as `python -I -c`, under the engine's
+own interpreter. `OPENVOICE_CUA_WORKER` names a script to run in its place,
+for the tests and for work on the worker.
+
+Each part is compared with the Python code itself.
+`tests/fixtures/desktop_parity.py` checks the functions (the checks before
+an action, the stop words, reading a reply, the screen text and its
+changed lines, the prompt text byte for byte). `tests/fixtures/desktop_runs.py`
+runs the Python loop's own tests on a controlled clock and records every
+call of every run; `src/desktop/task.rs` replays those runs and must make
+the same calls in the same order, send the model the same text and end the
+same way. The runs a fix below
+changed are named there and have their own tests. The prototype's files are kept
+in `tests/fixtures/desktop_prototype`, only for these two scripts; run them
+from the repository root with `PYTHONPATH=.`.
+The listen tests drive the host with a stand-in worker in `sh`.
+
+Unlike the prototype:
+
+- **Every task asks.** The prototype's approval "auto", which asks nothing,
+  is not ported (D-009); its tests for that mode are recorded with every
+  question answered yes.
+- An explicit `choice: "yes"` to an app question, which offers "session",
+  "always" and "no", is a no; only `approve: true` picks the mildest yes.
+- The result of a done task stays from a text model off this Mac unless it
+  is the computer-use model itself, the same model on the same server.
+- A plan's look at an app takes the checks a read takes (the never list, the
+  app question); the prototype read it unasked.
+- A form is not sent while one of its fields is missing, is not set as asked, or
+  shows other text than was typed, or none that can be read. A
+  "done" after new actions that failed is checked against the app again. A link
+  that failed to open may be opened again. Old messages with a screenshot are
+  dropped too when the context is full.
+- The worker's `open_file` opens documents, pictures, sound and video only,
+  never a script or program. Its `open_folder` goes through the home-folder check, Library is
+  off limits in any letter case, a file is never read whole, and text that
+  starts with a dash cannot be taken for an option of `osascript`.
+- The host prints nothing while a task runs; a model reply whose `app` is
+  not text is "not found" where Python raises; a key press of an invisible
+  character is refused.
+- In a listen session, "always" or "this session" spoken to an app question picks
+  that choice; the prototype took only yes or no. Anything else said there goes
+  to the task and the question waits on; the prototype took it as a no.
+
+Not ported: holding a request a pause cut off, and the task instructions on
+the keep-warm request.
 
 ## Remaining gaps
 

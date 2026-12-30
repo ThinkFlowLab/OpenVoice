@@ -102,29 +102,69 @@ impl Dictionary {
     /// replaced with its term is not a change.
     pub fn as_terms_in(&self, raw: &str, candidate: &str) -> String {
         let written = candidate.to_lowercase();
-        let mut out = raw.to_owned();
-        for entry in &self.0 {
-            if entry.term.is_empty() || !written.contains(&entry.term.to_lowercase()) {
-                continue;
-            }
-            for alias in entry.aliases.iter().filter(|a| !a.is_empty()) {
-                out = replace_word(&out, alias, &entry.term);
-            }
-        }
-        out
+        replace_words(
+            raw,
+            self.0.iter().filter(|entry| {
+                !entry.term.is_empty() && written.contains(&entry.term.to_lowercase())
+            }),
+        )
     }
 
-    /// Each alias written as its term, as Python's `literal()`: whole
-    /// words, case ignored, one entry and alias after another.
+    /// Each alias written as its term, for Python's `literal()`: whole
+    /// words, case ignored.
     pub fn apply_aliases(&self, text: &str) -> String {
-        let mut out = text.to_owned();
-        for entry in &self.0 {
-            for alias in entry.aliases.iter().filter(|a| !a.is_empty()) {
-                out = replace_word(&out, alias, &entry.term);
-            }
-        }
-        out
+        replace_words(text, self.0.iter())
     }
+}
+
+/// Every alias of `entries` in `text` written as its term, in one pass
+/// over the text: the longest alias at a place wins, the first entry on a
+/// tie, and a term written in is never matched again. Python replaces one
+/// entry and alias after another, so a term holding another entry's alias
+/// is replaced again there: with 500 entries the text could grow without
+/// bound (#357).
+fn replace_words<'a>(text: &str, entries: impl Iterator<Item = &'a Entry>) -> String {
+    let mut aliases: Vec<(Vec<char>, &str)> = entries
+        .flat_map(|entry| {
+            entry
+                .aliases
+                .iter()
+                .filter(|a| !a.is_empty())
+                .map(|alias| (alias.chars().collect(), entry.term.as_str()))
+        })
+        .collect();
+    // Stable: equal lengths keep the dictionary's order.
+    aliases.sort_by_key(|(alias, _)| std::cmp::Reverse(alias.len()));
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let before = i.checked_sub(1).map(|j| chars[j].1);
+        let found = boundary(before)
+            .then(|| {
+                aliases.iter().find(|(alias, _)| {
+                    i + alias.len() <= chars.len()
+                        && boundary(chars.get(i + alias.len()).map(|c| c.1))
+                        && alias
+                            .iter()
+                            .zip(&chars[i..])
+                            .all(|(&p, &(_, c))| same(p, c))
+                })
+            })
+            .flatten();
+        match found {
+            Some((alias, term)) => {
+                out.push_str(&text[copied..chars[i].0]);
+                out.push_str(term);
+                i += alias.len();
+                copied = chars.get(i).map_or(text.len(), |c| c.0);
+            }
+            None => i += 1,
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
 }
 
 // Python's `(?<![a-z0-9])alias(?![a-z0-9])` with re.I.
@@ -134,35 +174,6 @@ fn boundary(c: Option<char>) -> bool {
 
 fn same(a: char, b: char) -> bool {
     a == b || a.to_lowercase().eq(b.to_lowercase())
-}
-
-fn replace_word(text: &str, alias: &str, term: &str) -> String {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let pattern: Vec<char> = alias.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
-    let mut i = 0;
-    while i + pattern.len() <= chars.len() {
-        let before = i.checked_sub(1).map(|j| chars[j].1);
-        let after = chars.get(i + pattern.len()).map(|c| c.1);
-        if boundary(before)
-            && boundary(after)
-            && pattern
-                .iter()
-                .zip(&chars[i..])
-                .all(|(&p, &(_, c))| same(p, c))
-        {
-            let start = chars[i].0;
-            out.push_str(&text[copied..start]);
-            out.push_str(term);
-            i += pattern.len();
-            copied = chars.get(i).map_or(text.len(), |c| c.0);
-        } else {
-            i += 1;
-        }
-    }
-    out.push_str(&text[copied..]);
-    out
 }
 
 #[cfg(test)]
@@ -237,5 +248,29 @@ mod tests {
         assert_eq!(d.apply_aliases("用 qwen 3 吧"), "用 Qwen3 吧");
         assert_eq!(d.apply_aliases("q3 q3"), "Qwen3 Qwen3");
         assert_eq!(d.apply_aliases("nothing here"), "nothing here");
+    }
+
+    // One pass (#357): a term written in is not matched again, the longest
+    // alias at a place wins, and the first entry on a tie.
+    #[test]
+    fn aliases_are_replaced_in_one_pass() {
+        let d = parse(json!([
+            {"term":"b b b","aliases":["a"]},
+            {"term":"x","aliases":["b", "a"]},
+            {"term":"York","aliases":["york"]},
+            {"term":"NYC","aliases":["new york"]}
+        ]))
+        .unwrap();
+        assert_eq!(d.apply_aliases("a and b"), "b b b and x");
+        assert_eq!(d.apply_aliases("New York, york"), "NYC, York");
+        assert_eq!(d.as_terms_in("a b", "b b b"), "b b b b");
+        // Each alias a term of 50 aliases: replaced again, one word would
+        // become 50^500. In one pass it is 99 characters.
+        let term = vec!["a"; 50].join(" ");
+        let chain: Vec<Value> = (0..500)
+            .map(|_| json!({"term": term, "aliases": ["a"]}))
+            .collect();
+        let d = parse(Value::Array(chain)).unwrap();
+        assert_eq!(d.apply_aliases("a"), term);
     }
 }

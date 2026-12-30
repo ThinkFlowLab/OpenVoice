@@ -23,9 +23,15 @@ private final class SlowHost: @unchecked Sendable {
     final class SendState: @unchecked Sendable {
         var ending = false
 
-        func unexpected(_ error: NWError?) -> NWError? {
-            if ending, case .posix(.ECANCELED)? = error { return nil }
-            return error
+        func unexpected(_ error: NWError?, cleanupClose: Bool = false) -> NWError? {
+            guard ending, case .posix(let code)? = error else { return error }
+            switch code {
+            case .ECANCELED, .ENOTCONN: return nil
+            // Only the redundant Close after a terminal reply may race a
+            // broken pipe or reset. Required replies still report both.
+            case .EPIPE, .ECONNRESET: return cleanupClose ? nil : error
+            default: return error
+            }
         }
     }
 
@@ -120,33 +126,38 @@ private final class SlowHost: @unchecked Sendable {
         }
     }
 
-    // Declare intent before Done, session error or client cancel. Send
-    // completions can precede the actual peer-end observation.
+    // Client cancellation can finish pending sends before we observe peer end.
     func expectPeerClose() {
         queue.sync { sends.ending = true }
     }
 
-    func send(_ text: String) throws {
-        try send(Data(text.utf8), metadata: NWProtocolWebSocket.Metadata(opcode: .text))
+    func send(_ text: String, endsSession: Bool = false) throws {
+        try send(Data(text.utf8), metadata: NWProtocolWebSocket.Metadata(opcode: .text), endsSession: endsSession)
     }
 
     func close(_ code: NWProtocolWebSocket.CloseCode = .protocolCode(.normalClosure)) throws {
-        queue.sync {
-            sends.ending = true
-            localClose = true
-            observations.append("fixture close \(code)")
-        }
         let metadata = NWProtocolWebSocket.Metadata(opcode: .close)
         metadata.closeCode = code
-        try send(Data(), metadata: metadata)
+        try send(Data(), metadata: metadata, endsSession: true)
     }
 
-    private func send(_ data: Data, metadata: NWProtocolWebSocket.Metadata) throws {
+    private func send(_ data: Data, metadata: NWProtocolWebSocket.Metadata, endsSession: Bool) throws {
         try queue.sync {
             let connection = try #require(peer)
+            // Snapshot the frame's role before Close itself marks teardown.
+            // A Close without Done is the stimulus in a separate failure test.
+            let cleanupClose = metadata.opcode == .close && sends.ending
+            if cleanupClose && peerEnded { return }
+            if endsSession { sends.ending = true }
+            if metadata.opcode == .close {
+                localClose = true
+                observations.append("fixture close \(metadata.closeCode)")
+            }
             let context = NWConnection.ContentContext(identifier: "reply", metadata: [metadata])
             let completion = NWConnection.SendCompletion.contentProcessed { [sends] error in
-                if let failure = sends.unexpected(error) { Issue.record("Host send failed: \(failure)") }
+                if let failure = sends.unexpected(error, cleanupClose: cleanupClose) {
+                    Issue.record("Host send failed: \(failure), cleanupClose=\(cleanupClose), ending=\(sends.ending)")
+                }
             }
             connection.send(content: data, contentContext: context, isComplete: true, completion: completion)
         }
@@ -390,16 +401,24 @@ struct HostListenLifecycleTests {
 
     @Test func sendCancellationRequiresTeardownOfItsOwnConnection() {
         let first = SlowHost.SendState()
-        let lateCompletion = first.unexpected
+        let lateCompletion = { (error: NWError?) in first.unexpected(error) }
         #expect(first.unexpected(nil) == nil)
         #expect(first.unexpected(.posix(.EPIPE)) != nil)
         #expect(first.unexpected(.posix(.ECANCELED)) != nil)
+        #expect(first.unexpected(.posix(.ENOTCONN)) != nil)
+        #expect(first.unexpected(.posix(.ECONNRESET), cleanupClose: true) != nil)
 
         first.ending = true
         let next = SlowHost.SendState()
         #expect(lateCompletion(.posix(.ECANCELED)) == nil)
+        #expect(lateCompletion(.posix(.ENOTCONN)) == nil)
         #expect(lateCompletion(.posix(.EPIPE)) != nil)
+        #expect(lateCompletion(.posix(.ECONNRESET)) != nil)
+        #expect(first.unexpected(.posix(.EPIPE), cleanupClose: true) == nil)
+        #expect(first.unexpected(.posix(.ECONNRESET), cleanupClose: true) == nil)
+        #expect(first.unexpected(.posix(.ENOBUFS), cleanupClose: true) != nil)
         #expect(next.unexpected(.posix(.ECANCELED)) != nil)
+        #expect(next.unexpected(.posix(.ENOTCONN)) != nil)
     }
 
     @Test func stopDrainsFinalBeforeDoneAndClose() async throws {
@@ -427,8 +446,7 @@ struct HostListenLifecycleTests {
             try host.send(#"{"type":"speech_end","utterance":1,"start_ms":0,"end_ms":100}"#)
             try host.send(#"{"type":"transcript","utterance":1,"raw":"hello","language":"en"}"#)
             try host.send(#"{"type":"final","utterance":1,"result":{"text":"Hello.","raw":"hello"}}"#)
-            host.expectPeerClose()
-            try host.send(#"{"type":"done"}"#)
+            try host.send(#"{"type":"done"}"#, endsSession: true)
             try host.close()
         }
         #expect(trace.events == ["ready", "speech_start", "partial hel", "speech_end", "final hello -> Hello.", "done"])
@@ -450,8 +468,7 @@ struct HostListenLifecycleTests {
             session.stop()
             try await waitFor("stop") { host.received.count >= 2 }
             try checkStop(host.received[1])
-            host.expectPeerClose()
-            try host.send(#"{"type":"done"}"#)
+            try host.send(#"{"type":"done"}"#, endsSession: true)
         }
     }
 
@@ -533,8 +550,7 @@ struct HostListenLifecycleTests {
         let trace = ListenTrace()
         try await trace.run(port: port, host: host) { _ in
             try await trace.ready(host)
-            host.expectPeerClose()
-            try host.send(#"{"type":"error","error":{"code":"bad_request","message":"bad frame","retryable":false}}"#)
+            try host.send(#"{"type":"error","error":{"code":"bad_request","message":"bad frame","retryable":false}}"#, endsSession: true)
             try host.close(.protocolCode(.policyViolation))
         }
         #expect(trace.events == ["ready", "failed bad frame"])
@@ -564,8 +580,7 @@ struct HostListenLifecycleTests {
             try host.send(#"{"type":"speech_start","utterance":1,"start_ms":0}"#)
             try host.send(#"{"type":"speech_end","utterance":1,"start_ms":0,"end_ms":100}"#)
             try host.send(#"{"type":"error","utterance":1,"error":{"code":"backend_unavailable","message":"busy","retryable":false}}"#)
-            host.expectPeerClose()
-            try host.send(#"{"type":"done"}"#)
+            try host.send(#"{"type":"done"}"#, endsSession: true)
             try host.close()
         }
         #expect(trace.events == ["ready", "speech_start", "speech_end", "sentence error busy", "done"])

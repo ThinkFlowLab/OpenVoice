@@ -23,7 +23,7 @@ Run the required checks and add focused tests for uncovered behavior. Include fa
 
 Read [CI](../.github/workflows/ci.yml) for each job's trigger, runner and limits. It covers pull requests, merge groups and pushes to `dev` or `main`. [Site](../.github/workflows/site.yml) uses its own path filters and manual dispatch. Both workflows define which steps run.
 
-The [merge policy](code-standards.md#review) requires `host`, `repo-rules`, `docs` and `app` on the exact head being merged. The public [dev ruleset](https://github.com/ThinkFlowLab/OpenVoice/rules/28908145) and [main ruleset](https://github.com/ThinkFlowLab/OpenVoice/rules/29249688) list the same four checks. Ask a maintainer to confirm any additional classic branch protection.
+The [merge policy](code-standards.md#review) requires `host`, `repo-rules`, `docs` and `app` twice: on the PR's head (`pull_request`), and in the merge queue (`merge_group`), on the PR merged onto the latest `dev` after any PRs ahead of it. A branch need not be up to date with `dev`, because the queue tests the combination that lands. A push to `dev` runs CI once more. The public [dev ruleset](https://github.com/ThinkFlowLab/OpenVoice/rules/28908145) and [main ruleset](https://github.com/ThinkFlowLab/OpenVoice/rules/29249688) list the same four checks. Ask a maintainer to confirm any additional classic branch protection.
 
 | Job / area | Local checks and evidence | Blocking | Budget |
 | --- | --- | --- | --- |

@@ -535,10 +535,7 @@ final class HostSupervisor: ObservableObject {
         }
         let deadline = ContinuousClock.now + service.readyTimeout
         while processes[service] === process && ContinuousClock.now < deadline {
-            let found = await Self.probe(service)
-            if found.isOurs {
-                if service == .host { translationPairs = found.pairs }
-                states[service] = .running
+            if await probeReadiness(service, using: Self.probe) {
                 await HostStatus.shared.refresh()
                 // The host indexes at start-up, likely before this model loaded, then waits minutes to try again.
                 if service == .embed { await NotesAndTools.shared.reindex() }
@@ -549,6 +546,16 @@ final class HostSupervisor: ObservableObject {
         if processes[service] === process {
             states[service] = .failed(tr("It didn't answer in time.", "没有及时响应。"))
         }
+    }
+
+    /// A stop or restart can replace the process while the probe is in flight.
+    func probeReadiness(_ service: Service, using probe: (Service) async -> Probe) async -> Bool {
+        guard let process = processes[service] else { return false }
+        let found = await probe(service)
+        guard processes[service] === process, found.isOurs else { return false }
+        if service == .host { translationPairs = found.pairs }
+        states[service] = .running
+        return true
     }
 
     /// An adopted server isn't the app's child, so nothing reports its exit:
@@ -820,6 +827,8 @@ final class HostSupervisor: ObservableObject {
     private func restartHost() {
         guard let restarting else { Task { await restart(.host) }; return }
         holdsRemovedApproval = false
+        processes[.host] = Process()
+        states[.host] = .starting
         restarting(.host)
     }
 

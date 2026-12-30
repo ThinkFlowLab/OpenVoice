@@ -191,6 +191,23 @@ struct HostSupervisorTests {
         #expect(try String(contentsOf: url, encoding: .utf8) == "6789")
     }
 
+    @MainActor @Test func aReplacedHostCannotPublishItsLateProbe() async {
+        let supervisor = HostSupervisor { _ in }
+        let ready = await supervisor.probeReadiness(.host) { _ in
+            await Task.yield()
+            supervisor.approvalRemoved()
+            return .ours(["en": ["zh"]])
+        }
+        #expect(!ready)
+        #expect(!supervisor.hostIsUsable)
+        #expect(supervisor.translationPairs.isEmpty)
+
+        let replacementReady = await supervisor.probeReadiness(.host) { _ in .ours(["fr": ["de"]]) }
+        #expect(replacementReady)
+        #expect(supervisor.state == .running)
+        #expect(supervisor.translationPairs == ["fr": ["de"]])
+    }
+
     /// Restarts wait for a typed question as they do for a session, and the end of one does not end the other.
     @MainActor @Test func aTypedQuestionHoldsBackRestarts() {
         let supervisor = HostSupervisor.shared

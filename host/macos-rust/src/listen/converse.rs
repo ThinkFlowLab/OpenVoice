@@ -737,6 +737,10 @@ impl Talk {
             s.close_turn();
             s.turn += 1;
         }
+        if s.sent <= s.played {
+            // Nothing is left to drop, but the client is still turned down.
+            self.send(json!({"type":"voice_stop"}));
+        }
         self.flush(s);
         s.utt = Some(s.base.max(early.unwrap_or(o.start)));
         s.partial_at = s.n;

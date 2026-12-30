@@ -302,6 +302,27 @@ fn what_was_heard_does_not_depend_on_the_network_pieces_of_the_voice() {
     );
 }
 
+// While the voice is turned down no more of it is sent, so what the client
+// has can end before the words are read. Without a stop it stayed turned
+// down, and the next answer was hardly heard.
+#[test]
+fn an_interruption_ends_the_pause_when_all_of_the_voice_was_played() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    speech(&mut ws);
+    t.hears("What is the capital of France?");
+    t.writes(&["Paris."]);
+    t.speaks("Paris.", 300);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 300);
+    speech(&mut ws);
+    event(&mut ws, "voice_pause");
+    ws.send(Message::text(r#"{"type":"played","ms":300}"#))
+        .unwrap();
+    t.hears("No, tell me about Spain.");
+    assert_eq!(event(&mut ws, "voice_stop"), json!({"type":"voice_stop"}));
+    event(&mut ws, "interrupted");
+}
+
 #[test]
 fn an_answer_that_came_too_early_is_taken_back() {
     let t = Talk::launch(false, true);

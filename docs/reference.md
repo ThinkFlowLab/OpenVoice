@@ -389,7 +389,7 @@ In respond mode the session keeps the conversation (20 turns) for the life of th
 | `say` | `utterance`, `text`, `aside`? | the voice starts on this piece of the answer: show it, as it is said. `aside: true`: words that are no part of the answer ("One moment.") |
 | `voice_pause` | | falls silent now, and keeps what is queued |
 | `voice_resume` | `heard` | plays on: "yeah" or "okay" was no interruption |
-| `voice_stop` | | drops what is queued |
+| `voice_stop` | | drops what is queued, which can be nothing, and ends the pause: what comes next plays at full volume |
 | `interrupted` | `utterance`, `joined` | the user talked over the answer; `utterance` is the new turn. `joined: true`: the answer came too early, and what the user says is the rest of the same request, with the same `utterance` |
 | `tool_done` | `utterance`, `name`, `ok` | a lookup or action has ended; `ok: false` when it failed |
 

@@ -103,6 +103,12 @@ final class TalkAudio {
         guard let voice = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 1) else { throw PCMStreamerError.unsupportedFormat }
         let source = Self.source(shared, voice)
         engine.attach(source)
+        // Match the main mixer's output to the voice processing input rate.
+        let rate = input.outputFormat(forBus: 0).sampleRate
+        let channels = engine.mainMixerNode.outputFormat(forBus: 0).channelCount
+        if rate > 0, channels > 0, let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels) {
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+        }
         engine.connect(source, to: engine.mainMixerNode, format: voice)
         try PCMStreamer.tap(input, Self.microphone(shared, onChunk))
         tapped = true

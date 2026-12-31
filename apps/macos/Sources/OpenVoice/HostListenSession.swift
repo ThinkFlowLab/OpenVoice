@@ -105,11 +105,16 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     private var spans: [Int: (start: Int, end: Int)] = [:]
     /// Serial receive queue, one result stream per connection.
     struct Finals {
+        private var delivered: Set<Int> = []
+
         mutating func event(utterance: Int?, result: [String: Any]?) -> Event? {
-            HostListenSession.finalEvent(result)
+            // Identical words can be different sentences. Only a numbered replay is identifiable.
+            if let utterance, !delivered.insert(utterance).inserted { return nil }
+            return HostListenSession.finalEvent(result)
         }
     }
     private var finals = Finals()
+    private let isDictation: Bool
     private let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
@@ -162,6 +167,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
          onEvent: @escaping @MainActor @Sendable (Event) -> Void) {
         self.onEvent = onEvent
         self.voice = voice
+        isDictation = mode != .respond && voice == nil
         var options: [String: Any] = ["mode": Self.hostMode(mode, cleanUp: cleanUp, draft: draft), "language": "auto", "speed": speed]
         if let outputLanguage {
             options["output_language"] = outputLanguage
@@ -355,7 +361,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         case "final":
             let number = object["utterance"] as? Int
             if let number { spans[number] = nil }
-            if let event = finals.event(utterance: number, result: object["result"] as? [String: Any]) {
+            if let event = finals.event(utterance: isDictation ? number : nil, result: object["result"] as? [String: Any]) {
                 deliver(event)
             }
         case "error":

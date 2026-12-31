@@ -728,12 +728,11 @@ final class DictationController: ObservableObject {
     private func end() {
         inputMonitor.map(NSEvent.removeMonitor)
         inputMonitor = nil
-        if let inputs {
-            inputs.usage(false)
-        } else {
-            HostSupervisor.shared.sessionEnded()
-            translations.sessionDidEnd()
+        // A refusal (including an active Talk) or failed capture never acquired host usage.
+        if session != nil {
+            if let inputs { inputs.usage(false) } else { HostSupervisor.shared.sessionEnded() }
         }
+        if inputs == nil { translations.sessionDidEnd() }
         holding = false
         confirming = false
         draft = ""

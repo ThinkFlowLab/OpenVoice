@@ -963,6 +963,11 @@ with only that request, even if you could answer it yourself.";
     } else {
         system += " You have no tools that act on the computer: asked to set a reminder, open something, send a \
 message or run a shortcut, say you can't do that here, and never claim it is done.";
+        if request.spoken.is_some() {
+            // Many of the 4B's spoken refusals said only that it can't.
+            system += " When you can't do or look up what is asked, say so in a few words, then give one short, \
+practical way the user can do it themselves.";
+        }
     }
     let language = request.output_language.and_then(crate::translate::name);
     if let Some(name) = language {

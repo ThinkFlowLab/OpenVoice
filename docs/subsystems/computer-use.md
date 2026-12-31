@@ -33,7 +33,7 @@ The engine's keys go to the app's active window. So a form is read and typed int
 |---|---|
 | Steps per task (model turns) | 30 |
 | Time per task, checked before each action; a question may still wait its own time past it | 300 s |
-| Time per engine call | 20 s; reading a file and a mail draft 40 s; a new document 50 s; a shortcut and a zip file 70 s. An action that runs out of its time in the worker may have been done: the task ends and says so |
+| Time per engine call | 20 s; quitting and hiding an app, copying a text and listing shortcuts 30 s; reading a file and a mail draft 40 s; a new document 50 s; a shortcut and a zip file 70 s. An action that runs out of its time in the worker may have been done: the task ends and says so |
 | Steps in a plan, and plans per task | 12, and 3 |
 | Actions per model reply | 6 |
 | Screen text sent to the model per step | 6,000 characters |

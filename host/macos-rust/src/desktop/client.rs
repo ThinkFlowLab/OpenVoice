@@ -61,7 +61,8 @@ fn longer(op: &str) -> Duration {
         "run_shortcut" | "zip_files" => 50,
         "new_document" => 30, // and 10 s to bring TextEdit forward
         "mail_draft" | "read_file" => 20,
-        "list_shortcuts" => 10,
+        // A quit waits while the app asks "Save changes?".
+        "list_shortcuts" | "quit_app" | "hide_app" | "copy_text" => 10,
         _ => 0,
     })
 }
@@ -394,16 +395,29 @@ done
             let limits = line.split("timeout=").skip(1);
             let limits = limits.filter_map(|s| s.split([',', ')']).next()?.parse::<u64>().ok());
             seen.extend(limits.map(|s| (def, s)));
+            // A tool run without a limit of its own has the default.
+            if line.contains(" _tool(") && !line.contains("timeout=") {
+                seen.push((def, 0));
+            }
+        }
+        let default = seen.iter().find(|(def, _)| *def == "tool").unwrap().1;
+        seen.retain(|(def, _)| *def != "tool");
+        for (_, limit) in seen.iter_mut().filter(|(_, limit)| *limit == 0) {
+            *limit = default;
         }
         let most = |op: &str| 20 + longer(op).as_secs();
         for (def, limit) in &seen {
-            let op = match *def {
-                "shortcuts" => "run_shortcut",
-                // The default of every tool the worker runs.
-                "tool" => "read_file",
-                other => other,
+            let ops: &[&str] = match *def {
+                "shortcuts" => &["run_shortcut"],
+                "app_do" => &["quit_app", "hide_app"],
+                other => &[other],
             };
-            assert!(most(op) > *limit, "{def}: {limit} s");
+            for op in ops {
+                assert!(most(op) > *limit, "{op}: {limit} s");
+            }
+        }
+        for def in ["read_file", "app_do", "copy_text"] {
+            assert!(seen.contains(&(def, default)), "{def} takes the default");
         }
         assert!(seen.contains(&("shortcuts", 60)) && seen.contains(&("zip_files", 60)));
         assert!(seen.contains(&("list_shortcuts", 20)));

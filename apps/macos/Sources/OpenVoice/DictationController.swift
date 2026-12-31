@@ -13,6 +13,34 @@ enum DictationStatus: Equatable {
     case error(String)
 }
 
+@MainActor
+protocol DictationOverlay: AnyObject {
+    var canStop: Bool { get set }
+    var mode: DictationMode? { get set }
+    var onStop: (@MainActor () -> Void)? { get set }
+    var isFlashing: Bool { get }
+    func show(_ content: OverlayContent)
+    func hide()
+    func flash(_ content: OverlayContent, for seconds: Double, then next: @escaping @MainActor () -> OverlayContent?)
+}
+
+extension OverlayWindowController: DictationOverlay {}
+
+@MainActor
+protocol DictationSession: AnyObject {
+    func startCapture() throws -> @MainActor () -> Void
+    func stop()
+    func cancel()
+}
+
+extension HostListenSession: DictationSession {
+    @MainActor func startCapture() throws -> @MainActor () -> Void {
+        let streamer = PCMStreamer()
+        try streamer.start { [self] chunk in sendAudio(chunk) }
+        return { streamer.stop() }
+    }
+}
+
 /// Hands-free dictation: tap a mode's hotkey to start listening, speak as
 /// many sentences as you like (the host finds where each one ends, and its
 /// transcript or translation is pasted at the cursor; Agent's answer goes
@@ -65,9 +93,31 @@ final class DictationController: ObservableObject {
     private var pastedInto: InsertTarget?
     private var inputSincePaste = false
     private var inputMonitor: Any?
-    private let overlay = OverlayWindowController.shared
-    private let chat = AgentChat.shared
-    private let translations = TranslateLog.shared
+    private let overlay: any DictationOverlay
+    private var chat: AgentChat { .shared }
+    private var translations: TranslateLog { .shared }
+    private var history: History { inputs?.history ?? .shared }
+    private var settings: AppSettings { inputs?.settings ?? .shared }
+
+    /// Isolate system work at the edges of a non-Agent dictation.
+    typealias Receive = @MainActor @Sendable (HostListenSession.Event) -> Void
+    @MainActor struct Inputs {
+        let settings: AppSettings
+        let history: History
+        let overlay: any DictationOverlay
+        let open: (@escaping Receive) -> any DictationSession
+        let talkIsLive: () -> Bool
+        let usage: (Bool) -> Void
+        let paste: (String, Int, String) -> Bool
+        let copy: (String) -> Void
+    }
+    private let inputs: Inputs?
+
+    init(inputs: Inputs) {
+        self.inputs = inputs
+        overlay = inputs.overlay
+    }
+
     /// The language this Translate session translates into.
     private var targetLanguage = ""
     /// Insert after I confirm: this session collects `draft` instead of
@@ -81,13 +131,14 @@ final class DictationController: ObservableObject {
     private var holding = false
     private var hotkeys: [HotkeyMonitor] = []
     private var escape: EscapeKeyMonitor?
-    private var session: HostListenSession?
+    private var session: (any DictationSession)?
+    private var agentSession: HostListenSession? { session as? HostListenSession }
     /// Changes whenever a session starts or ends, so that events an ended
     /// session had already queued can't act on the next one.
     private var sessionID = 0
     /// This session and the app it writes to, for History.
     private var historySource: HistorySource?
-    private var streamer: PCMStreamer?
+    private var stopCapture: (@MainActor () -> Void)?
     /// Agent with text selected: the selection. Its answer can replace it
     /// (Replace in the Agent window), and the session ends.
     private var editTarget: SelectionTarget?
@@ -100,16 +151,18 @@ final class DictationController: ObservableObject {
     private var inputMonitoringChange: AnyCancellable?
 
     init() {
+        inputs = nil
+        overlay = OverlayWindowController.shared
         chat.onConfirm = { [weak self] id, approve, done in
-            guard let session = self?.session else { return done(.failed) }
+            guard let session = self?.agentSession else { return done(.failed) }
             session.confirm(id: id, approve: approve, done: done)
         }
         chat.onChoose = { [weak self] id, choice, done in
-            guard let session = self?.session else { return done(.failed) }
+            guard let session = self?.agentSession else { return done(.failed) }
             session.choose(id: id, choice: choice, done: done)
         }
         chat.onStopTask = { [weak self] done in
-            guard let session = self?.session else { return done(.failed) }
+            guard let session = self?.agentSession else { return done(.failed) }
             session.stopTask(done: done)
         }
         chat.onEndSession = { [weak self] in
@@ -127,7 +180,7 @@ final class DictationController: ObservableObject {
         chat.onMicrophone = { [weak self] in self?.toggle(.respond) }
         chat.onClear = { [weak self] in
             guard let self, self.mode == .respond else { return }
-            self.session?.reset()
+            self.agentSession?.reset()
         }
         // A new hotkey takes effect at once, without a relaunch.
         let settings = AppSettings.shared
@@ -206,10 +259,10 @@ final class DictationController: ObservableObject {
     }
 
     /// Hold to talk: listens while the key is held, as one utterance.
-    private func hold(_ mode: DictationMode, _ hold: HotkeyMonitor.Hold) {
+    func hold(_ mode: DictationMode, _ hold: HotkeyMonitor.Hold) {
         switch hold {
         case .start:
-            guard AppSettings.shared.holdToTalk, pending == nil, status == .idle || isError else { return }
+            guard settings.holdToTalk, pending == nil, status == .idle || isError else { return }
             start(mode, pushToTalk: true)
         case .end:
             if holding, mode == self.mode, status == .listening { stop() }
@@ -228,8 +281,14 @@ final class DictationController: ObservableObject {
 
     private func start(_ mode: DictationMode, pushToTalk: Bool = false) {
         // Both would hear the same words.
-        guard !TalkChat.shared.isLive else {
+        guard !(inputs?.talkIsLive() ?? TalkChat.shared.isLive) else {
             refuse(tr("End the talk with Agent first.", "请先结束与 Agent 的对话。"))
+            return
+        }
+        if let inputs {
+            precondition(mode == .transcribe || mode == .summarize)
+            historySource = HistorySource(session: UUID(), app: nil, appID: nil)
+            begin(mode, pushToTalk: pushToTalk, open: inputs.open)
             return
         }
         // Audio goes only to an OpenVoice host, never to another program on its port.
@@ -269,6 +328,27 @@ final class DictationController: ObservableObject {
             context["selected_text"] = target.text
             editTarget = target
         }
+        begin(mode, pushToTalk: pushToTalk) { receive in
+            HostListenSession(
+                  hostBaseURL: AppSettings.hostURL, mode: mode,
+                  outputLanguage: mode == .translate ? settings.targetLanguage : nil,
+                  endSilenceMs: Self.endSilenceMs(for: mode, setting: settings.endSilenceMs),
+                  dictionary: Vocabulary.shared.terms,
+                  replacements: Vocabulary.shared.replacements, speed: speed.rawValue,
+                  cleanUp: settings.cleanUp,
+                  history: mode == .respond ? self.chat.history : [],
+                  context: context,
+                  form: mode == .summarize ? settings.summaryForm.rawValue : nil,
+                  pushToTalk: pushToTalk, draft: self.drafting,
+                  computer: mode == .respond ? settings.computerUse.sent(
+                      hostOffers: HostStatus.shared.offersComputerUse,
+                      modelReady: HostSupervisor.shared.computerUseWait == nil) : nil,
+                  onEvent: receive)
+        }
+    }
+
+    private func begin(_ mode: DictationMode, pushToTalk: Bool,
+                       open: (@escaping Receive) -> any DictationSession) {
         sessionID += 1
         joiner = SentenceJoiner()
         let id = sessionID
@@ -276,38 +356,24 @@ final class DictationController: ObservableObject {
         // An edit of selected text stays one spoken request: a reviewed,
         // typed question can't carry the selection.
         drafting = mode == .respond && settings.agentDraft && editTarget == nil
-        let session = HostListenSession(hostBaseURL: AppSettings.hostURL, mode: mode,
-                                        outputLanguage: mode == .translate ? settings.targetLanguage : nil,
-                                        endSilenceMs: Self.endSilenceMs(for: mode, setting: settings.endSilenceMs),
-                                        dictionary: Vocabulary.shared.terms,
-                                        replacements: Vocabulary.shared.replacements, speed: speed.rawValue,
-                                        cleanUp: settings.cleanUp,
-                                        history: mode == .respond ? chat.history : [],
-                                        context: context,
-                                        form: mode == .summarize ? settings.summaryForm.rawValue : nil,
-                                        pushToTalk: pushToTalk, draft: drafting,
-                                        computer: mode == .respond ? settings.computerUse.sent(
-                                            hostOffers: HostStatus.shared.offersComputerUse,
-                                            modelReady: HostSupervisor.shared.computerUseWait == nil) : nil) { [weak self] event in
+        let session = open { [weak self] event in
             guard let self, self.sessionID == id else { return }
             self.handle(event)
         }
-        let streamer = PCMStreamer()
         do {
-            try streamer.start { [session] chunk in session.sendAudio(chunk) }
+            stopCapture = try session.startCapture()
         } catch {
             session.cancel()
             fail(error.localizedDescription)
             return
         }
         self.session = session
-        self.streamer = streamer
         status = .listening
-        HostSupervisor.shared.sessionStarted()
+        if let inputs { inputs.usage(true) } else { HostSupervisor.shared.sessionStarted() }
         holding = pushToTalk
         confirming = (mode == .transcribe || mode == .translate) && settings.insertMode == .afterConfirm
         draft = ""
-        target = confirming ? InsertTarget.current() : nil
+        target = confirming && inputs == nil ? InsertTarget.current() : nil
         if mode == .respond {
             chat.sessionDidStart()
         } else {
@@ -334,9 +400,9 @@ final class DictationController: ObservableObject {
 
     private func stop() {
         guard status == .listening else { return }
-        chat.stopTask()  // the task first, then the session
-        streamer?.stop()
-        streamer = nil
+        if inputs == nil { chat.stopTask() }  // the task first, then the session
+        stopCapture?()
+        stopCapture = nil
         status = .finishing
         if mode != .respond { overlay.show(.finishing) }
         session?.stop()
@@ -421,7 +487,7 @@ final class DictationController: ObservableObject {
             let shown = answer.isEmpty ? tr("(No answer.)", "（没有回答。）") : answer
             chat.add(question: question, answer: shown, failed: answer.isEmpty, notes: notes,
                      replaceable: editTarget != nil)
-            History.shared.add(question, mode: .respond, answer: shown, source: historySource)
+            history.add(question, mode: .respond, answer: shown, source: historySource)
             // An edit is one request, then the session ends. The answer may
             // not be a rewrite ("explain this"), so it replaces the selection
             // only when the user clicks Replace.
@@ -439,9 +505,13 @@ final class DictationController: ObservableObject {
             // Not pasted as a summary, but not lost either: a summary can follow minutes of speech.
             let heard = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !heard.isEmpty else { clearLiveText(); break }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(heard, forType: .string)
-            History.shared.add(heard, mode: .summarize, source: historySource)
+            if let inputs {
+                inputs.copy(heard)
+            } else {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(heard, forType: .string)
+            }
+            history.add(heard, mode: .summarize, source: historySource)
             overlay.flash(.error(tr("Couldn't summarize, so what you said was copied: ", "摘要失败，已复制你说的内容：") + heard),
                           for: 4) { [weak self] in self?.sessionCard }
         case .transcript(let text, let raw, _):
@@ -450,24 +520,25 @@ final class DictationController: ObservableObject {
             if confirming {
                 draft += joiner.next(text)
                 let heard = mode == .translate ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
-                History.shared.add(heard, mode: mode, translation: mode == .translate ? text : nil,
+                history.add(heard, mode: mode, translation: mode == .translate ? text : nil,
                                    raw: raw, source: historySource)
                 if mode == .translate { translations.add(source: heard, translation: text, language: targetLanguage) }
                 if !overlay.isFlashing, let card = sessionCard { overlay.show(card) }
                 break
             }
             let joined = mode == .transcribe || mode == .translate
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let front = inputs == nil ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
             let cursor = Self.cursor(pastedApp: pastedInto?.pid, frontApp: front, pastedField: pastedInto?.element,
                                      focusedField: front.flatMap(TextInjector.focusedElement(of:)), inputSincePaste: inputSincePaste)
             let piece = joined ? Self.nextPiece(text, joiner: &joiner, cursor: cursor) : (delete: 0, text: text)
             // With nowhere to paste, the sentence as said is copied, not the piece joined to the one before.
-            let pasted = injector.paste(piece.text, deleting: piece.delete, fallback: text)
+            let pasted = inputs?.paste(piece.text, piece.delete, text)
+                ?? injector.paste(piece.text, deleting: piece.delete, fallback: text)
             // In Translate and Summary, what was heard goes first and what was pasted under it.
             let rewritten = mode == .translate || mode == .summarize
             let heard = rewritten ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
             let translation = rewritten ? text : nil
-            History.shared.add(heard, mode: mode, translation: mode == .translate ? text : nil,
+            history.add(heard, mode: mode, translation: mode == .translate ? text : nil,
                                summary: mode == .summarize ? text : nil, raw: raw, source: historySource)
             if mode == .translate { translations.add(source: heard, translation: text, language: targetLanguage) }
             guard pasted else {
@@ -475,7 +546,7 @@ final class DictationController: ObservableObject {
                 overlay.flash(.error(copiedInstead(text)), for: 4) { [weak self] in self?.sessionCard }
                 break
             }
-            if joined {
+            if joined && inputs == nil {
                 pastedInto = InsertTarget.current()
                 inputSincePaste = false
                 watchInput()
@@ -657,8 +728,12 @@ final class DictationController: ObservableObject {
     private func end() {
         inputMonitor.map(NSEvent.removeMonitor)
         inputMonitor = nil
-        HostSupervisor.shared.sessionEnded()
-        translations.sessionDidEnd()
+        if let inputs {
+            inputs.usage(false)
+        } else {
+            HostSupervisor.shared.sessionEnded()
+            translations.sessionDidEnd()
+        }
         holding = false
         confirming = false
         draft = ""
@@ -666,13 +741,13 @@ final class DictationController: ObservableObject {
         timer = nil
         summaryTimer?.cancel()
         summaryTimer = nil
-        streamer?.stop()
-        streamer = nil
+        stopCapture?()
+        stopCapture = nil
         session?.cancel()
         session = nil
         sessionID += 1
         taskRunning = false
-        Task { await HostStatus.shared.refresh() }
+        if inputs == nil { Task { await HostStatus.shared.refresh() } }
     }
 
     /// What happened, for the silence timer.

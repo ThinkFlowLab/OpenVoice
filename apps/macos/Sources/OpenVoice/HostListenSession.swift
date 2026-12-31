@@ -103,6 +103,13 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// Each ended sentence's span (`start_ms`, `end_ms`), until its final or
     /// error. Only touched on `queue`.
     private var spans: [Int: (start: Int, end: Int)] = [:]
+    /// Serial receive queue, one result stream per connection.
+    struct Finals {
+        mutating func event(utterance: Int?, result: [String: Any]?) -> Event? {
+            HostListenSession.finalEvent(result)
+        }
+    }
+    private var finals = Finals()
     private let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
@@ -346,8 +353,11 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         case "transcript" where object["answer"] != nil:
             deliver(.confirmAnswered)
         case "final":
-            if let n = object["utterance"] as? Int { spans[n] = nil }
-            deliver(Self.finalEvent(object["result"] as? [String: Any]))
+            let number = object["utterance"] as? Int
+            if let number { spans[number] = nil }
+            if let event = finals.event(utterance: number, result: object["result"] as? [String: Any]) {
+                deliver(event)
+            }
         case "error":
             let error = object["error"] as? [String: Any]
             let message = error?["message"] as? String ?? "The host reported an error."

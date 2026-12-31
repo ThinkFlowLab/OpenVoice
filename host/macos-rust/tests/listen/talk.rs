@@ -178,6 +178,13 @@ fn an_answer_is_spoken_clause_by_clause_and_remembered_as_heard() {
             .unwrap()
             .contains("Your answer is spoken aloud")
     );
+    // A refusal comes with something the user can do.
+    assert!(
+        asked[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("practical way the user can do it themselves")
+    );
     assert_eq!(asked[1]["content"], "What is the capital of France?");
     // The first sentence goes to the voice while the rest is written.
     t.speaks("The capital of France is Paris.", 500);

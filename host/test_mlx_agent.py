@@ -10,7 +10,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from host.workers.mlx_agent import AHEAD, CUT, HEAR, JOBS, SPEAK, WRITE, Busy, Ears, Gpu, Kept, ToolCalls, create_app, readable, voice
+from host.workers.mlx_agent import AHEAD, CUT, HEAR, JOBS, SPEAK, WRITE, Busy, Ears, Gpu, Kept, ToolCalls, create_app, likeliest, readable, voice
 
 NAMES = ["ears", "text", "voice"]
 
@@ -136,6 +136,8 @@ def client():
         said = req.messages[-1]["content"]
         if said == "too long":
             raise ValueError("The conversation is longer than 4096 tokens.")
+        if req.logprobs:
+            req._top = [dict(token="Hi", logprob=-0.1), dict(token="Bye", logprob=-3.0)][:req.top_logprobs]
         yield from words('Let me look. <tool_call>\n{"name": "web", "arguments": {"q": "tea"}}\n</tool_call>' if req.tools else "Hi there.",
                          "length" if said == "cut" else "stop")
 
@@ -162,6 +164,20 @@ def test_chat_answers_whole_and_streamed(client):
     assert lines[-1] == "[DONE]" and "".join(c["delta"].get("content", "") for c in chunks) == "Hi there."
     assert [c["finish_reason"] for c in chunks if c["finish_reason"]] == ["stop"]
     assert ask(client, "too long", stream=True).status_code == 400
+
+
+def test_how_sure_the_first_word_is_comes_only_when_asked_for(client):
+    choice = ask(client, logprobs=True, top_logprobs=2).json()["choices"][0]
+    first = choice["logprobs"]["content"][0]
+    assert first["token"] == "Hi" and [t["token"] for t in first["top_logprobs"]] == ["Hi", "Bye"]
+    assert "logprobs" not in ask(client).json()["choices"][0]
+    assert ask(client, logprobs=True, top_logprobs=21).status_code == 422
+
+
+def test_the_likeliest_tokens_come_first():
+    tok = SimpleNamespace(decode=lambda ids: "abcd"[ids[0]])
+    got = likeliest(np.log(np.array([0.1, 0.6, 0.05, 0.25])), 2, tok, np.argsort)
+    assert [t["token"] for t in got] == ["b", "d"] and got[0]["logprob"] == pytest.approx(np.log(0.6))
 
 
 def test_a_tool_call_is_not_shown_as_text(client):

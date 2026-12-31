@@ -1,6 +1,10 @@
 // Talking with the Agent: `talk: true` on a listen session in respond mode
 // (Labs). The answers are spoken, and the user can talk over them.
-use super::{respond::Agent, respond::streamed, silero::signal, *};
+use super::{
+    respond::{Agent, is_for_us, leans, streamed},
+    silero::signal,
+    *,
+};
 
 struct Talk {
     agent: Agent,
@@ -18,6 +22,7 @@ impl Talk {
                 cmd.env("OPENVOICE_LABS", "1");
             }
         });
+        agent.talks.set(true);
         Self { agent, tts }
     }
 
@@ -42,6 +47,14 @@ impl Talk {
         );
     }
 
+    /// The text model is asked whether `heard` was said to the assistant,
+    /// and answers `word`: the question it got.
+    fn is_for_us(&self, heard: &str, word: &str) -> String {
+        let question = is_for_us(&self.agent.llm, word);
+        assert!(question.contains(&format!("\"{heard}\"")), "{question}");
+        question
+    }
+
     /// The text model is asked, and writes `pieces`: the messages it got.
     fn writes(&self, pieces: &[&str]) -> Value {
         let (chat, payload) = self.agent.chat();
@@ -58,14 +71,7 @@ impl Talk {
             json!({"model":"Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice","input":text,
                    "response_format":"pcm","stream":true})
         );
-        let pcm = 4096i16.to_le_bytes().repeat(24 * ms);
-        write!(
-            stream,
-            "HTTP/1.1 200 Stub\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            pcm.len()
-        )
-        .unwrap();
-        stream.write_all(&pcm).unwrap();
+        voiced(&mut stream, ms);
     }
 
     /// The same, in network pieces of 4096 bytes.
@@ -80,6 +86,18 @@ impl Talk {
         }
         stream.write_all(b"0\r\n\r\n").unwrap();
     }
+}
+
+/// `ms` of voice.
+fn voiced(stream: &mut TcpStream, ms: usize) {
+    let pcm = 4096i16.to_le_bytes().repeat(24 * ms);
+    write!(
+        stream,
+        "HTTP/1.1 200 Stub\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        pcm.len()
+    )
+    .unwrap();
+    stream.write_all(&pcm).unwrap();
 }
 
 fn talk() -> Value {
@@ -221,6 +239,7 @@ fn an_answer_is_spoken_clause_by_clause_and_remembered_as_heard() {
     assert_eq!(event(&mut ws, "speech_start")["utterance"], 2);
     assert_eq!(event(&mut ws, "speech_end")["utterance"], 2);
     t.hears("And of Spain?");
+    t.is_for_us("And of Spain?", "reply");
     let asked = t.writes(&["Madrid."]);
     assert_eq!(
         asked.as_array().unwrap()[1..],
@@ -260,6 +279,7 @@ fn a_yeah_over_the_voice_lets_it_go_on_and_other_words_stop_it() {
     speech(&mut ws);
     event(&mut ws, "voice_pause");
     t.hears("No, tell me about Spain.");
+    t.is_for_us("No, tell me about Spain.", "reply");
     assert_eq!(event(&mut ws, "voice_stop"), json!({"type":"voice_stop"}));
     assert_eq!(
         event(&mut ws, "interrupted"),
@@ -299,6 +319,7 @@ fn what_was_heard_does_not_depend_on_the_network_pieces_of_the_voice() {
     speech(&mut ws);
     event(&mut ws, "voice_pause");
     t.hears("No, tell me about Spain.");
+    t.is_for_us("No, tell me about Spain.", "reply");
     event(&mut ws, "voice_stop");
     event(&mut ws, "interrupted");
     t.hears("No, tell me about Spain.");
@@ -326,8 +347,291 @@ fn an_interruption_ends_the_pause_when_all_of_the_voice_was_played() {
     ws.send(Message::text(r#"{"type":"played","ms":300}"#))
         .unwrap();
     t.hears("No, tell me about Spain.");
+    t.is_for_us("No, tell me about Spain.", "reply");
     assert_eq!(event(&mut ws, "voice_stop"), json!({"type":"voice_stop"}));
     event(&mut ws, "interrupted");
+}
+
+fn mic(ws: &mut Socket, pcm: &[u8]) {
+    for part in pcm.chunks(3200) {
+        ws.send(Message::binary(part.to_vec())).unwrap();
+    }
+}
+
+/// Something like speech without a pause: a voice whose pitch and vowel
+/// move. The detector stops hearing `signal` as speech after 0.5 s.
+fn babble(chunks: usize) -> Vec<u8> {
+    use std::f64::consts::TAU;
+    let mut phase = 0.0;
+    let mut pcm = Vec::new();
+    for i in 0..chunks * 512 {
+        let s = i as f64 / 16000.0;
+        let open = (s * 4.0 * TAU).sin() * 0.5 + 0.5;
+        let pitch = 130.0 + 50.0 * (s * 9.0).sin();
+        phase += pitch / 16000.0;
+        let harmonic = |h: f64| {
+            let off = h * pitch - 500.0 - 400.0 * open;
+            (phase * h * TAU).sin() * (-off * off / 180_000.0).exp()
+        };
+        let voice: f64 = (1..20).map(|h| harmonic(f64::from(h))).sum();
+        let sample = voice * 5000.0 * (0.25 + 0.75 * open);
+        pcm.extend((sample as i16).to_le_bytes());
+    }
+    pcm
+}
+
+// Three seconds of talk to someone else, without a pause, and then the
+// request: the voice goes on meanwhile, and all of it is heard.
+#[test]
+fn a_request_late_in_long_speech_is_heard() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    speech(&mut ws);
+    t.hears("What is the capital of France?");
+    t.writes(&["The capital of France is Paris."]);
+    t.speaks("The capital of France is Paris.", 6000);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 6000);
+    ws.send(Message::text(r#"{"type":"played","ms":1500}"#))
+        .unwrap();
+    let long = "So my sister is coming over on Friday";
+    let all = "So my sister is coming over on Friday, can you find a recipe for six?";
+    let speech = babble(150);
+    mic(&mut ws, &speech[..100 * 1024]);
+    event(&mut ws, "voice_pause");
+    let ignored = || {
+        t.hears(long);
+        t.is_for_us(long, "ignore");
+        t.is_for_us(long, "ignore");
+    };
+    ignored();
+    sleep(Duration::from_millis(100));
+    mic(&mut ws, &speech[100 * 1024..110 * 1024]);
+    ignored();
+    assert_eq!(event(&mut ws, "voice_resume")["heard"], long);
+    mic(&mut ws, &speech[110 * 1024..]);
+    quiet(&mut ws);
+    t.hears(all);
+    t.is_for_us(all, "reply");
+    event(&mut ws, "voice_stop");
+    event(&mut ws, "interrupted");
+    event(&mut ws, "speech_end");
+    t.hears(all);
+    let asked = t.writes(&["A stew."]);
+    assert_eq!(asked.as_array().unwrap().last().unwrap()["content"], all);
+    stop(&mut ws);
+    sent(&mut ws, |seen| has(seen, "done"));
+}
+
+// Until it is let go, what was not for us is the first part of what comes.
+#[test]
+fn who_goes_on_at_once_is_heard_whole() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    speech(&mut ws);
+    let first = event(&mut ws, "speech_start");
+    event(&mut ws, "speech_end");
+    t.hears("I ordered something last week.");
+    t.agent.talks.take();
+    t.is_for_us("I ordered something last week.", "ignore");
+    sleep(Duration::from_millis(100));
+    speech(&mut ws);
+    // The same turn: nothing was dropped.
+    assert_eq!(event(&mut ws, "speech_start"), first);
+    event(&mut ws, "speech_end");
+    t.hears("I ordered something last week. Where is it?");
+    t.is_for_us("I ordered something last week. Where is it?", "reply");
+    t.writes(&["I can't look that up."]);
+    stop(&mut ws);
+    sent(&mut ws, |seen| has(seen, "done"));
+}
+
+// A text server that does not know `logprobs` answers by the word alone.
+#[test]
+fn a_server_that_refuses_logprobs_is_asked_for_the_word() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    speech(&mut ws);
+    t.hears("And that was the news at six.");
+    t.agent.talks.take();
+    let (chat, body) = request(&t.agent.llm, "/v1/chat/completions", 1 << 20);
+    let asked: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(asked["logprobs"], true);
+    reply(chat, 400, r#"{"error":"unknown field logprobs"}"#);
+    let (chat, body) = request(&t.agent.llm, "/v1/chat/completions", 1 << 20);
+    let asked: Value = serde_json::from_slice(&body).unwrap();
+    assert!(asked.get("logprobs").is_none(), "{asked}");
+    reply(
+        chat,
+        200,
+        r#"{"choices":[{"message":{"content":"ignore"}}]}"#,
+    );
+    sent(&mut ws, |seen| has(seen, "speech_dropped"));
+    stop(&mut ws);
+    done(&mut ws);
+}
+
+// "Skip this song" has nothing to do with the talk, and is still an order.
+#[test]
+fn an_order_is_not_ignored_for_being_off_the_topic() {
+    let t = Talk::launch(false, true);
+    let top = |reply: f64, ignore: f64| json!([{"token":"reply","logprob":reply},{"token":"ignore","logprob":ignore}]);
+    // The first words: a slight no is a yes.
+    let mut ws = t.open();
+    speech(&mut ws);
+    t.hears("Mute the TV.");
+    t.agent.talks.take();
+    leans(&t.agent.llm, "ignore", top(-3.05, -0.05));
+    t.writes(&["I can't mute it."]);
+    t.speaks("I can't mute it.", 300);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 300);
+    ws.send(Message::text(r#"{"type":"played","ms":300}"#))
+        .unwrap();
+    // In the talk it seems to be for someone else; by itself it surely is
+    // an order.
+    speech(&mut ws);
+    t.hears("Skip this song.");
+    leans(&t.agent.llm, "ignore", top(-16.0, 0.0));
+    leans(&t.agent.llm, "reply", top(0.0, -12.0));
+    t.writes(&["I can't skip it."]);
+    t.speaks("I can't skip it.", 300);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 300);
+    ws.send(Message::text(r#"{"type":"played","ms":600}"#))
+        .unwrap();
+    // Not so sure: it stays ignored.
+    speech(&mut ws);
+    t.hears("Open this jar for me.");
+    leans(&t.agent.llm, "ignore", top(-16.0, 0.0));
+    leans(&t.agent.llm, "reply", top(-0.1, -5.0));
+    sent(&mut ws, |seen| has(seen, "speech_dropped"));
+    stop(&mut ws);
+    done(&mut ws);
+}
+
+// The TV is on when the talk is opened: its words are no first request.
+#[test]
+fn the_first_words_may_be_for_someone_else_too() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    speech(&mut ws);
+    event(&mut ws, "speech_start");
+    event(&mut ws, "speech_end");
+    t.hears("And that was the news at six.");
+    t.agent.talks.take();
+    let question = t.is_for_us("And that was the news at six.", "ignore");
+    assert!(
+        question.contains("Nothing was said to it yet"),
+        "{question}"
+    );
+    assert_eq!(
+        event(&mut ws, "speech_dropped"),
+        json!({"type":"speech_dropped","utterance":1})
+    );
+    stop(&mut ws);
+    done(&mut ws);
+}
+
+// Two sentences with a short pause: the first is not let go by itself, also
+// when it sounds like our own voice. "My hands are full" could be for us.
+#[test]
+fn a_remark_of_two_sentences_is_judged_whole() {
+    for (first, asked) in [
+        ("Can you grab the door?", true),
+        ("The capital is nice.", false),
+    ] {
+        let t = Talk::launch(false, true);
+        let mut ws = t.open();
+        speech(&mut ws);
+        t.hears("What is the capital of France?");
+        t.writes(&["The capital of France is Paris."]);
+        t.speaks("The capital of France is Paris.", 3000);
+        sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 3000);
+        ws.send(Message::text(r#"{"type":"played","ms":1500}"#))
+            .unwrap();
+        speech(&mut ws);
+        event(&mut ws, "voice_pause");
+        t.hears(first);
+        if asked {
+            t.is_for_us(first, "ignore");
+            t.is_for_us(first, "ignore");
+        }
+        sleep(Duration::from_millis(100));
+        speech(&mut ws);
+        sleep(Duration::from_millis(900));
+        quiet(&mut ws); // the microphone goes on
+        let both = format!("{first} My hands are full.");
+        t.hears(&both);
+        t.is_for_us(&both, "ignore");
+        t.is_for_us(&both, "ignore");
+        assert_eq!(
+            event(&mut ws, "voice_resume"),
+            json!({"type":"voice_resume","heard":both})
+        );
+        stop(&mut ws);
+        done(&mut ws);
+    }
+}
+
+// Someone in the room, on the phone or on TV: the voice goes on over them,
+// and what is said once it has ended gets no answer and is not remembered.
+#[test]
+fn what_is_said_to_someone_else_gets_no_answer() {
+    let t = Talk::launch(false, true);
+    let mut ws = t.open();
+    speech(&mut ws);
+    t.hears("What is the capital of France?");
+    t.writes(&["The capital of France is Paris."]);
+    t.speaks("The capital of France is Paris.", 3000);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 3000);
+    ws.send(Message::text(r#"{"type":"played","ms":1500}"#))
+        .unwrap();
+    speech(&mut ws);
+    event(&mut ws, "voice_pause");
+    t.hears("Put the kettle on, love.");
+    // It is shown the conversation as far as the user heard it.
+    let question = t.is_for_us("Put the kettle on, love.", "ignore");
+    // Asked once more, by itself, before it is ignored.
+    let alone = t.is_for_us("Put the kettle on, love.", "ignore");
+    assert!(!alone.contains("France"), "{alone}");
+    assert!(
+        question.contains("User: What is the capital of France?\nAssistant: The capital of\n"),
+        "{question}"
+    );
+    assert_eq!(
+        event(&mut ws, "voice_resume"),
+        json!({"type":"voice_resume","heard":"Put the kettle on, love."})
+    );
+    ws.send(Message::text(r#"{"type":"played","ms":3000}"#))
+        .unwrap();
+    speech(&mut ws);
+    assert_eq!(event(&mut ws, "speech_start")["utterance"], 2);
+    event(&mut ws, "speech_end");
+    t.hears("Two sugars, please.");
+    t.is_for_us("Two sugars, please.", "ignore");
+    t.is_for_us("Two sugars, please.", "ignore");
+    assert_eq!(
+        event(&mut ws, "speech_dropped"),
+        json!({"type":"speech_dropped","utterance":2})
+    );
+    // Anything but a no, here a failure, is taken for a request.
+    speech(&mut ws);
+    assert_eq!(event(&mut ws, "speech_start")["utterance"], 3);
+    event(&mut ws, "speech_end");
+    t.hears("And of Spain?");
+    let (chat, _) = request(&t.agent.llm, "/v1/chat/completions", 1 << 20);
+    reply(chat, 500, "{}");
+    let asked = t.writes(&["Madrid."]);
+    assert_eq!(
+        asked.as_array().unwrap()[1..],
+        [
+            json!({"role":"user","content":"What is the capital of France?"}),
+            json!({"role":"assistant","content":"The capital of France is Paris."}),
+            json!({"role":"user","content":"And of Spain?"})
+        ]
+    );
+    t.speaks("Madrid.", 200);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 200);
+    stop(&mut ws);
+    done(&mut ws);
 }
 
 #[test]
@@ -343,6 +647,7 @@ fn an_answer_that_came_too_early_is_taken_back() {
     speech(&mut ws);
     event(&mut ws, "voice_pause");
     t.hears("and of Spain?");
+    t.is_for_us("and of Spain?", "reply");
     event(&mut ws, "voice_stop");
     assert_eq!(
         event(&mut ws, "interrupted"),
@@ -391,6 +696,7 @@ fn nothing_is_done_for_half_a_request() {
     assert_eq!(event(&mut ws, "speech_start")["utterance"], 1);
     assert_eq!(event(&mut ws, "speech_end")["utterance"], 1);
     t.hears("Tell me the time and the date.");
+    t.is_for_us("Tell me the time and the date.", "reply");
     let (chat, payload) = t.agent.chat();
     assert_eq!(payload["messages"].as_array().unwrap().len(), 2);
     assert_eq!(t.agent.called(), "");
@@ -431,6 +737,7 @@ fn the_model_reads_along_while_the_user_speaks_and_does_nothing_yet() {
     event(&mut ws, "speech_start");
     t.hears("Tell me the time");
     assert_eq!(event(&mut ws, "partial")["text"], "Tell me the time");
+    t.agent.talks.take(); // whose words they are is asked once all are heard
     let (chat, early) = t.agent.chat();
     assert_eq!(early["messages"][1]["content"], "Tell me the time");
     reply(
@@ -440,6 +747,7 @@ fn the_model_reads_along_while_the_user_speaks_and_does_nothing_yet() {
     );
     quiet(&mut ws);
     t.hears("Tell me the time you like best.");
+    t.is_for_us("Tell me the time you like best.", "reply");
     let (chat, payload) = t.agent.chat();
     // The same conversation up to the last words, so those are what is left
     // to read; the half request and its call are no part of it.
@@ -498,6 +806,7 @@ fn a_text_model_that_is_slow_to_read_along_holds_nothing_up() {
     t.hears("Tell me");
     event(&mut ws, "partial");
     // It does not answer. The next words are shown all the same.
+    t.agent.talks.take(); // whose words they are is asked once all are heard
     let (mut chat, _) = t.agent.chat();
     goes_on(&mut ws, 1.0..1.6);
     t.hears("Tell me about");
@@ -509,6 +818,7 @@ fn a_text_model_that_is_slow_to_read_along_holds_nothing_up() {
     let hung_up = chat.read(&mut [0]);
     assert!(!matches!(hung_up, Err(e) if e.kind() == ErrorKind::WouldBlock));
     t.hears("Tell me about tea.");
+    t.is_for_us("Tell me about tea.", "reply");
     let asked = t.writes(&["It is a drink."]);
     assert_eq!(asked[1]["content"], "Tell me about tea.");
     stop(&mut ws);
@@ -518,7 +828,7 @@ fn a_text_model_that_is_slow_to_read_along_holds_nothing_up() {
 #[test]
 fn a_text_model_on_another_machine_gets_no_half_sentence() {
     use super::warm::listener;
-    let ((asr, asr_url), (llm, llm_url), (_tts, tts_url)) = (listener(), listener(), listener());
+    let ((asr, asr_url), (llm, llm_url), (tts, tts_url)) = (listener(), listener(), listener());
     let host = Host::configured(|command, _| {
         command
             .arg("--app")
@@ -555,15 +865,38 @@ fn a_text_model_on_another_machine_gets_no_half_sentence() {
     quiet(&mut ws);
     event(&mut ws, "speech_end");
     hears("My password is too short.");
+    assert!(is_for_us(&llm, "reply").contains("My password is too short."));
     let (models, _) = worker_request(&llm, "GET", "/v1/models", 0);
     reply(
         models,
         200,
         r#"{"data":[{"id":"fixture/llm","max_model_len":32768}]}"#,
     );
-    let (_chat, body) = request(&llm, "/v1/chat/completions", 1 << 20);
+    let (chat, body) = request(&llm, "/v1/chat/completions", 1 << 20);
     let asked: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(asked["messages"][1]["content"], "My password is too short.");
+    // Nor over the voice, where enough words are otherwise asked about.
+    reply(
+        chat,
+        200,
+        &streamed(&["Add a few words to it."], None, "stop"),
+    );
+    voiced(&mut request(&tts, "/v1/audio/speech", 1 << 16).0, 3000);
+    sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 3000);
+    ws.send(Message::text(r#"{"type":"played","ms":1500}"#))
+        .unwrap();
+    mic(&mut ws, &babble(40));
+    event(&mut ws, "voice_pause");
+    hears("Could you tell me how many");
+    sleep(Duration::from_millis(500));
+    assert!(llm.accept().is_err(), "it was sent half a sentence");
+    quiet(&mut ws);
+    hears("Could you tell me how many words"); // read as they went on
+    sleep(Duration::from_millis(100));
+    quiet(&mut ws);
+    hears("Could you tell me how many words are enough?");
+    assert!(is_for_us(&llm, "reply").contains("how many words are enough?"));
+    event(&mut ws, "voice_stop");
     stop(&mut ws);
     sent(&mut ws, |seen| has(seen, "done"));
 }
@@ -737,6 +1070,7 @@ fn a_spoken_no_declines_the_action_and_the_model_remembers_it_was_asked() {
     assert_eq!(event(&mut ws, "speech_start")["utterance"], 2);
     event(&mut ws, "speech_end");
     t.hears("What did I ask you?");
+    t.is_for_us("What did I ask you?", "reply");
     let asked = t.writes(&["To ring Sam."]);
     assert_eq!(
         asked.as_array().unwrap()[1..],
@@ -770,6 +1104,7 @@ fn anything_else_declines_the_action_and_is_a_new_request() {
     assert_eq!(end["utterance"], 2);
     assert!(end["start_ms"].as_u64() < end["end_ms"].as_u64());
     t.hears("What is the capital of France?");
+    t.is_for_us("What is the capital of France?", "reply");
     let asked = t.writes(&["Paris."]);
     assert_eq!(asked.as_array().unwrap().len(), 2);
     assert_eq!(asked[1]["content"], "What is the capital of France?");
@@ -786,6 +1121,7 @@ fn anything_else_declines_the_action_and_is_a_new_request() {
     speech(&mut ws);
     event(&mut ws, "voice_pause");
     t.hears("and of Spain?");
+    t.is_for_us("and of Spain?", "reply");
     event(&mut ws, "voice_stop");
     assert_eq!(
         event(&mut ws, "interrupted"),
@@ -846,6 +1182,8 @@ fn a_talk_primes_the_text_model_and_keeps_the_models_warm() {
         json!({"role":"user","content":"Hello"})
     );
     reply(chat, 200, &streamed(&["Hi."], None, "stop"));
+    // And what the first words will be asked about.
+    assert!(is_for_us(&llm, "reply").contains("\"Hello\""));
     // Five seconds on, with nobody speaking, both models get a tiny request.
     sleep(Duration::from_secs(4));
     warm_asr(&asr, "fixture/asr");
@@ -898,6 +1236,9 @@ fn notes_stay_on_the_device_after_an_answer_from_them_was_cut_off() {
     let seen = sent(&mut ws, |seen| has(seen, "final") && voice(seen) == 3000);
     let last = seen.iter().find(|e| e["type"] == "final").unwrap();
     assert_eq!(last["result"]["notes"], json!([notes.join("launch.md")]));
+    // Whether the first words were for us, and the answer.
+    let asked = bodies.lock().unwrap().remove(0);
+    assert!(asked.get("tools").is_none(), "{asked}");
     let first = bodies.lock().unwrap().remove(0);
     assert!(first.get("tools").is_none(), "{first}");
     // Half of it was played when the user asks something else, which
@@ -910,6 +1251,14 @@ fn notes_stay_on_the_device_after_an_answer_from_them_was_cut_off() {
     sent(&mut ws, |seen| has(seen, "speech_end"));
     hears("Wifi password please.");
     let started = Instant::now();
+    while bodies.lock().unwrap().is_empty() {
+        assert!(started.elapsed() < WAIT, "the text model was not asked");
+        sleep(Duration::from_millis(20));
+    }
+    // The first question, whether that was for us, is one of the text
+    // model's too: "Monday." is no answer to it, so it was.
+    let question = bodies.lock().unwrap().remove(0);
+    assert!(question.get("tools").is_none(), "{question}");
     while bodies.lock().unwrap().is_empty() {
         assert!(started.elapsed() < WAIT, "the text model was not asked");
         sleep(Duration::from_millis(20));
@@ -967,6 +1316,7 @@ fn a_text_model_on_another_machine_is_not_primed() {
     event(&mut ws, "speech_end");
     let (heard, _) = request(&asr, "/v1/audio/transcriptions", 1 << 22);
     reply(heard, 200, r#"{"text":"Hi there.","language":"en"}"#);
+    is_for_us(&llm, "reply");
     let (models, _) = worker_request(&llm, "GET", "/v1/models", 0);
     reply(
         models,
@@ -1103,6 +1453,7 @@ fn a_tool_that_ends_while_the_user_speaks_on_keeps_its_turn() {
     ws.send(Message::binary(vec![0; 20 * 1024])).unwrap();
     assert_eq!(event(&mut ws, "speech_end")["utterance"], 2);
     t.hears("And the date?");
+    t.is_for_us("And the date?", "reply");
     let asked = t.writes(&["The 24th."]);
     assert_eq!(
         asked.as_array().unwrap()[1..],
@@ -1178,6 +1529,7 @@ fn a_reset_is_not_undone_by_an_answer_under_way() {
     assert_eq!(event(&mut ws, "speech_start")["utterance"], 2);
     assert_eq!(event(&mut ws, "speech_end")["utterance"], 2);
     t.hears("What is my name?");
+    t.is_for_us("What is my name?", "reply");
     let asked = t.writes(&["I don't know it."]);
     assert_eq!(asked.as_array().unwrap().len(), 2);
     assert_eq!(asked[1]["content"], "What is my name?");
@@ -1247,6 +1599,8 @@ fn a_slow_warm_up_is_not_asked_again_while_it_runs() {
     );
     let (chat, _) = request(&llm, "/v1/chat/completions", 1 << 20);
     reply(chat, 200, &streamed(&["Hi."], None, "stop"));
+    // And what the first words will be asked about.
+    assert!(is_for_us(&llm, "reply").contains("\"Hello\""));
     // The first round, five seconds on. The speech server does not answer.
     sleep(Duration::from_secs(4));
     let (slow, _) = request(&asr, "/v1/audio/transcriptions", 99_999);

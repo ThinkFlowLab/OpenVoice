@@ -1258,6 +1258,24 @@ impl Worker {
             .await
     }
 
+    /// As `chat_once`, with how likely each first token was (`logprobs`)
+    /// when the server can say.
+    pub async fn chat_once_sure(&self, body: Value) -> Option<Value> {
+        let mut sure = body.clone();
+        (sure["logprobs"], sure["top_logprobs"]) = (true.into(), 20.into());
+        let request = self
+            .chat
+            .as_ref()?
+            .request(&self.client, Method::POST, "/v1/chat/completions")
+            .header("Content-Type", "application/json")
+            .body(sure.to_string());
+        let response = request.send().await.ok()?;
+        if matches!(response.status().as_u16(), 400 | 422) {
+            return self.chat_once(body).await; // it does not know them
+        }
+        read_json(response, REPLY).await.ok()
+    }
+
     pub async fn chat_stream(&self, body: String) -> Option<reqwest::Response> {
         let route = self.chat.as_ref()?;
         let response = route
@@ -1334,7 +1352,10 @@ async fn response_json(
     request: reqwest::RequestBuilder,
     limit: usize,
 ) -> Result<Value, &'static str> {
-    let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
+    read_json(request.send().await.map_err(|_| UNAVAILABLE)?, limit).await
+}
+
+async fn read_json(mut response: reqwest::Response, limit: usize) -> Result<Value, &'static str> {
     match response.status().as_u16() {
         200 => (),
         503 => return Err(UNAVAILABLE),

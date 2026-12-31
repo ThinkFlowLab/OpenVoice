@@ -9,15 +9,20 @@ struct VoiceQueue {
     private var piece = 0
     private var at = 0
     private var low = false
+    /// Samples since "pause".
+    private var waited = 0
     private var gain: Float = 1
     /// Samples played over the whole session, as the host counts them (see `drop`).
     private(set) var played = 0
     /// How many of them the host was told of.
     private var reported = 0
-    /// How far down "pause" turns the voice. Not to silence: most sounds over
-    /// it are a key, a cough or the room, and it comes back a moment later;
-    /// falling silent each time made it stutter.
+    /// How far down "pause" turns the voice at first. Not to silence: most
+    /// sounds over it are a key, a cough or the room, and it comes back a
+    /// moment later; falling silent each time made it stutter.
     static let quiet: Float = 0.12
+    /// Samples (0.3 s) after which the sound is someone talking: the voice
+    /// then falls silent and waits, and goes on from the same place.
+    static let patience = 7200
 
     var isEmpty: Bool { piece == pieces.count }
 
@@ -42,7 +47,10 @@ struct VoiceQueue {
     }
 
     mutating func pause() { low = true }
-    mutating func resume() { low = false }
+    mutating func resume() {
+        low = false
+        waited = 0
+    }
     /// Throws away what is still to be played. The host then goes on counting from the last report it had, so what
     /// was played since is forgotten here too: kept, it would count as part of the next answer, more with each interruption.
     mutating func drop() {
@@ -50,12 +58,14 @@ struct VoiceQueue {
         piece = 0
         at = 0
         played = reported
-        low = false
+        resume()
     }
 
     mutating func next() -> Float {
-        gain += ((low ? Self.quiet : 1) - gain) * 0.002  // about 20 ms down or up at 24 kHz, without a click
-        guard piece < pieces.count else { return 0 }
+        if low { waited += 1 }
+        let held = waited > Self.patience
+        gain += ((held ? 0 : low ? Self.quiet : 1) - gain) * 0.002  // about 20 ms down or up at 24 kHz, without a click
+        guard piece < pieces.count, !(held && gain < 0.005) else { return 0 }
         let sample = pieces[piece][at] * gain
         at += 1
         played += 1

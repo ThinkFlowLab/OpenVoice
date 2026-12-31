@@ -39,7 +39,7 @@ If the user goes on before then, the answer is thrown away unseen, and both part
 
 ## Talking over the voice
 
-- The voice is turned down as soon as speech is detected, about 0.1 s after it starts (`voice_pause`).
+- The voice is turned down as soon as speech is detected, about 0.1 s after it starts (`voice_pause`). If the sound lasts another 0.3 s, the macOS app holds the voice in silence; a cough only dips it, without a hole in the sentence.
 - After 0.5 s, or when the user stops, the words decide. "Yeah", "okay", no words at all, or the voice's own words caught by the microphone: it goes on where it paused (`voice_resume`). Anything else stops it (`voice_stop`, `interrupted`) and is the next request.
 - While the user keeps talking, the words are read again every 0.3 s; after 3 s of nothing but such sounds, the voice goes on.
 - The conversation keeps an interrupted answer only as far as it was heard. The client reports what it played (`played`), so the model is never told it said something the user did not hear.

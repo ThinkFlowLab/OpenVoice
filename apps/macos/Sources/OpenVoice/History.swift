@@ -62,18 +62,21 @@ final class History: ObservableObject {
     @Published private(set) var entries: [HistoryEntry] = []
     /// The size of history.json, for the line under the list.
     @Published private(set) var fileSize = 0
+    private let settings: AppSettings
     private let fileURL: URL
     /// Where an unreadable history.json is set aside.
     private let asideURL: URL
 
     /// `directory`: where history.json is kept; tests use a folder of their own.
-    init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("OpenVoice", isDirectory: true)) {
+    init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("OpenVoice", isDirectory: true),
+         settings: AppSettings = .shared) {
+        self.settings = settings
         let dir = directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("history.json")
         asideURL = dir.appendingPathComponent("history.unreadable.json")
         // Off: nothing is kept, including what an earlier run kept.
-        guard AppSettings.shared.keepHistory else {
+        guard settings.keepHistory else {
             try? FileManager.default.removeItem(at: fileURL)
             try? FileManager.default.removeItem(at: asideURL)
             return
@@ -95,11 +98,11 @@ final class History: ObservableObject {
     /// `source`: the session and app, when the entry comes from a session.
     func add(_ text: String, mode: DictationMode, translation: String? = nil, answer: String? = nil, summary: String? = nil,
              raw: String? = nil, source: HistorySource? = nil) {
-        guard AppSettings.shared.keepHistory else { return }
+        guard settings.keepHistory else { return }
         entries.insert(HistoryEntry(id: UUID(), date: .now, text: text, mode: mode, translation: translation, answer: answer,
                                     summary: summary, raw: Self.original(raw, of: text), session: source?.session,
                                     app: source?.app, appID: source?.appID), at: 0)
-        entries = Self.pruned(entries, keepDays: AppSettings.shared.historyKeepDays)
+        entries = Self.pruned(entries, keepDays: settings.historyKeepDays)
         save()
     }
 
@@ -107,7 +110,7 @@ final class History: ObservableObject {
     /// at launch, on each add, when the setting changes and when History is
     /// opened, so an app left running all week still lets old entries go.
     func prune() {
-        let kept = Self.pruned(entries, keepDays: AppSettings.shared.historyKeepDays)
+        let kept = Self.pruned(entries, keepDays: settings.historyKeepDays)
         guard kept.count != entries.count else { return }
         entries = kept
         save()

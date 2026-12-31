@@ -215,7 +215,7 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    /// Labs: the talk window (TalkChat). Its models run in one worker of their own while this is on
+    /// The talk window (TalkChat), in Settings → Talk. Its models run in one worker of their own while this is on
     /// (HostSupervisor.carrying). Off by default.
     @Published var agentTalk: Bool {
         didSet {

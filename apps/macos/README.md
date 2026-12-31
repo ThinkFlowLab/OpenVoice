@@ -184,7 +184,7 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   in the common `mcpServers` format); Reload applies an edit. A change
   restarts the built-in host, which takes a few seconds; the models keep
   running. A host the app didn't start keeps its own settings.
-- **Talk with Agent aloud (Labs)**, in Settings → Labs, off by default:
+- **Talk with Agent aloud**, in Settings → Talk, off by default:
   adds a **Talk** tab and a **Talk Window** row in the menu bar, which open
   the talk window. It floats over other apps like the Agent window; Agent
   answers with a voice, and you can talk over it. Words that interrupt stop

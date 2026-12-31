@@ -1,4 +1,4 @@
-// Speaker labels, a Labs feature until Meetings, as Python's diarizer.py:
+// Speaker labels, a Labs feature (meetings, in Listen), as Python's diarizer.py:
 // Nemotron-3-Diarization through the NeMo-Speech.cpp C library, loaded at
 // run time from OPENVOICE_DIAR_LIB, with the checkpoint OPENVOICE_DIAR_MODEL
 // (SHA-256 checked). Neither is bundled.

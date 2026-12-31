@@ -1,6 +1,6 @@
 # Computer Use
 
-Status: Labs, on the Rust host only. Code: `host/macos-rust/src/desktop.rs` and `src/desktop/`: `task.rs` (the task loop), `policy.rs` (the checks), `client.rs` and `host/workers/desktop_worker.py` (the engine worker), `agent.rs` (the `do_on_mac` tool for `respond`). API: "Computer use (Labs)" in [reference.md](../reference.md).
+Status: See milestone, behind Labs, on the Rust host only. Code: `host/macos-rust/src/desktop.rs` and `src/desktop/`: `task.rs` (the task loop), `policy.rs` (the checks), `client.rs` and `host/workers/desktop_worker.py` (the engine worker), `agent.rs` (the `do_on_mac` tool for `respond`). API: "Computer use (Labs)" in [reference.md](../reference.md).
 
 **Owns:** letting Agent mode (respond) do a task in the apps on the user's Mac, step by step, with the user able to talk to it and stop it. **Depends on:** [voice-sessions](voice-sessions.md) for the `confirm` event and its answers, and [provider-router](provider-router.md) for the `cua` model route.
 

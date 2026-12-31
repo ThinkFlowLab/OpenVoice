@@ -14,7 +14,7 @@ Local Personal Host: the core of OpenVoice.
 
 ## Labs: speaker labels (optional download)
 
-Speaker labels are a Labs feature until the Meetings milestone: off unless the host runs with `OPENVOICE_LABS=1`.
+Speaker labels are a Labs feature until meetings work in Listen is done: off unless the host runs with `OPENVOICE_LABS=1`.
 Nothing for them is in this repository or `requirements.txt`; download them once (about 114 MB):
 
 - The C library: the macOS arm64 CPU package of

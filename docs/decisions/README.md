@@ -8,7 +8,7 @@ the decision was made (an issue, a PR or a review) so the discussion can be read
 | --- | --- | --- |
 | [D-001](D-001-local-first.md) | Local First: nothing leaves the computer without per-stage consent | 2026-12-03 |
 | [D-002](D-002-one-streaming-route.md) | Audio streams to the host only over `/v1/listen` | 2026-12-07 |
-| [D-003](D-003-milestones-and-labs.md) | Milestones are features; later ones land behind Labs | 2026-12-07 |
+| [D-003](D-003-milestones-and-labs.md) | Milestones are features; later ones land behind Labs (replaced by D-013) | 2026-12-07 |
 | [D-004](D-004-readme-only-bilingual.md) | Only the README has a Chinese twin | 2026-12-05 |
 | [D-005](D-005-dev-branch-continuous-release.md) | PRs go to `dev`; every green commit on `main` is a release | 2026-12-11 |
 | [D-006](D-006-merge-rule.md) | A PR merges after one approval from someone other than its author | 2026-12-12 |
@@ -18,6 +18,7 @@ the decision was made (an issue, a PR or a review) so the discussion can be read
 | [D-010](D-010-native-gate.md) | Measure both dictation medians before publication | 2026-12-16 |
 | [D-011](D-011-open-factory.md) | Proposed Open Factory workflow description | Pending |
 | [D-012](D-012-rust-macos.md) | Draft macOS Rust migration direction; choices and evidence pending | Pending |
+| [D-013](D-013-roadmap-regrouped.md) | Four milestones: Meetings joins Listen, barge-in joins Speak, computer use is See | 2026-12-30 |
 
 ## Adding a record
 

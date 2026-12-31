@@ -1,4 +1,4 @@
-"""Optional live speaker labels (a Labs feature until Meetings) from Nemotron-3-Diarization, streamed through the
+"""Optional live speaker labels (a Labs feature, meetings in Listen) from Nemotron-3-Diarization, streamed through the
 NeMo-Speech.cpp C library.
 
 The diarizer hears the whole session: every 32 ms of audio is pushed into one stream, and a sentence's label is read

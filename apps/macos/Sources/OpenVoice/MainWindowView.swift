@@ -37,7 +37,7 @@ struct MainWindowView: View {
                 SettingsView()
                     .tabItem { Label(tr("Settings", "设置"), systemImage: "gearshape") }
 
-                if settings.agentTalk {  // Settings → Labs
+                if settings.agentTalk {  // Settings → Talk
                     TalkTab()
                         .tabItem { Label(tr("Talk", "对话"), systemImage: "waveform") }
                 }

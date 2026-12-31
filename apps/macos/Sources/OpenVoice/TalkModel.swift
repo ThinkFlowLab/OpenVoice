@@ -26,10 +26,10 @@ enum TalkModel: String, CaseIterable, Identifiable {
         switch self {
         case .builtIn: ""
         case .amphion: tr("the AmphionLive server", "AmphionLive 服务器")
-        case .miniCPM: tr("llama.cpp-omni (about 25 GB of memory in 4-bit, 75 GB at full size)",
-                          "llama.cpp-omni（4 位约需 25 GB 内存，完整版约 75 GB）")
-        case .llada: tr("llada3-live-mlx (up to about 32 GB of memory in 8-bit, 41 GB at full size)",
-                        "llada3-live-mlx（8 位最多约 32 GB 内存，完整版约 41 GB）")
+        case .miniCPM: tr("llama.cpp-omni (about 25 GiB of memory in 4-bit, 70 GiB at full size)",
+                          "llama.cpp-omni（4 位约需 25 GiB 内存，完整版约 70 GiB）")
+        case .llada: tr("llada3-live-mlx (up to about 32 GiB of memory in 8-bit, 41 GiB at full size)",
+                        "llada3-live-mlx（8 位最多约 32 GiB 内存，完整版约 41 GiB）")
         }
     }
 

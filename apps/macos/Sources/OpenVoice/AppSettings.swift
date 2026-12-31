@@ -112,7 +112,7 @@ final class AppSettings: ObservableObject {
 
     /// The second language of a pair, or nil for a fixed target.
     @Published var pairedLanguage: String? {
-        didSet { UserDefaults.standard.set(pairedLanguage, forKey: Keys.pairedLanguage) }
+        didSet { defaults.set(pairedLanguage, forKey: Keys.pairedLanguage) }
     }
 
     /// How long a pause ends a sentence: the host's `vad.end_silence_ms`.

@@ -16,12 +16,15 @@ struct AppSettingsTests {
             let settings = AppSettings(defaults: defaults)
             settings.holdToTalk = true
             settings.insertMode = .afterConfirm
+            settings.pairedLanguage = "zh"
             #expect(defaults.object(forKey: "holdToTalk") as? Bool == true)
             #expect(defaults.string(forKey: "insertMode") == "afterConfirm")
+            #expect(defaults.string(forKey: "pairedLanguage") == "zh")
 
             let reopened = AppSettings(defaults: defaults)
             #expect(reopened.holdToTalk)
             #expect(reopened.insertMode == .afterConfirm)
+            #expect(reopened.pairedLanguage == "zh")
         }
     }
 

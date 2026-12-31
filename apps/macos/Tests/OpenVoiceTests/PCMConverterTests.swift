@@ -7,7 +7,7 @@ struct PCMConverterTests {
     // returned wire bytes independently of the converter's format settings.
     private func convert(
         rate: Int, channels: Int = 1, firstChannelOnly: Bool = false,
-        frames: Int, blocks: Int = 1, signal: (Int, Int, Double) -> Double
+        frames: Int, chunk: Int = 1024, signal: (Int, Int) -> Double
     ) throws -> [Double] {
         let format = try #require(AVAudioFormat(
             standardFormatWithSampleRate: Double(rate), channels: AVAudioChannelCount(channels)
@@ -17,19 +17,22 @@ struct PCMConverterTests {
         #expect(output.sampleRate == 16_000)
         #expect(output.channelCount == 1)
         #expect(output.commonFormat == .pcmFormatInt16)
+        #expect(output.isInterleaved)
 
         var samples: [Double] = []
-        for block in 0..<blocks {
-            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        var offsets: [Int] = []
+        for start in stride(from: 0, to: frames, by: chunk) {
+            let count = min(chunk, frames - start)
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)))
             buffer.frameLength = buffer.frameCapacity
             let planes = try #require(buffer.floatChannelData)
             for channel in 0..<channels {
-                for i in 0..<frames {
-                    planes[channel][i] = Float(signal(block, channel, Double(i) / Double(rate)))
+                for i in 0..<count {
+                    planes[channel][i] = Float(signal(channel, start + i))
                 }
             }
 
-            let data = try #require(converter.convert(buffer), "block \(block) at \(rate) Hz")
+            let data = try #require(converter.convert(buffer), "input offset \(start) at \(rate) Hz")
             try #require(!data.isEmpty && data.count.isMultiple(of: 2))
             data.withUnsafeBytes { bytes in
                 for offset in stride(from: 0, to: bytes.count, by: 2) {
@@ -37,13 +40,23 @@ struct PCMConverterTests {
                     samples.append(Double(Int16(littleEndian: raw)) / 32768)
                 }
             }
+            offsets.append(samples.count - (start + count) * 16_000 / rate)
         }
 
-        // Allow 5 ms for priming and retained tail across the entire stream,
-        // well below one 1024-frame tap. No extra flush between buffers.
-        let expected = frames * blocks * 16_000 / rate
-        try #require(abs(samples.count - expected) <= 80, "got \(samples.count), expected \(expected) ± 80")
+        // No flush at Stop. Allow 2 ms total latency and 1 ms variation in
+        // cumulative offset across the stream, independent of block count.
+        let expected = frames * 16_000 / rate
+        let low = try #require(offsets.min())
+        let high = try #require(offsets.max())
+        #expect(abs(samples.count - expected) <= 32, "got \(samples.count), expected \(expected)")
+        #expect(high - low <= 16, "cumulative offsets \(low)...\(high) at \(rate) Hz, chunk \(chunk)")
         return samples
+    }
+
+    private func window(_ samples: [Double], _ range: Range<Int>) throws -> ArraySlice<Double> {
+        try #require(range.lowerBound >= 0 && range.upperBound <= samples.count && !range.isEmpty,
+                     "need \(range), got \(samples.count) samples")
+        return samples[range]
     }
 
     // Each window contains whole cycles. Project onto both phases so a
@@ -67,41 +80,52 @@ struct PCMConverterTests {
         #expect(peak * peak / 2 > 0.95 * power, "\(hz) Hz must account for >95% of the power")
     }
 
-    @Test(arguments: [44_100, 48_000])
-    func monoPreservesTone(rate: Int) throws {
-        let samples = try convert(rate: rate, frames: rate / 10) { _, _, time in
-            0.5 * sin(2 * .pi * 700 * time)
+    @Test(arguments: [44_100, 48_000], [512, 1024])
+    func monoPreservesTone(rate: Int, chunk: Int) throws {
+        let samples = try convert(rate: rate, frames: rate / 10, chunk: chunk) { _, frame in
+            0.5 * sin(2 * .pi * 700 * Double(frame) / Double(rate))
         }
-        checkTone(700, in: samples[160..<1440])
+        checkTone(700, in: try window(samples, 160..<1440))
     }
 
-    @Test(arguments: [false, true])
-    func stereoPreservesVoice(firstChannelOnly: Bool) throws {
+    @Test(arguments: [44_100, 48_000])
+    func streamingLengthStaysBounded(rate: Int) throws {
+        var counts: [Int] = []
+        for chunk in [512, 1024] {
+            let samples = try convert(rate: rate, frames: rate * 10, chunk: chunk) { _, frame in
+                0.5 * sin(2 * .pi * 700 * Double(frame) / Double(rate))
+            }
+            counts.append(samples.count)
+            checkTone(700, in: try window(samples, 158_560..<159_840))
+        }
+        #expect(abs(counts[0] - counts[1]) <= 16)
+    }
+
+    @Test(arguments: [44_100, 48_000], [false, true])
+    func stereoPreservesVoice(rate: Int, firstChannelOnly: Bool) throws {
         let samples = try convert(
-            rate: 48_000, channels: 2, firstChannelOnly: firstChannelOnly, frames: 4800
-        ) { _, channel, time in
+            rate: rate, channels: 2, firstChannelOnly: firstChannelOnly, frames: rate
+        ) { channel, frame in
+            let time = Double(frame) / Double(rate)
             let marker = channel == 0 ? 900.0 : 1500.0
             return 0.4 * sin(2 * .pi * 500 * time) + 0.2 * sin(2 * .pi * marker * time)
         }
-        let window = samples[160..<1440]
-        let common = amplitude(500, in: window)
-        let left = amplitude(900, in: window)
-        let right = amplitude(1500, in: window)
+        // The default mapping for this planar fixture also selected channel zero.
+        // Only voice processing explicitly sets the channel map.
+        let steady = try window(samples, 160..<14_560)
+        let common = amplitude(500, in: steady)
+        let left = amplitude(900, in: steady)
+        let right = amplitude(1500, in: steady)
         #expect(abs(common - 0.4) < 0.04)
-        let power = window.reduce(0.0) { $0 + $1 * $1 } / Double(window.count)
-        #expect((common * common + left * left + right * right) / 2 > 0.95 * power)
-        if firstChannelOnly {
-            // Voice processing puts the cleaned microphone on channel zero.
-            #expect(abs(left - 0.2) < 0.02)
-            #expect(right < 0.01)
-        } else {
-            // Ordinary input may be mapped or mixed. No fixed L/R weights.
-            #expect(abs(left + right - 0.2) < 0.04)
-        }
+        #expect(abs(left - 0.2) < 0.02)
+        #expect(right < 0.01)
+        let power = steady.reduce(0.0) { $0 + $1 * $1 } / Double(steady.count)
+        #expect((common * common + left * left) / 2 > 0.95 * power)
     }
 
-    @Test func silenceKeepsItsDuration() throws {
-        let samples = try convert(rate: 44_100, frames: 4410) { _, _, _ in 0 }
+    @Test(arguments: [44_100, 48_000])
+    func silenceKeepsItsDuration(rate: Int) throws {
+        let samples = try convert(rate: rate, frames: rate / 10) { _, _ in 0 }
         let peak = try #require(samples.map { abs($0) }.max())
         #expect(peak <= 4.0 / 32768)
     }
@@ -109,13 +133,14 @@ struct PCMConverterTests {
     @Test(arguments: [44_100, 48_000])
     func consecutiveBuffersKeepTheirOrder(rate: Int) throws {
         let tones: [Double] = [400, 1100, 600, 1700, 800, 1300, 500, 1000]
-        let samples = try convert(rate: rate, frames: 1024, blocks: tones.count) { block, _, time in
-            0.5 * sin(2 * .pi * tones[block] * time)
+        let samples = try convert(rate: rate, frames: 1024 * tones.count) { _, frame in
+            let hz = tones[frame / 1024]
+            return 0.5 * sin(2 * .pi * hz * Double(frame) / Double(rate))
         }
         for (block, hz) in tones.enumerated() {
             // Locate each 10 ms window by input time, never by returned chunk boundaries.
             let middle = (block * 1024 + 512) * 16_000 / rate
-            checkTone(hz, in: samples[(middle - 80)..<(middle + 80)])
+            checkTone(hz, in: try window(samples, (middle - 80)..<(middle + 80)))
         }
     }
 }

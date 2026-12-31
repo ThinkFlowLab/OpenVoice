@@ -431,7 +431,7 @@ What differs from a session without `talk`:
 - `final` ends an answer's text, not its voice. The answer's `say` events and audio, and an `error` with `tts_failed`, can come after it, so do not let go of the utterance at `final`.
 - `transcript`, `delta` and `final` can come again for the same `utterance`, with more words, when the user went on after a pause: they replace the first.
 - `speech_dropped` has only `utterance`, and can follow `speech_end`: nothing was said (a cough), it was said to someone else, or "go ahead" repeated a yes.
-- A `confirm` is also asked aloud. While the question plays, words that are its own (the microphone catching the voice) do not answer it. A spoken reply to it gets `speech_start` and `transcript` with `answer`, and no `speech_end`. Words that are neither yes nor no decline it and are the next utterance: after the `speech_start` the reply began with, they get `speech_start` and `speech_end` again with the new number.
+- A `confirm` is also asked aloud. While the question plays, words that are its own (the microphone catching the voice) do not answer it. A spoken reply to it gets `speech_start` and `transcript` with `answer`, and no `speech_end`; a TV in the background, `speech_start` and `speech_dropped`. Words that are neither yes nor no decline it and are the next utterance: after the `speech_start` the reply began with, they get `speech_start` and `speech_end` again with the new number.
 - A failed answer is an `error` with `utterance`; `tts_failed` when it could not be spoken, which can come after the answer's `final`. The session goes on.
 
 ## Settings

@@ -126,8 +126,12 @@ struct SettingsView: View {
             }
             .onAppear { opensAtLogin = SMAppService.mainApp.status == .enabled }
 
+            Section(tr("Talk", "对话")) {
+                talk
+            }
+
             Section(tr("Labs", "实验室")) {
-                labs
+                computerUse
             }
 
             Section(tr("Host", "Host")) {
@@ -170,13 +174,13 @@ struct SettingsView: View {
         return Dictionary(uniqueKeysWithValues: all.filter { $0.key != mode }.map { ($0.key.label, $0.value) })
     }
 
-    @ViewBuilder private var labs: some View {
+    /// The talk window (Speak): off by default.
+    @ViewBuilder private var talk: some View {
         Toggle(tr("Talk with Agent aloud", "与 Agent 语音对话"), isOn: $settings.agentTalk)
         Text(tr("Adds a Talk tab and a Talk Window row in the menu bar. Agent answers with a voice, and you can talk over it. Needs the Rust host and one more model (2.5 GB, in the Model tab).",
                 "添加「对话」标签页和菜单栏中的「对话窗口」。Agent 会用语音回答，你可以随时打断。需要 Rust host 和一个额外的模型（2.5 GB，见「模型」标签页）。"))
             .font(.caption)
             .foregroundStyle(.secondary)
-        computerUse
     }
 
     /// Computer use: Agent operating Mac apps. Its permissions belong to the computer-use helper app; the buttons only open the panes, they don't read the state.

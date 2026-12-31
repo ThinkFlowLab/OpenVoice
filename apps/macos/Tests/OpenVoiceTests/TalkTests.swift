@@ -69,6 +69,26 @@ struct TalkTests {
         #expect(sent == played && voice.isEmpty)
     }
 
+    /// #391: run on a Mac with a 48 kHz voice input and 44.1 kHz speakers.
+    /// Opt in locally because starting the engine opens the microphone.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENVOICE_TEST_TALK_AUDIO"] == "1"))
+    @MainActor func talkStartsAndPlaysSilenceOnTheDefaultDevices() async throws {
+        let audio = TalkAudio()
+        defer { audio.stop() }
+        let received = OSAllocatedUnfairLock(initialState: false)
+        var played = 0.0
+        try audio.start(onChunk: { data in
+            if !data.isEmpty { received.withLock { $0 = true } }
+        }, onPlayed: { played = $0 }, onStopped: { Issue.record("Audio devices changed during the test") })
+        audio.play(Data(count: 9_600)) // 200 ms of silent 24 kHz PCM
+        for _ in 0..<100 {
+            if received.withLock({ $0 }) && played >= 199 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(received.withLock { $0 })
+        #expect(played >= 199)
+    }
+
     /// Ending is safe wherever starting got to.
     @Test @MainActor func audioThatNeverStartedCanBeStopped() {
         let audio = TalkAudio()
@@ -289,6 +309,24 @@ struct TalkTests {
         let fast = HostSupervisor.hostEnvironment(speech: .qwen, fastOnly: true, talking: true, endpoints: [:])
         #expect(fast["OPENVOICE_ASR_URL"] == worker && fast["OPENVOICE_ASR_MODEL"] == HostSupervisor.fastName)
         #expect(talking["OPENVOICE_ASR_URL"] != worker)
+    }
+
+    /// The host tells the live models apart by the address, and with one it can't use it would not start.
+    @Test func aLiveModelIsReachedOnThisMacOnly() {
+        for model in TalkModel.allCases where model != .builtIn {
+            #expect(model.checked(model.address) == model.address)
+            #expect(model.hostEnvironment(model.address) == ["OPENVOICE_LABS": "1", "OPENVOICE_LIVE_URL": model.address])
+            for other in TalkModel.allCases where other != model { #expect(model.checked(other.address) == nil) }
+        }
+        for bad in ["", "ws://example.com:19080/backend", "wss://127.0.0.1:19095/backend", "ws://127.0.0.1/backend",
+                    "ws://127.0.0.1:19095/backend?x=1", "ws://me@127.0.0.1:19095/backend"] {
+            #expect(TalkModel.miniCPM.checked(bad) == nil, "\(bad)")
+        }
+        #expect(TalkModel.llada.checked(" http://127.0.0.1:9000/ ") == "http://127.0.0.1:9000/")
+        #expect(TalkModel.builtIn.hostEnvironment("ws://127.0.0.1:19095/backend").isEmpty)
+        let live = TalkModel.llada.hostEnvironment(TalkModel.llada.address)
+        let host = HostSupervisor.hostEnvironment(speech: .qwen, live: live, endpoints: [:])
+        #expect(host["OPENVOICE_LIVE_URL"] == TalkModel.llada.address && host["OPENVOICE_TTS_URL"] == nil)
     }
 
     @Test func whatTheWorkerTakesOverIsAsReadyAsTheWorker() {

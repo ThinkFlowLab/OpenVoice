@@ -191,7 +191,7 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   in the common `mcpServers` format); Reload applies an edit. A change
   restarts the built-in host, which takes a few seconds; the models keep
   running. A host the app didn't start keeps its own settings.
-- **Talk with Agent aloud (Labs)**, in Settings → Labs, off by default:
+- **Talk with Agent aloud**, in Settings → Talk, off by default:
   adds a **Talk** tab and a **Talk Window** row in the menu bar, which open
   the talk window. It floats over other apps like the Agent window; Agent
   answers with a voice, and you can talk over it. Words that interrupt stop
@@ -200,6 +200,11 @@ The OpenVoice window (menu bar → Settings…) has a tab for each area:
   Esc in the window or closing it; dictation and the Agent hotkey wait until
   then. macOS removes the Mac's own sound from the microphone (voice
   processing), so speakers work, not only headphones.
+  - **Another model can hold the talk:** choose it as **Talk window** in the
+    Model tab (`TalkModel.swift`): AmphionLive 1.0, MiniCPM-o 5.5 or
+    LLaDA3.0-Live. The app doesn't install or start it; its server must run
+    on this Mac. Such a model only talks, without tools, notes or web
+    lookups, and the voice below isn't needed.
   - **Needs** the Rust host and three models: Qwen3-ASR and the text model,
     which the app uses anyway, and the voice (Qwen3 TTS 0.6B, 2.5 GB,
     downloaded in the Model tab). While this is on they run in one process

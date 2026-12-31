@@ -38,7 +38,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         case confirmRequest(id: String, label: String, timeoutSeconds: Int)
         /// Agent: the user's spoken yes or no to a `confirmRequest`.
         case confirmAnswered
-        /// Labs: what happened in a talk (`voice`), instead of the events above.
+        /// What happened in a talk (`voice`), instead of the events above.
         case talk(TalkEvent)
         /// Labs: a computer-use task began (its text) / is about to take an action (the step's text).
         case taskStarted(String)
@@ -146,7 +146,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// `context`: where the text goes (AppContext).
     /// `form`: Summary's paragraph or bullets. `draft`: Agent writes the
     /// question down for the user to review (see hostMode).
-    /// `voice`: Labs, the session is a talk, and this plays its answers.
+    /// `voice`: the session is a talk, and this plays its answers.
     /// `computer`: Labs computer-use options (ComputerUseSettings.options), Agent only; the host refuses them in a talk.
     init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, pairedLanguage: String? = nil, endSilenceMs: Int,
          dictionary: [Vocabulary.Term], replacements: [Vocabulary.Replacement] = [], speed: String, cleanUp: Bool, history: [[String: String]] = [],

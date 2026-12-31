@@ -1,6 +1,6 @@
 # Full-Duplex
 
-Status: Labs, off by default, until the Converse milestone. In the macOS Rust host (`host/macos-rust`, `src/listen/converse.rs` and `src/talk.rs`); the Python host does not have it. The macOS app uses it in its talk window (Settings → Labs, off by default). The protocol is in the [reference](../reference.md#websocket-get-v1listen-the-streaming-route) ("Talking").
+Status: Speak milestone, off by default. In the macOS Rust host (`host/macos-rust`, `src/listen/converse.rs` and `src/talk.rs`); the Python host does not have it. The macOS app uses it in its talk window (Settings → Talk, off by default). The protocol is in the [reference](../reference.md#websocket-get-v1listen-the-streaming-route) ("Talking").
 
 **Owns:** talking with the Agent. The answers of a respond-mode session are spoken, and the user can talk over them. **Not a mode of its own:** it is Agent with a voice, so the same questions, tools, confirmations and history.
 
@@ -21,7 +21,7 @@ What did not change: sessions without `"talk": true` behave as before, there is 
 - **A speech server:** `OPENVOICE_TTS_URL` names an OpenAI-compatible `/v1/audio/speech` server that streams 24 kHz mono 16-bit PCM for `{"response_format": "pcm", "stream": true}`. `host/workers/start_local.sh` starts none on a Mac yet ([model-workers](model-workers.md)).
 - **The speech and text models** the Agent already uses. The fast speech model is used when the host has one.
 - **A client** that plays the voice, reports what it played and removes its own playback from the microphone.
-- **Labs:** the host runs with `OPENVOICE_LABS=1`. `GET /v1/capabilities` then shows `listen.talk: true`, and a client sends `"talk": true` in `start`, in respond mode. Without the speech server, `start` gets `speak_off`.
+- **`OPENVOICE_LABS=1`:** the host still needs it for the voice; the macOS app sets it when Talk is on. `GET /v1/capabilities` then shows `listen.talk: true`, and a client sends `"talk": true` in `start`, in respond mode. Without the speech server, `start` gets `speak_off`.
 
 ## When a turn ends
 
@@ -87,19 +87,29 @@ Five conversations: two with a "yeah" and an interruption, three with an action 
 
 ## A live model instead
 
-A live model hears and speaks by itself, all the time, and decides the turns. With `OPENVOICE_LIVE_URL` (Labs) a talk goes to one instead of the three models above; without it nothing changes. The first is AmphionLive-1.0, through its `/ws/amphionlive` WebSocket; the code is `src/listen/converse/live.rs`. The client's protocol is the same, so the app and a test client need no change.
+A live model hears and speaks by itself, all the time, and decides the turns. With `OPENVOICE_LIVE_URL` (Labs) a talk goes to one instead of the three models above; without it nothing changes. The code is `src/listen/converse/live.rs`, and `live/model.rs` speaks the models' protocols. The client's protocol is the same for all. In the macOS app it is **Talk window** in the Model tab.
+
+The address says which model it is. Each runs on a server of its own, on this machine, which OpenVoice neither installs nor starts:
+
+| Model | Server | `OPENVOICE_LIVE_URL` | It hears |
+|---|---|---|---|
+| AmphionLive-1.0 | its own | `ws://127.0.0.1:<port>/ws/amphionlive` | as it comes |
+| MiniCPM-o 5.5 | [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni), after its `/v1/stream/omni_init` was called with `duplex_mode` | `ws://127.0.0.1:<port>/backend` | 1 s at a time |
+| LLaDA3.0-Live | [llada3-live-mlx](https://github.com/flyfishxu/llada3-live-mlx), `serve` | `http://127.0.0.1:<port>` | 400 ms at a time |
+
+MiniCPM-o 5.5 does not say why it falls silent. After words over its voice it was stopped if its answer ends in the middle of a sentence; else it had finished, and the rest of its voice is played. LLaDA3.0-Live's own "mm-hm" while the user speaks is not played.
 
 **Which rules step aside,** because the model decides them itself:
 
 | Rule above | With a live model |
 |---|---|
-| When a turn ends: 160, 400 and 1200 ms of quiet, words that sound unfinished | The model starts to answer when it judges the user is done. Its own server makes it answer after 1.6 s of quiet at the latest. |
+| When a turn ends: 160, 400 and 1200 ms of quiet, words that sound unfinished | The model starts to answer when it judges the user is done. AmphionLive's server makes it answer after 1.6 s of quiet at the latest. |
 | Thinking early and taking an unseen answer back | None: it answers once. |
 | Turning the voice down, reading the words, "yeah" and the voice's own echo | None: no `voice_pause` or `voice_resume`. The voice plays until the model stops for the user, then `voice_stop` and `interrupted`. |
 | Joining what comes after an answer that was too early | None: `joined` is always `false`. |
 | The voice clause by clause, figures in words, silence cut | The model's server does its own. |
 
-**Which stay,** as they are about the client and not about turns: `speech_start` and `speech_end` (from the same voice detector, only to show them), what was played and what is dropped, the numbers of the turns, `stop`, `reset` and the end of an idle session. The client's `played` also tells the model when the end of its voice was heard; until then it can still be interrupted.
+**Which stay,** as they are about the client and not about turns: `speech_start` and `speech_end` (from the same voice detector, only to show them), what was played and what is dropped, the numbers of the turns, `stop`, `reset` and the end of an idle session. The client's `played` also tells AmphionLive when the end of its voice was heard; until then it can still be interrupted.
 
 **What the user said** is written down by the speech model, as the live model does not say what it heard. That starts with the answer, so it does not hold the answer up; `say` waits for it, the voice does not.
 
@@ -118,6 +128,50 @@ A live model hears and speaks by itself, all the time, and decides the turns. Wi
 **Limits of what was heard.** `played` counts over the whole session, so a report from before a `voice_stop` that arrives after it can be counted for the next answer. The model may then be told a little early that its voice was played. `say` names a clause when its voice is sent, not when it is heard, so after an interruption the last one may not have been heard, or only in part.
 
 **What it can't do:** no tools, actions, notes or web lookups, and `history` in `start` is not used. The model only talks, so nothing can be done without asking. It runs on this machine only: another address is refused at start-up.
+
+## Live models compared
+
+| Model | Published weights | In OpenVoice |
+|---|---|---|
+| AmphionLive-1.0 (4B) | not part of this comparison | Labs, as above |
+| [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5-gguf) (35B, mixture of experts) | 69 GB (BF16); Apache-2.0 | Labs, as above |
+| [LLaDA3.0-Live](https://huggingface.co/inclusionAI/LLaDA3.0-Live) (7.9B, mixture of experts) | 22 GB; Apache-2.0 | Labs, as above |
+
+The last two were run at full size against the three models above, on a Mac Studio (M3 Ultra, 96 GB, macOS 27.2.1) on 30 December 2026. Best in bold.
+
+**Real voices:** 30 recordings of 12 people, from Full-Duplex-Bench v3. They are full of hesitations on purpose.
+
+| | Three models | LLaDA3.0-Live | MiniCPM-o 5.5 |
+|---|---:|---:|---:|
+| The user's last sound to the first of the answer: median (middle half) | **0.68 s** (0.59–0.77) | 0.87 s (0.83–0.99) | 2.12 s (1.98–2.33) |
+| Spoke before the user was done | 21 of 30 | 27 of 30 | **10 of 30** |
+| For how long, when it did: median | **0.4 s** | 2.0 s | 1.9 s |
+| Answered the right request* | **27 of 30** | 22 of 30 | 26 of 30 |
+| Made up a result or an action* | **2 of 30** | not counted: it said "I'll check…" and stopped | 14 of 30 |
+
+**Synthetic voices:** ten scripted conversations, each with a "yeah" and an interruption. Times are medians over the seven that were not used to choose LLaDA3.0-Live's instructions.
+
+| | Three models | LLaDA3.0-Live | MiniCPM-o 5.5 |
+|---|---:|---:|---:|
+| The user's last sound to the first of the answer | **0.56 s** | 0.93 s | 2.41 s |
+| An interruption starts to the voice is silent | **0.11 s** | 0.48 s | 2.53 s |
+| An interruption ends to its answer starts | **0.57 s** | 0.90 s | 2.67 s |
+| Went on after "yeah"* | 7 of 9 | 2 of 10 | **10 of 10** |
+| Conversations with answers off the topic* | **0 of 10** | 3 of 10 | **0 of 10** |
+| Memory in use, about | **7 GB** | 41 GB | 75 GB |
+
+\* Judged once, by a language model that read the answers, so approximate.
+
+**What it says.** The three models answer soonest, stop soonest and need the least memory. MiniCPM-o 5.5 is much better at waiting for a user who stops to think, which is what to improve here. Smaller versions (MiniCPM-o 5.5 in 4-bit, LLaDA3.0-Live in 8-bit) answered no sooner.
+
+**How it was measured:**
+
+- One client played the recordings as the microphone in real time and timed all three the same way: sound louder than 0.008 RMS, in steps of 10 ms. No echo, no room, no tools connected.
+- Replies are timed only where the voice was silent when the user finished: 30, 24 and 25 of the 30 recordings.
+- The three models are the ones under [Speed](#speed), on the host of 4d223d4. The real voices were run with the fix of #413; without it one synthetic conversation could not be timed.
+- LLaDA3.0-Live ran in a community [MLX port](https://github.com/flyfishxu/llada3-live-mlx) (18f9890) with the original weights (a6f6eff). It was also told to answer in English, in one or two sentences, and not to ask for account details, as it did so in most answers before.
+- MiniCPM-o 5.5 ran in [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (93d0246) with the settings its guide gives, and what it had sent was played to the end after an interruption.
+- These are not Full-Duplex-Bench scores: the benchmark grades tool use.
 
 ## Echo
 

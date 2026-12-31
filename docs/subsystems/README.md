@@ -14,9 +14,9 @@ One doc per subsystem, grouped by the layers in the [architecture overview](../a
 | Doc | Covers | Milestone |
 | --- | --- | --- |
 | [ASR Pipeline](asr-pipeline.md) | Recognize, clean up, insert | Listen |
-| [Speaker Labels](speaker-labels.md) | Diarization and voiceprint enrolment | Meetings |
+| [Speaker Labels](speaker-labels.md) | Diarization and voiceprint enrolment (Labs) | Listen |
 | [TTS Director](tts-director.md) | Speech output (Labs), then expressive TTS with an LLM director | Speak |
-| [Full-Duplex](full-duplex.md) | Talking with the Agent (Labs): spoken answers, barge-in, resume | Converse |
+| [Full-Duplex](full-duplex.md) | Talking with the Agent: spoken answers, barge-in, resume | Speak |
 
 ## Personal Host · context & memory
 
@@ -31,7 +31,7 @@ One doc per subsystem, grouped by the layers in the [architecture overview](../a
 | --- | --- | --- |
 | [Translation](translation.md) | Real-time translation | Listen |
 | [MCP Tools](mcp-tools.md) | MCP tools that ask before acting | Listen |
-| [Computer Use](computer-use.md) | Agent mode does tasks in Mac apps (Labs) | Labs |
+| [Computer Use](computer-use.md) | Agent mode does tasks in Mac apps (Labs) | See |
 | [Durable Jobs](durable-jobs.md) | Queue, resume, cancel | Listen |
 | [Provider Router](provider-router.md) | Local or cloud, per-stage consent | Listen |
 | [Device Registry](device-registry.md) | Pairing, grants, revocation | Converse |

@@ -19,8 +19,8 @@ A maintainer gives each issue:
 
 - **one label:** `bug`, `enhancement` or `documentation`; `known-limit` puts it in the release notes' Known limits.
   `good first issue` and `help wanted` mark work open to anyone.
-- **a milestone**, for a feature: Listen, Meetings, Speak, See or Converse, from the README's release plan. Work for a
-  later milestone lands behind the Labs switch ([AGENTS.md](../AGENTS.md)).
+- **a milestone**, for a feature: Listen, Speak, See or Converse, from the README's release plan. Unfinished work
+  lands behind the Labs switch ([AGENTS.md](../AGENTS.md)).
 
 To take an issue, say so in a comment. Read the comments first: someone may already be on it.
 
@@ -30,17 +30,21 @@ To take an issue, say so in a comment. Read the comments first: someone may alre
 - Keep it under 200 changed lines. Split larger work into a stack, each PR saying `Depends on #N`.
 - Select checks using the [Contributor CI Matrix](contributor-ci-matrix.md) and report them under **Checked:**.
   Coding agents follow [openvoice-verify](../.agents/skills/openvoice-verify/SKILL.md).
-- Keep the branch up to date with `dev`, and answer review comments in the PR.
+- Answer review comments in the PR. The branch need not be up to date with `dev`: the merge queue tests it against
+  the latest `dev`. Merge `dev` in only for a conflict.
 
 ## 4. Review and merge
 
 - Reviewers follow [openvoice-review](../.agents/skills/openvoice-review/SKILL.md) and
   [code-standards.md](code-standards.md#review).
-- A PR merges when `host`, `repo-rules`, `docs` and `app` satisfy their
-  [required status checks](contributor-ci-matrix.md#ci-jobs-and-blocking-policy) on its head, the branch is up to date
-  with `dev`, and someone other than the author has approved. An approval from an AI reviewer's own account counts. After that the
-  author may merge. Repository admins may merge without an approval.
-- A standalone PR is squash-merged. A stack merges in order with merge commits.
+- A PR can join the merge queue when `host`, `repo-rules`, `docs` and `app` satisfy their
+  [required status checks](contributor-ci-matrix.md#ci-jobs-and-blocking-policy) on its head and someone other than
+  the author has approved. An approval from an AI reviewer's own account counts. After that the author adds it with
+  **Merge when ready**. Repository admins may merge without an approval.
+- The queue merges the PR onto the latest `dev`, after any PRs ahead of it, and runs the four checks again on the
+  result. If they pass, the PR lands as a merge commit. If they fail, it leaves the queue and `dev` is unchanged.
+- Every PR lands with a merge commit, so a stack's commits reach `dev` unchanged and no layer needs a rebase. Queue a
+  stack bottom first, or all of it at once in that order.
 
 ## 5. Release
 

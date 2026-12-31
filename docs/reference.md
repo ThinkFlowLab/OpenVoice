@@ -4,7 +4,7 @@ This is the only interface between OpenVoice clients (desktop input method, phon
 
 Machine-readable form of the HTTP part: [`openapi.yaml`](openapi.yaml). The one WebSocket, `/v1/listen`, is specified below only (OpenAPI has no WebSocket type).
 
-**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` are a Labs feature until the Meetings milestone, and `POST /v1/speak` until the Speak milestone. `talk` in `/v1/listen` is a Labs feature until Converse, in the macOS Rust host (`host/macos-rust`) only. How the host is built behind it: [subsystems/](subsystems/README.md).
+**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` and `POST /v1/speak` are Labs features. `talk` in `/v1/listen` is part of the Speak milestone, in the macOS Rust host (`host/macos-rust`) only; the host still needs `OPENVOICE_LABS=1` for it. How the host is built behind it: [subsystems/](subsystems/README.md).
 
 ## Principles
 
@@ -369,7 +369,7 @@ This is the one streaming route (#47). The client streams the microphone. The ho
 
 `start_ms` and `end_ms` are positions in the session's audio, in milliseconds from its first audio byte. They include the ~256 ms kept from before speech started, so `start_ms` to `end_ms` is exactly the audio the host recognised.
 
-`speaker` on `transcript` and `final` is a Labs feature until Meetings (see Speaker labels below).
+`speaker` on `transcript` and `final` is a Labs feature (see Speaker labels below).
 
 **Order.**
 - For each utterance: `speech_start`, any `partial`s, then `speech_end` or `speech_dropped`; later `transcript`, any `tool`/`confirm`/`delta`, then `final` or `error`.
@@ -446,7 +446,7 @@ The host reads these environment variables at start-up. The others are described
 | `OPENVOICE_ASR_FAST_URL`, `OPENVOICE_ASR_FAST_MODEL` | `http://127.0.0.1:8103`, `Qwen3-ASR-1.7B-4bit` | The fast speech model, for `speed: "fast"` and live partials. `none` turns it off. |
 | `OPENVOICE_LLM_URL`, `OPENVOICE_LLM_MODEL` | `http://127.0.0.1:8101`, `mlx-community/Qwen3-4B-Instruct-2507-4bit` | The text model: clean-up, summaries and answers. |
 | `OPENVOICE_MT_URL`, `OPENVOICE_MT_MODEL` | the text model | The translation model. |
-| `OPENVOICE_LIVE_URL` | none | A live model that holds the talks in `/v1/listen` by itself (Labs, with `OPENVOICE_LABS=1`, Rust host only): the WebSocket of an AmphionLive-1.0 server on this machine, `ws://127.0.0.1:<port>/ws/amphionlive`. Unset or `none`: talks use the speech, text and speech output models. |
+| `OPENVOICE_LIVE_URL` | none | A live model that holds the talks in `/v1/listen` by itself (Labs, with `OPENVOICE_LABS=1`, Rust host only): the address of its server on this machine, which says [which model](subsystems/full-duplex.md#a-live-model-instead) it is: `ws://127.0.0.1:<port>/ws/amphionlive` (AmphionLive-1.0), `ws://127.0.0.1:<port>/backend` (MiniCPM-o 5.5) or `http://127.0.0.1:<port>` (LLaDA3.0-Live). Unset or `none`: talks use the speech, text and speech output models. |
 | `OPENVOICE_TTS_URL`, `OPENVOICE_TTS_MODEL` | none, `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | The speech output model for `POST /v1/speak` and for talking in `/v1/listen` (Labs, with `OPENVOICE_LABS=1`). Unset or `none`: no speech output. |
 | `OPENVOICE_MAX_AUDIO_SECONDS` | `600` | `max_audio_seconds`: the longest recording accepted (see [Audio](#audio)). |
 | `OPENVOICE_JOBS` | unset | `1` turns on [long recordings](#long-recordings-v1jobs), stored in `OPENVOICE_DATA_DIR/jobs`; unset, that folder is deleted at start-up. |
@@ -472,6 +472,6 @@ Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible
 ## Out of scope for the Listen milestone (reserved)
 
 - Speech output (TTS) beyond the Labs `POST /v1/speak`: streamed audio, expressive reading and the director, in the Speak milestone (`docs/subsystems/tts-director.md`).
-- Full-duplex conversation beyond the Labs `talk` in `/v1/listen`: the Converse milestone (`docs/subsystems/full-duplex.md`).
+- Cross-device handoff: the Converse milestone (`docs/cross-device-handoff.md`).
 - `mode: "rewrite"` and `mode: "command"` (reserved).
 - User accounts, sync and history on the server.

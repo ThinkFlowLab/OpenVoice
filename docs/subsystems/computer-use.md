@@ -1,6 +1,6 @@
 # Computer Use
 
-Status: Labs, on the Rust host only. Code: `host/macos-rust/src/desktop.rs` and `src/desktop/`: `task.rs` (the task loop), `policy.rs` (the checks), `client.rs` and `host/workers/desktop_worker.py` (the engine worker), `agent.rs` (the `do_on_mac` tool for `respond`). API: "Computer use (Labs)" in [reference.md](../reference.md).
+Status: See milestone, behind Labs, on the Rust host only. Code: `host/macos-rust/src/desktop.rs` and `src/desktop/`: `task.rs` (the task loop), `policy.rs` (the checks), `client.rs` and `host/workers/desktop_worker.py` (the engine worker), `agent.rs` (the `do_on_mac` tool for `respond`). API: "Computer use (Labs)" in [reference.md](../reference.md).
 
 **Owns:** letting Agent mode (respond) do a task in the apps on the user's Mac, step by step, with the user able to talk to it and stop it. **Depends on:** [voice-sessions](voice-sessions.md) for the `confirm` event and its answers, and [provider-router](provider-router.md) for the `cua` model route.
 
@@ -20,6 +20,12 @@ All of these, or the `do_on_mac` tool isn't offered:
 - the request sends `computer.enabled: true`;
 - the request has no selected text, and no passages from the user's notes (nor a `history` answer written from them);
 - the text model, asked first, says the request asks for something to be done on the Mac now. A question about an app is answered, not done.
+
+## Forms
+
+Safari can accept the engine's direct write into a box and ignore it. Such a box is given the focus and typed into by keys at once, without a click: the engine refuses a click while another app's window lies over the page. The keys are sent only while the box reports the focus and is still empty.
+
+The engine's keys go to the app's active window. So a form is read and typed into in its own window, by the engine's number for it. The engine then stays with that window, so later reads that name none ask for the front one. Before each field, and once more before the form is sent, no other window of the same app may be the active one: if one is, nothing more is typed, the form is not sent and the model is told. A switch in the very moment a box is typed into is not caught: that text can land in the other window.
 
 ## Limits
 
@@ -64,8 +70,10 @@ Every task asks. There is no setting that asks nothing: a tool that changes anyt
   - a click on a control or menu item that sends, buys, deletes, quits or moves to the Trash, or on one that the engine cannot identify;
   - Return, Enter or a ⌘ or ⌃ shortcut in a messaging or mail app, or in a window titled like a compose window ("New Message", "Re:", "Fwd:", "Reply", ...);
   - in every app, Delete, Backspace and any ⌘ or ⌃ shortcut that is not on the list of harmless ones (`HARMLESS` in `policy.rs`: select all, copy, find, tabs, zoom, ...); the question names the key;
-  - quitting an app, moving files, moving files to the Trash, and running one of the user's shortcuts.
-  - a web or Zoom link the model writes after it has seen something of this Mac, when the site is not one the user named or the link's query has words that are not theirs: text on a page or in a file could have asked for it, to carry off what else was read. The question shows the site and the link. A site counts as named by its address, and then any path on it opens, but not on another site under it (with "google.com" said, script.google.com asks: strangers own pages there); or by its name alone ("YouTube"), and then only its front page and its search do, since everyday words can be the name of anyone's site.
+  - quitting an app, moving files, moving files to the Trash, and running one of the user's shortcuts;
+  - a web or Zoom link the model writes after it has seen something of this Mac, when the site is not one the user named or the link's query has words that are not theirs: text on a page or in a file could have asked for it, to carry off what else was read. The question shows the site and the link. A site counts as named by its address, and then any path on it opens, but not on another site under it (with "google.com" said, script.google.com asks: strangers own pages there) nor on another port of it; or by its name alone ("YouTube"), and then only its front page and its search do, since everyday words can be the name of anyone's site;
+  - text typed or pasted in a browser (`BROWSERS` in `policy.rs`), in the address bar or on a page, that the model writes after it has seen something of this Mac, when it has words that are not the user's, or is an address that would ask as a link: a page gets each key as it is typed. A form asks once, for all its text. A day the user said may be written another way ("January 5" as "2027-01-05"). The question shows the text;
+  - pasting, by ⌘V or from a menu (known by its identifier, or its name in English or Chinese), in every app: the clipboard can hold anything. The question shows the text when the agent put it there and it is still there.
 - A plan or app question waits up to 120 s, an action question 60 s. No answer is no. A plain `POST /v1/respond` without a stream can't ask, so there every question is answered no and the task ends refused.
 - `approve: true` picks a question's mildest yes (for an app: this session). A choice that was not offered is no.
 - Approval matches on bundle id, never on an app's display name; the question names the app by its display name.

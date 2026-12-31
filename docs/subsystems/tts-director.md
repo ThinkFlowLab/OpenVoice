@@ -1,6 +1,6 @@
 # TTS Director
 
-Status: speech output is a Labs feature on `main`, until the Speak milestone. Code: `host/sessions/speech.py`. The director below is planned for Speak.
+Status: Speak milestone. `POST /v1/speak` stays behind Labs (`OPENVOICE_LABS=1`); the talk window ([full-duplex](full-duplex.md)) uses the same voice. Code: `host/sessions/speech.py`. The director below is planned for Speak.
 
 **Owns:** turning text into speech. **Used by:** clients that read an answer aloud, through [`POST /v1/speak`](../reference.md#post-v1speak-labs).
 

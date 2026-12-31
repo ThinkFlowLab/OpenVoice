@@ -30,7 +30,7 @@ pub struct Worker {
     mt: Option<Route>,
     /// The embedding model's endpoint, while notes are on.
     embed: Option<Route>,
-    /// The voice (Labs until Speak): OPENVOICE_LABS=1 and OPENVOICE_TTS_URL.
+    /// The voice (Speak): still needs OPENVOICE_LABS=1, and OPENVOICE_TTS_URL.
     tts: Option<Route>,
     /// Labs: the model that drives the Mac.
     cua: Option<Route>,
@@ -335,8 +335,9 @@ impl Worker {
     }
 
     /// With OPENVOICE_LABS=1, the live model a talk goes to:
-    /// OPENVOICE_LIVE_URL, as `ws://127.0.0.1:8080/ws/amphionlive`. Unset,
-    /// empty or "none": the pipeline.
+    /// OPENVOICE_LIVE_URL, as `ws://127.0.0.1:8080/ws/amphionlive`; the
+    /// address says which model it is (listen/converse/live/model.rs).
+    /// Unset, empty or "none": the pipeline.
     pub fn live_url() -> io::Result<Option<String>> {
         let labs = env::var_os("OPENVOICE_LABS").is_some_and(|v| v == "1");
         let Some(url) =
@@ -349,9 +350,13 @@ impl Worker {
         let parsed = reqwest::Url::parse(&url).map_err(|_| invalid())?;
         // No TLS here, so only a model on this machine: the microphone goes
         // to it without a pause.
-        if parsed.scheme() != "ws"
-            || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
-        {
+        let here = match parsed.scheme() {
+            "ws" => matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")),
+            // LLaDA3.0-Live's server answers only to this name.
+            "http" => parsed.host_str() == Some("127.0.0.1") && parsed.path() == "/",
+            _ => false,
+        };
+        if !here {
             return Err(invalid());
         }
         Ok(Some(url))

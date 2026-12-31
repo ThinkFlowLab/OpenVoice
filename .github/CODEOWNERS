@@ -18,7 +18,7 @@
 /docs/subsystems/model-workers.md @xiaopyyy @TinaZhang66
 /docs/verification/ @xiaopyyy @TinaZhang66
 
-# Converse (planned). Add full-duplex implementation paths as they land.
+# Speak: talking with Agent aloud, with barge-in (the talk window).
 /docs/subsystems/full-duplex.md @xiaopyyy @YunyiZhuAlex
 /docs/full-duplex-sequence*.svg @xiaopyyy @YunyiZhuAlex
 /docs/cross-device-handoff.md @xiaopyyy @YunyiZhuAlex

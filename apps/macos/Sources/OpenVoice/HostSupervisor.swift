@@ -16,7 +16,7 @@ final class HostSupervisor: ObservableObject {
         case host, asr, asrFast, llm
         /// The embedding model for notes folders, run only while notes are on.
         case embed
-        /// Labs: the talk window's worker (host/workers/mlx_agent.py): the voice, with
+        /// The talk window's worker (host/workers/mlx_agent.py): the voice, with
         /// the fast speech and text models in the same process (`carrying`).
         case voice
 
@@ -657,6 +657,7 @@ final class HostSupervisor: ObservableObject {
             : fastOnly ? ["OPENVOICE_ASR_URL": "http://127.0.0.1:\(Service.asrFast.port)", "OPENVOICE_ASR_MODEL": fastName]
             : ["OPENVOICE_ASR_FAST_URL": "none"]
         let worker = "http://127.0.0.1:\(Service.voice.port)"
+        // Talk has left Labs in the app (D-013), but the host still gives a voice only with OPENVOICE_LABS=1.
         var talk = talking ? ["OPENVOICE_LABS": "1", "OPENVOICE_ASR_FAST_URL": worker, "OPENVOICE_LLM_URL": worker,
                               "OPENVOICE_TTS_URL": worker, "OPENVOICE_TTS_MODEL": voiceModel] : [:]
         if talking, fastOnly { talk["OPENVOICE_ASR_URL"] = worker }

@@ -37,5 +37,5 @@ Turning jobs off (`OPENVOICE_JOBS` unset) deletes the `jobs` folder at the next 
 ## Not built yet
 
 - Summarize and respond for a job. A long recording's transcript is longer than the text model's context, so its summary needs to be made piece by piece first.
-- Speaker labels on a job (Meetings).
+- Speaker labels on a job (meetings, in Listen).
 - A client: the macOS app doesn't send files to `/v1/jobs` yet.

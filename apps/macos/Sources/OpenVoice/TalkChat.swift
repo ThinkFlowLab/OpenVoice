@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Labs: talking with Agent. Like Agent mode it has a window of its own that
+/// Talking with Agent (Speak). Like Agent mode it has a window of its own that
 /// floats over every app and keeps the conversation of this run; unlike it,
 /// the answers are spoken and the user can talk over them. One talk is one
 /// `/v1/listen` session with `talk` on, open until End.

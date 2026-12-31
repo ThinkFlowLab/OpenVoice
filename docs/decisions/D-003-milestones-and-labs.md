@@ -1,6 +1,6 @@
 # D-003: Milestones are features; later ones land behind Labs
 
-**Status:** Accepted, 2026-12-07
+**Status:** Replaced by [D-013](D-013-roadmap-regrouped.md)
 
 ## Context
 

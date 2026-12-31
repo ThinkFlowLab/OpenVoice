@@ -4,7 +4,7 @@ This is the only interface between OpenVoice clients (desktop input method, phon
 
 Machine-readable form of the HTTP part: [`openapi.yaml`](openapi.yaml). The one WebSocket, `/v1/listen`, is specified below only (OpenAPI has no WebSocket type).
 
-**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` are a Labs feature until the Meetings milestone, and `POST /v1/speak` until the Speak milestone. `talk` in `/v1/listen` is a Labs feature until Converse, in the macOS Rust host (`host/macos-rust`) only. How the host is built behind it: [subsystems/](subsystems/README.md).
+**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` and `POST /v1/speak` are Labs features. `talk` in `/v1/listen` is part of the Speak milestone, in the macOS Rust host (`host/macos-rust`) only; the host still needs `OPENVOICE_LABS=1` for it. How the host is built behind it: [subsystems/](subsystems/README.md).
 
 ## Principles
 
@@ -335,7 +335,7 @@ This is the one streaming route (#47). The client streams the microphone. The ho
 
 `start_ms` and `end_ms` are positions in the session's audio, in milliseconds from its first audio byte. They include the ~256 ms kept from before speech started, so `start_ms` to `end_ms` is exactly the audio the host recognised.
 
-`speaker` on `transcript` and `final` is a Labs feature until Meetings (see Speaker labels below).
+`speaker` on `transcript` and `final` is a Labs feature (see Speaker labels below).
 
 **Order.**
 - For each utterance: `speech_start`, any `partial`s, then `speech_end` or `speech_dropped`; later `transcript`, any `tool`/`confirm`/`delta`, then `final` or `error`.
@@ -438,6 +438,6 @@ Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible
 ## Out of scope for the Listen milestone (reserved)
 
 - Speech output (TTS) beyond the Labs `POST /v1/speak`: streamed audio, expressive reading and the director, in the Speak milestone (`docs/subsystems/tts-director.md`).
-- Full-duplex conversation beyond the Labs `talk` in `/v1/listen`: the Converse milestone (`docs/subsystems/full-duplex.md`).
+- Cross-device handoff: the Converse milestone (`docs/cross-device-handoff.md`).
 - `mode: "rewrite"` and `mode: "command"` (reserved).
 - User accounts, sync and history on the server.

@@ -1,4 +1,4 @@
-// Talking with the Agent (Labs until Converse): `talk: true` on a listen
+// Talking with the Agent (Speak; needs OPENVOICE_LABS=1): `talk: true` on a listen
 // session in respond mode. The answers are spoken, and the user can talk
 // over them.
 //

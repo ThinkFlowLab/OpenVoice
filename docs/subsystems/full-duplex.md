@@ -1,6 +1,6 @@
 # Full-Duplex
 
-Status: Labs, off by default, until the Converse milestone. In the macOS Rust host (`host/macos-rust`, `src/listen/converse.rs` and `src/talk.rs`); the Python host does not have it. The macOS app uses it in its talk window (Settings → Labs, off by default). The protocol is in the [reference](../reference.md#websocket-get-v1listen-the-streaming-route) ("Talking").
+Status: Speak milestone, off by default. In the macOS Rust host (`host/macos-rust`, `src/listen/converse.rs` and `src/talk.rs`); the Python host does not have it. The macOS app uses it in its talk window (Settings → Talk, off by default). The protocol is in the [reference](../reference.md#websocket-get-v1listen-the-streaming-route) ("Talking").
 
 **Owns:** talking with the Agent. The answers of a respond-mode session are spoken, and the user can talk over them. **Not a mode of its own:** it is Agent with a voice, so the same questions, tools, confirmations and history.
 
@@ -21,7 +21,7 @@ What did not change: sessions without `"talk": true` behave as before, there is 
 - **A speech server:** `OPENVOICE_TTS_URL` names an OpenAI-compatible `/v1/audio/speech` server that streams 24 kHz mono 16-bit PCM for `{"response_format": "pcm", "stream": true}`. `host/workers/start_local.sh` starts none on a Mac yet ([model-workers](model-workers.md)).
 - **The speech and text models** the Agent already uses. The fast speech model is used when the host has one.
 - **A client** that plays the voice, reports what it played and removes its own playback from the microphone.
-- **Labs:** the host runs with `OPENVOICE_LABS=1`. `GET /v1/capabilities` then shows `listen.talk: true`, and a client sends `"talk": true` in `start`, in respond mode. Without the speech server, `start` gets `speak_off`.
+- **`OPENVOICE_LABS=1`:** the host still needs it for the voice; the macOS app sets it when Talk is on. `GET /v1/capabilities` then shows `listen.talk: true`, and a client sends `"talk": true` in `start`, in respond mode. Without the speech server, `start` gets `speak_off`.
 
 ## When a turn ends
 

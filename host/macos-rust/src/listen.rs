@@ -201,7 +201,7 @@ pub(crate) struct Start {
     /// `speakers: true`: each sentence gets its speaker's label (Labs).
     speakers: bool,
     /// `talk: true`: the answers are spoken, and the user can talk over
-    /// them (Labs until Converse).
+    /// them (Speak; the host still needs OPENVOICE_LABS=1).
     talk: bool,
     options: Options,
 }

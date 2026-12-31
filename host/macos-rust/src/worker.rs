@@ -30,7 +30,7 @@ pub struct Worker {
     mt: Option<Route>,
     /// The embedding model's endpoint, while notes are on.
     embed: Option<Route>,
-    /// The voice (Labs until Speak): OPENVOICE_LABS=1 and OPENVOICE_TTS_URL.
+    /// The voice (Speak): still needs OPENVOICE_LABS=1, and OPENVOICE_TTS_URL.
     tts: Option<Route>,
     /// Labs: the model that drives the Mac.
     cua: Option<Route>,

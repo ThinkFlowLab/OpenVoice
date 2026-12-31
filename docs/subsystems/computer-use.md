@@ -54,7 +54,7 @@ Whatever the user approved, these checks (`policy.rs`, which holds the lists) re
 
 - typing into a secure text field, or into an element whose role, name or identifier contains "password";
 - acting in OpenVoice, the engine's own helper app, System Settings or Keychain Access;
-- acting in a password manager or in an app that runs what is typed into it (a terminal, a script editor);
+- acting in a password manager or in an app that runs what is typed into it (a terminal, a script editor; by name, `NEVER_BUNDLES`: the terminal inside a code editor is not known);
 - answering a macOS permission or authentication dialog;
 - pressing a key that types one character (`press_key` "a"): text goes through `type_text`, which is checked against its field.
 
@@ -68,7 +68,7 @@ Every task asks. There is no setting that asks nothing: a tool that changes anyt
   - the task's plan;
   - each app the first time (`This session` lasts until the host stops, `Always` is kept by the app and sent back in `computer.apps`);
   - a click on a control or menu item that sends, buys, deletes, quits or moves to the Trash, or on one that the engine cannot identify;
-  - Return, Enter or a ⌘ or ⌃ shortcut in a messaging or mail app, or in a window titled like a compose window ("New Message", "Re:", "Fwd:", "Reply", ...);
+  - Return, Enter or a ⌘ or ⌃ shortcut in a messaging or mail app, or in a window titled like a compose window ("New Message", "Re:", "Fwd:", "Reply", ...); there also a text with a line break, typed or pasted;
   - in every app, Delete, Backspace and any ⌘ or ⌃ shortcut that is not on the list of harmless ones (`HARMLESS` in `policy.rs`: select all, copy, find, tabs, zoom, ...); the question names the key;
   - quitting an app, moving files, moving files to the Trash, and running one of the user's shortcuts;
   - a web or Zoom link the model writes after it has seen something of this Mac, when the site is not one the user named or the link's query has words that are not theirs: text on a page or in a file could have asked for it, to carry off what else was read. The question shows the site and the link. A site counts as named by its address, and then any path on it opens, but not on another site under it (with "google.com" said, script.google.com asks: strangers own pages there) nor on another port of it; or by its name alone ("YouTube"), and then only its front page and its search do, since everyday words can be the name of anyone's site;

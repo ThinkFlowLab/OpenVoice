@@ -21,7 +21,7 @@ use tokio::task::JoinHandle;
 
 use super::Computer;
 use super::client::WorkerError;
-use super::policy::{PASTES, Target, Verdict, browses, check};
+use super::policy::{PASTES, SENDS, Target, Verdict, browses, check, sends};
 use super::prompt::{self, FINDER, MAIL, SAFARI, SHORTCUTS, TEXTEDIT};
 use super::reply::{self, plain, py_str, window_title};
 use super::screen::{compact, delta, screens};
@@ -2061,6 +2061,18 @@ impl Task {
         Ok(self.ask("action", &label, YES_NO).await? == "yes")
     }
 
+    /// A line break in a text is a Return: where that sends, it asks. The
+    /// engine takes none in `type_text` today, but that is its own rule.
+    async fn may_break(&mut self, app: &str, text: &str) -> Step<bool> {
+        let breaks = |c| "\n\r\u{b}\u{c}\u{85}\u{2028}\u{2029}".contains(c);
+        let title = window_title(&self.seen_text(app));
+        if !text.contains(breaks) || !sends(app, &title) {
+            return Ok(true);
+        }
+        let label = format!("{SENDS} (a line break in the text, in {app})");
+        Ok(self.ask("action", &label, YES_NO).await? == "yes")
+    }
+
     /// Runs one checked action, waits for the screen to settle, and queues
     /// what changed. `name` is the control's, for the step the user sees.
     async fn run_action(
@@ -2072,7 +2084,7 @@ impl Task {
         label: Option<String>,
     ) -> Step<String> {
         if let ("type_text" | "paste", Some(text)) = (op, args.get("text").and_then(Value::as_str))
-            && !self.may_type(app, &[text]).await?
+            && !(self.may_type(app, &[text]).await? && self.may_break(app, text).await?)
         {
             return Ok("refused: the user said no".into());
         }
@@ -4037,6 +4049,56 @@ mod tests {
                     0,
                     "{calls:?}"
                 );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_line_break_asks_where_return_sends() {
+        const MESSAGES: &str = "com.apple.MobileSMS";
+        const ASKED: &str = "ask This looks like it sends, buys or deletes something. Go ahead? (a line break in the text, in ";
+        let field = || json!({"1": {"role": "text field", "name": "Body", "identifier": ""}});
+        for (app, title, text, asks) in [
+            (MESSAGES, "Dana", "Hi\nBye", 1),
+            (MESSAGES, "Dana", "Hi\rBye", 1),
+            (MESSAGES, "Dana", "Hi\u{2028}Bye", 1),
+            (NOTES, "New Message", "Hi\nBye", 1),
+            // One line, or a window where Return sends nothing.
+            (MESSAGES, "Dana", "Hi. Bye", 0),
+            (NOTES, "Shopping", "Hi\nBye", 0),
+        ] {
+            for op in ["type_text", "paste"] {
+                // Into a box, and by keys to the app itself.
+                for r in [Some("1"), None] {
+                    for answer in ["yes", "no"] {
+                        if op == "paste" && r.is_none() {
+                            continue;
+                        }
+                        let mut act = json!({"op": op, "app": app, "text": text});
+                        if let Some(r) = r {
+                            act["ref"] = json!(r);
+                        }
+                        let mut desk = script("", json!({}), vec![]);
+                        desk.targets = field();
+                        desk.text = match title {
+                            "Dana" => "0 standard window Dana",
+                            "New Message" => "0 standard window New Message",
+                            _ => "0 standard window Shopping",
+                        };
+                        desk.action = answer;
+                        let desk = Arc::new(desk);
+                        let mut task = scripted(&desk, &[app]);
+                        task.opts.foreground = true;
+                        task.names.insert(app.into(), app.into());
+                        task.deadline = 100.0;
+                        let said = task.act(&act).await.unwrap_or_default();
+                        let calls = desk.calls.lock().unwrap().clone();
+                        let why = format!("{app} {title} {text:?} {op} {r:?} {said} {calls:?}");
+                        assert_eq!(count(&calls, ASKED), asks, "{why}");
+                        let typed = usize::from(asks == 0 || answer == "yes");
+                        assert_eq!(count(&calls, op), typed, "{why}");
+                    }
+                }
             }
         }
     }

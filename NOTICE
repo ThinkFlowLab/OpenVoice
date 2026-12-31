@@ -36,6 +36,13 @@ CPython and the host's Python packages, bundled in the macOS release (apps/macos
   CPython's licence is Contents/Resources/host/python/lib/python3.12/LICENSE.txt; each package's licence is in
   its .dist-info directory under Contents/Resources/host/site-packages.
 
+openJiuwen Computer Use, bundled in the macOS release (apps/macos/scripts/bundle-host.sh)
+  A release's disk image carries the wheel of openjiuwen-computeruse 0.1.1b1, with its helper app Jiuwen CUA
+  (https://github.com/openJiuwen-ai/computer-use). Changed: in _ax_read.abi3.so the string table is moved to an aligned
+  offset, so that macOS 27.3 loads it, and it is signed again. The engine is under the Apache License 2.0; it needs Pillow
+  (MIT-CMU) and regex (Apache-2.0 and CNRI-Python), which are there too. Each one's licence, and the engine's own notices, are in its .dist-info
+  directory under Contents/Resources/host/python/lib/python3.12/site-packages.
+
 vLLM and vllm-metal, bundled in the macOS release (apps/macos/scripts/bundle-runtime.sh)
   A release's disk image carries vLLM's macOS wheel and vllm-metal's release wheel (both Apache License 2.0)
   and the packages they need, each under its own licence, in the app's Contents/Resources/runtime/site-packages;

@@ -49,10 +49,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [text, output_language]
+              required: [text]
+              oneOf:
+                - required: [output_language]
+                  not: { required: [language] }
+                - required: [translation_pair]
               properties:
                 text: { type: string, maxLength: 8000 }
                 output_language: { type: string }
+                translation_pair: { $ref: "#/components/schemas/TranslationPair" }
+                language: { type: string, default: auto, description: "Source language in pair mode only" }
                 dictionary: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/DictTerm" } }
                 request_id: { type: string, maxLength: 64 }
       responses:
@@ -404,6 +410,13 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    TranslationPair:
+      type: array
+      minItems: 2
+      maxItems: 2
+      uniqueItems: true
+      items: { type: string }
+      description: "Rust only, when advertised. Two output codes from different families. zh, zh-Hans, zh-Hant and yue form one family. Either order works. The first is the fallback."
     DictateOptions:
       type: object
       additionalProperties: false
@@ -411,7 +424,8 @@ components:
         request_id: { type: string, maxLength: 64 }
         mode: { type: string, enum: [transcribe, polish, translate, respond, summarize], default: polish }
         language: { type: string, default: auto, description: "BCP-47 hint or 'auto'" }
-        output_language: { type: string, description: "Required for translate, optional for respond, rejected otherwise" }
+        output_language: { type: string, description: "Use this or translation_pair for translate. Optional for respond, rejected otherwise." }
+        translation_pair: { $ref: "#/components/schemas/TranslationPair" }
         speed: { type: string, enum: [accurate, fast], default: accurate }
         history:
           type: array
@@ -487,6 +501,7 @@ components:
         text: { type: string }
         raw: { type: string }
         language: { type: string }
+        output_language: { type: string, description: "Target selected for a nonempty paired translation, including translate_failed" }
         mode: { type: string, enum: [transcribe, polish, translate, respond, summarize] }
         tool_calls:
           type: array
@@ -554,7 +569,11 @@ components:
         output_languages:
           type: array
           items: { type: string }
-          description: Targets for `output_language` in translate mode
+          description: Targets for translation
+        translation_pairs:
+          type: array
+          items: { $ref: "#/components/schemas/TranslationPair" }
+          description: "Supported pairs, listed once each. Either order is accepted."
         tools:
           type: object
           properties:

@@ -95,7 +95,6 @@ final class DictationController: ObservableObject {
     private var inputMonitor: Any?
     private var overlay: any DictationOverlay { inputs.overlay }
     private var chat: AgentChat { .shared }
-    private var translations: TranslateLog { .shared }
     private var history: History { inputs.history() }
     private var settings: AppSettings { inputs.settings }
 
@@ -106,6 +105,7 @@ final class DictationController: ObservableObject {
         let hostBaseURL: URL
         let mode: DictationMode
         let outputLanguage: String?
+        let pairedLanguage: String?
         let endSilenceMs: Int
         let dictionary: [Vocabulary.Term]
         let replacements: [Vocabulary.Replacement]
@@ -128,6 +128,9 @@ final class DictationController: ObservableObject {
         let hostStarting: () -> Bool
         let walkthrough: () -> OnboardingStage?
         let translationKey: () -> Bool
+        let translationPairs: () -> [String: Set<String>]
+        let startTranslation: () -> Void
+        let logTranslation: (String, String?, String) -> Void
         let fastAvailable: () -> Bool
         let wait: (DictationMode, Bool) -> HostSupervisor.Wait?
         let context: () -> [String: String]
@@ -154,6 +157,9 @@ final class DictationController: ObservableObject {
                 hostStarting: { HostSupervisor.shared.state == .starting },
                 walkthrough: { KnownWindows.shared.walkthrough },
                 translationKey: { TranslateLog.shared.windowIsKey },
+                translationPairs: { HostSupervisor.shared.translationPairs },
+                startTranslation: { TranslateLog.shared.sessionDidStart() },
+                logTranslation: { TranslateLog.shared.add(source: $0, translation: $1, language: $2) },
                 fastAvailable: { HostStatus.shared.fastAvailable },
                 wait: { HostSupervisor.shared.wait(for: $0, fast: $1) },
                 context: { AppContext.current() }, source: { HistorySource.current() },
@@ -161,7 +167,8 @@ final class DictationController: ObservableObject {
                 vocabulary: { (Vocabulary.shared.terms, Vocabulary.shared.replacements) },
                 open: { o, receive in
                     HostListenSession(hostBaseURL: o.hostBaseURL, mode: o.mode, outputLanguage: o.outputLanguage,
-                                      endSilenceMs: o.endSilenceMs, dictionary: o.dictionary,
+                                      pairedLanguage: o.pairedLanguage, endSilenceMs: o.endSilenceMs,
+                                      dictionary: o.dictionary,
                                       replacements: o.replacements, speed: o.speed, cleanUp: o.cleanUp,
                                       history: o.history, context: o.context, form: o.form,
                                       pushToTalk: o.pushToTalk, draft: o.draft, computer: o.computer,
@@ -202,8 +209,8 @@ final class DictationController: ObservableObject {
         self.inputs = inputs
     }
 
-    /// The language this Translate session translates into.
-    private var targetLanguage = ""
+    /// Fixed-target sessions on older hosts omit the target in their results.
+    private var fixedTarget = ""
     /// Insert after I confirm: this session collects `draft` instead of
     /// pasting each sentence, for `target`, where the user started.
     private var confirming = false
@@ -389,6 +396,12 @@ final class DictationController: ObservableObject {
             fail(tr("Click where the translation should go, then start Translate.", "请先点一下要放译文的地方，再开始翻译。"))
             return
         }
+        if mode == .translate, let second = settings.pairedLanguage,
+           inputs.translationPairs()[settings.targetLanguage]?.contains(second) != true {
+            refuse(tr("This language pair is unavailable. In Settings → Translation, choose another pair or set Second language to None.",
+                      "暂时无法使用这组语言。请前往「设置 → 翻译」，选择其他语言组合或将「第二语言」设为「无」。"))
+            return
+        }
         // A host without the fast model would refuse every sentence.
         let speed: SpeechSpeed = inputs.fastAvailable() ? settings.speechSpeed : .accurate
         // Every sentence would fail while a model it needs is loading: the card
@@ -417,6 +430,7 @@ final class DictationController: ObservableObject {
         let options = SessionOptions(
             hostBaseURL: AppSettings.hostURL, mode: mode,
             outputLanguage: mode == .translate ? settings.targetLanguage : nil,
+            pairedLanguage: mode == .translate ? settings.pairedLanguage : nil,
             endSilenceMs: Self.endSilenceMs(for: mode, setting: settings.endSilenceMs),
             dictionary: terms, replacements: replacements, speed: speed.rawValue, cleanUp: settings.cleanUp,
             history: mode == .respond ? chat.history : [], context: context,
@@ -447,8 +461,8 @@ final class DictationController: ObservableObject {
             chat.sessionDidStart()
         } else {
             if mode == .translate {
-                targetLanguage = settings.targetLanguage
-                translations.sessionDidStart()
+                fixedTarget = settings.targetLanguage
+                inputs.startTranslation()
             }
             overlay.mode = mode
             overlay.onStop = { [weak self] in self?.stop() }
@@ -541,12 +555,12 @@ final class DictationController: ObservableObject {
         case .confirmAnswered:
             chat.actionSettled()
             if status == .listening { armSilenceTimer(after: .confirmAnswered) } else { waitForFinish() }
-        case .transcript(let text, let raw, _) where mode == .respond && drafting:
+        case .transcript(let text, let raw, _, _) where mode == .respond && drafting:
             armSilenceTimer(after: .answerDone)
             // To review: into the Agent window's box, asked only on Return.
             let heard = text.trimmingCharacters(in: .whitespacesAndNewlines)
             chat.addToDraft(heard.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : heard)
-        case .transcript(let text, let raw, let notes) where mode == .respond:
+        case .transcript(let text, let raw, let notes, _) where mode == .respond:
             armSilenceTimer(after: .answerDone)
             // Shown in the Agent window, never pasted: an answer landing in
             // whatever field has focus would be a surprise.
@@ -565,10 +579,12 @@ final class DictationController: ObservableObject {
                 replaceTarget = target
                 stop()
             }
-        case .translationFailed(let raw):
+        case .translationFailed(let raw, let outputLanguage):
             // Nothing is pasted or kept: the user sees what was lost.
             let heard = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !heard.isEmpty { translations.add(source: heard, translation: nil, language: targetLanguage) }
+            if !heard.isEmpty {
+                inputs.logTranslation(heard, nil, outputLanguage ?? fixedTarget)
+            }
             overlay.flash(.error(tr("Couldn't translate, so nothing was pasted: ", "翻译失败，未粘贴：") + heard), for: 4) { [weak self] in self?.sessionCard }
         case .summaryFailed(let raw):
             // Not pasted as a summary, but not lost either: a summary can follow minutes of speech.
@@ -578,7 +594,7 @@ final class DictationController: ObservableObject {
             history.add(heard, mode: .summarize, source: historySource)
             overlay.flash(.error(tr("Couldn't summarize, so what you said was copied: ", "摘要失败，已复制你说的内容：") + heard),
                           for: 4) { [weak self] in self?.sessionCard }
-        case .transcript(let text, let raw, _):
+        case .transcript(let text, let raw, _, let outputLanguage):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { clearLiveText(); break }
             if confirming {
@@ -586,7 +602,9 @@ final class DictationController: ObservableObject {
                 let heard = mode == .translate ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
                 history.add(heard, mode: mode, translation: mode == .translate ? text : nil,
                                    raw: raw, source: historySource)
-                if mode == .translate { translations.add(source: heard, translation: text, language: targetLanguage) }
+                if mode == .translate {
+                    inputs.logTranslation(heard, text, outputLanguage ?? fixedTarget)
+                }
                 if !overlay.isFlashing, let card = sessionCard { overlay.show(card) }
                 break
             }
@@ -603,7 +621,9 @@ final class DictationController: ObservableObject {
             let translation = rewritten ? text : nil
             history.add(heard, mode: mode, translation: mode == .translate ? text : nil,
                                summary: mode == .summarize ? text : nil, raw: raw, source: historySource)
-            if mode == .translate { translations.add(source: heard, translation: text, language: targetLanguage) }
+            if mode == .translate {
+                inputs.logTranslation(heard, text, outputLanguage ?? fixedTarget)
+            }
             guard pasted else {
                 if joined { _ = joiner.finish() }  // nothing to carry on: the next sentence starts afresh
                 overlay.flash(.error(copiedInstead(text)), for: 4) { [weak self] in self?.sessionCard }

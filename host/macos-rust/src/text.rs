@@ -51,30 +51,60 @@ impl Text {
         };
         let fields = match body(
             req,
-            &["request_id", "text", "output_language", "dictionary"],
+            &[
+                "request_id",
+                "text",
+                "output_language",
+                "translation_pair",
+                "language",
+                "dictionary",
+            ],
         )
         .await
         {
             Ok(fields) => fields,
             Err(response) => return response,
         };
-        let (Some(id), Some(text), Some(target), Some(dictionary)) = (
+        let (Some(id), Some(text), Some(dictionary)) = (
             request_id(&fields),
             source_text(&fields),
-            fields
-                .get("output_language")
-                .and_then(Value::as_str)
-                .filter(|s| tag(s)),
             Dictionary::parse(fields.get("dictionary")),
         ) else {
             return invalid();
         };
+        let output = fields.get("output_language");
+        let pair = fields.get("translation_pair");
+        if output.is_none() && pair.is_none() || output.is_some_and(|value| value == "") {
+            return invalid();
+        }
+        let language = match fields.get("language") {
+            None => "auto",
+            Some(value) if pair.is_some() => {
+                let Some(language) = value
+                    .as_str()
+                    .map(translate::source_code)
+                    .filter(|s| tag(s))
+                else {
+                    return invalid();
+                };
+                language
+            }
+            Some(_) => return invalid(),
+        };
+        let target = match translate::Target::parse(output, pair) {
+            Ok(target) => target,
+            Err(translate::PairError::Invalid) => return invalid(),
+            Err(translate::PairError::Unsupported) if pair.is_none() => {
+                return unsupported("Unsupported output_language.");
+            }
+            Err(translate::PairError::Unsupported) => {
+                return unsupported("Use either output_language or a supported translation_pair.");
+            }
+        };
         let Some(worker) = self.worker.as_ref().filter(|w| w.can_translate()) else {
             return unsupported("This host has no translation model.");
         };
-        if translate::name(target).is_none() {
-            return unsupported("Unsupported output_language.");
-        }
+        let target = target.resolve(text, language);
         let Some(translation) = worker.translate(text, target, &dictionary, &[]).await else {
             return fail(
                 StatusCode::BAD_GATEWAY,

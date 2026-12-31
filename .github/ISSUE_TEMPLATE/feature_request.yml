@@ -30,7 +30,6 @@ body:
       description: Where it fits in the README's release plan, if you know.
       options:
         - Listen
-        - Meetings
         - Speak
         - See
         - Converse

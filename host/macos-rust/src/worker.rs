@@ -30,7 +30,7 @@ pub struct Worker {
     mt: Option<Route>,
     /// The embedding model's endpoint, while notes are on.
     embed: Option<Route>,
-    /// The voice (Labs until Speak): OPENVOICE_LABS=1 and OPENVOICE_TTS_URL.
+    /// The voice (Speak): still needs OPENVOICE_LABS=1, and OPENVOICE_TTS_URL.
     tts: Option<Route>,
     /// Labs: the model that drives the Mac.
     cua: Option<Route>,
@@ -891,6 +891,14 @@ impl Worker {
             language = match name.trim() {
                 "English" => "en",
                 "Chinese" => "zh",
+                label if work == Work::PairedFinal => {
+                    let code = crate::translate::source_code(label);
+                    if crate::translate::name(code).is_some() {
+                        code
+                    } else {
+                        language
+                    }
+                }
                 _ => language,
             };
         }
@@ -898,7 +906,13 @@ impl Worker {
         // other type is a malformed reply.
         match data.get("language") {
             None | Some(Value::Null) => (),
-            Some(Value::String(given)) if (1..=32).contains(&given.len()) => language = given,
+            Some(Value::String(given)) if (1..=32).contains(&given.len()) => {
+                language = if work == Work::PairedFinal {
+                    crate::translate::source_code(given)
+                } else {
+                    given
+                };
+            }
             Some(_) => return Err(FAILED),
         }
         // As Python's str.strip: the transcript without surrounding
@@ -1370,6 +1384,8 @@ fn host(url: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Work {
     Final,
+    /// A final that also needs language names and regional tags for translation.
+    PairedFinal,
     Partial,
 }
 

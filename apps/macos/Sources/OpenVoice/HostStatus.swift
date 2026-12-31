@@ -39,7 +39,7 @@ final class HostStatus: ObservableObject {
 
     nonisolated static func fastAnswers(_ health: Health?) -> Bool { health?.backends["asr_fast"]?.ok == true }
 
-    /// Labs: whether the host can talk (`capabilities.listen.talk`): the Rust host, with a voice.
+    /// Whether the host can talk (`capabilities.listen.talk`): the Rust host, with a voice.
     @Published private(set) var offersTalk = false
 
     nonisolated static func offersTalk(_ capabilities: Data) -> Bool {

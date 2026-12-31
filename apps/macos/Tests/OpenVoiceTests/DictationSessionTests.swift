@@ -19,7 +19,7 @@ struct DictationSessionTests {
         }
 
         func final(_ text: String, raw: String = "spoken") {
-            receive(.transcript(text, raw: raw, notes: []))
+            receive(.transcript(text, raw: raw, notes: [], outputLanguage: nil))
         }
     }
 
@@ -78,6 +78,9 @@ struct DictationSessionTests {
         var input: DictationController.InputEvent?
         var installs = 0
         var removals = 0
+        var pairs: [String: Set<String>] = [:]
+        var translationStarts = 0
+        var translations: [TranslatedSentence] = []
         var endings = 0
         var refreshes = 0
         var attempts: [Paste] = []
@@ -126,7 +129,10 @@ struct DictationSessionTests {
             let controller = DictationController(inputs: .init(
                 settings: settings, history: { p.history }, overlay: p,
                 talkIsLive: { p.talk }, hostUsable: { p.usable }, hostStarting: { p.starting },
-                walkthrough: { nil }, translationKey: { false }, fastAvailable: { p.fast },
+                walkthrough: { nil }, translationKey: { false }, translationPairs: { p.pairs },
+                startTranslation: { p.translationStarts += 1 },
+                logTranslation: { p.translations.append(TranslatedSentence(source: $0, translation: $1, language: $2)) },
+                fastAvailable: { p.fast },
                 wait: { _, fast in
                     p.requestedFast.append(fast)
                     return p.wait
@@ -400,6 +406,49 @@ struct DictationSessionTests {
             case .loading: #expect(message == DictationController.describe(.loading(.asr)))
             }
             p.expectNoOutput()
+        }
+    }
+
+    enum Translation: CaseIterable { case unavailable, paired, fixed }
+
+    @Test(arguments: Translation.allCases)
+    func translationRespectsHostPairsAndResolvedTargets(scenario: Translation) throws {
+        try exercise { controller, p in
+            p.settings.targetLanguage = "en"
+            p.settings.pairedLanguage = scenario == .fixed ? nil : "zh"
+            p.pairs = scenario == .paired ? ["en": ["zh"]] : [:]
+            controller.toggle(.translate)
+            if scenario == .unavailable {
+                #expect(controller.status == .idle)
+                #expect(p.sessions.isEmpty)
+                #expect(p.requestedFast.isEmpty)
+                #expect(p.usage.isEmpty)
+                #expect(p.translationStarts == 0)
+                #expect(p.translations.isEmpty)
+                p.expectNoOutput()
+            } else {
+                let a = try #require(p.sessions.first)
+                #expect(a.options.mode == .translate)
+                #expect(a.options.outputLanguage == "en")
+                #expect(a.options.pairedLanguage == (scenario == .paired ? "zh" : nil))
+                #expect(p.translationStarts == 1)
+                let target = scenario == .paired ? "zh" : nil
+                a.receive(.transcript("Result.", raw: "Source", notes: [], outputLanguage: target))
+                a.receive(.translationFailed(raw: "Missed", outputLanguage: target))
+                a.receive(.done)
+                #expect(controller.status == .idle)
+                #expect(p.usage == [true, false])
+                #expect(p.endings == 1)
+                #expect(p.translations.map(\.source) == ["Source", "Missed"])
+                #expect(p.translations.map(\.translation) == ["Result.", nil])
+                let language = scenario == .paired ? "zh" : "en"
+                #expect(p.translations.map(\.language) == [language, language])
+                #expect(p.pasted == ["Result."])
+                #expect(p.copied.isEmpty)
+                let saved = try p.saved()
+                #expect(saved.map(\.text) == ["Source"])
+                #expect(saved.first?.translation == "Result.")
+            }
         }
     }
 

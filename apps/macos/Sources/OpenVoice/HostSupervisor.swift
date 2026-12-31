@@ -16,7 +16,7 @@ final class HostSupervisor: ObservableObject {
         case host, asr, asrFast, llm
         /// The embedding model for notes folders, run only while notes are on.
         case embed
-        /// Labs: the talk window's worker (host/workers/mlx_agent.py): the voice, with
+        /// The talk window's worker (host/workers/mlx_agent.py): the voice, with
         /// the fast speech and text models in the same process (`carrying`).
         case voice
 
@@ -98,6 +98,9 @@ final class HostSupervisor: ObservableObject {
     /// Whether the app may send audio to `AppSettings.hostURL`: only to an
     /// OpenVoice host, never to another program on the port.
     var hostIsUsable: Bool { state == .running || state == .external }
+    /// The connected host can differ from the selected one after a fallback
+    /// or when a server is already answering on the port.
+    @Published private(set) var translationPairs: [String: Set<String>] = [:]
 
     /// Why a session can't start yet: one of the models it needs is still
     /// loading, isn't downloaded, or couldn't start.
@@ -513,8 +516,9 @@ final class HostSupervisor: ObservableObject {
         if service == server(of: .llm), textModelForComputerUse != AppSettings.shared.computerUse.enabled,
            let pid = kept.removeValue(forKey: service) { await Self.end(pid) }
         let found = await Self.probe(service)
+        if service == .host { translationPairs = found.pairs }
         // Kept by the last quit but not answering: stopped, and started anew.
-        if found != .ours, let pid = kept.removeValue(forKey: service) { await Self.end(pid) }
+        if !found.isOurs, let pid = kept.removeValue(forKey: service) { await Self.end(pid) }
         switch found {
         case .ours:
             if let pid = kept.removeValue(forKey: service), kill(pid, 0) == 0 {
@@ -563,8 +567,7 @@ final class HostSupervisor: ObservableObject {
         }
         let deadline = ContinuousClock.now + service.readyTimeout
         while processes[service] === process && ContinuousClock.now < deadline {
-            if await Self.probe(service) == .ours {
-                states[service] = .running
+            if await probeReadiness(service, using: Self.probe) {
                 await HostStatus.shared.refresh()
                 // The host indexes at start-up, likely before this model loaded, then waits minutes to try again.
                 if service == .embed { await NotesAndTools.shared.reindex() }
@@ -577,6 +580,16 @@ final class HostSupervisor: ObservableObject {
         if processes[service] === process {
             states[service] = .failed(tr("It didn't answer in time.", "没有及时响应。"))
         }
+    }
+
+    /// A stop or restart can replace the process while the probe is in flight.
+    func probeReadiness(_ service: Service, using probe: (Service) async -> Probe) async -> Bool {
+        guard let process = processes[service] else { return false }
+        let found = await probe(service)
+        guard processes[service] === process, found.isOurs else { return false }
+        if service == .host { translationPairs = found.pairs }
+        states[service] = .running
+        return true
     }
 
     /// An adopted server isn't the app's child, so nothing reports its exit:
@@ -657,6 +670,7 @@ final class HostSupervisor: ObservableObject {
             : fastOnly ? ["OPENVOICE_ASR_URL": "http://127.0.0.1:\(Service.asrFast.port)", "OPENVOICE_ASR_MODEL": fastName]
             : ["OPENVOICE_ASR_FAST_URL": "none"]
         let worker = "http://127.0.0.1:\(Service.voice.port)"
+        // Talk has left Labs in the app (D-013), but the host still gives a voice only with OPENVOICE_LABS=1.
         var talk = talking ? ["OPENVOICE_LABS": "1", "OPENVOICE_ASR_FAST_URL": worker, "OPENVOICE_LLM_URL": worker,
                               "OPENVOICE_TTS_URL": worker, "OPENVOICE_TTS_MODEL": voiceModel] : [:]
         if talking, fastOnly { talk["OPENVOICE_ASR_URL"] = worker }
@@ -872,6 +886,7 @@ final class HostSupervisor: ObservableObject {
         inputs?.lastLaunch = settings
         runningHost = wantedHost
         holdsRemovedApproval = false
+        processes[.host] = Process()
         restarting(.host)
         states[.host] = .running
     }
@@ -1186,7 +1201,20 @@ final class HostSupervisor: ObservableObject {
         }
     }
 
-    enum Probe { case nothing, ours, other }
+    enum Probe: Equatable {
+        case nothing, other
+        case ours([String: Set<String>])
+
+        var isOurs: Bool {
+            if case .ours = self { return true }
+            return false
+        }
+
+        var pairs: [String: Set<String>] {
+            if case .ours(let pairs) = self { return pairs }
+            return [:]
+        }
+    }
 
     /// What answers on the service's port: for the host, an OpenVoice host
     /// only if its capabilities say so; for a model server, its model list.
@@ -1198,17 +1226,24 @@ final class HostSupervisor: ObservableObject {
               let status = (response as? HTTPURLResponse)?.statusCode
         else { return .nothing }
         guard status == 200 else { return .other }
-        return service != .host || isOpenVoiceHost(data) ? .ours : .other
+        return service == .host ? hostProbe(data) : .ours([:])
     }
 
     /// Whether `/v1/capabilities` came from an OpenVoice host: a JSON object
     /// with the API contract's version and the modes it serves.
-    nonisolated static func isOpenVoiceHost(_ capabilities: Data) -> Bool {
+    nonisolated static func hostProbe(_ capabilities: Data) -> Probe {
         guard let object = try? JSONSerialization.jsonObject(with: capabilities) as? [String: Any],
               let contract = object["contract"] as? String, !contract.isEmpty,
               object["modes"] is [String]
-        else { return false }
-        return true
+        else { return .other }
+        // Capabilities list each pair once. Either order is valid.
+        var pairs: [String: Set<String>] = [:]
+        for pair in object["translation_pairs"] as? [[String]] ?? [] {
+            guard pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty, pair[0] != pair[1] else { continue }
+            pairs[pair[0], default: []].insert(pair[1])
+            pairs[pair[1], default: []].insert(pair[0])
+        }
+        return .ours(pairs)
     }
 
     nonisolated static let textModel = "mlx-community/Qwen3-4B-Instruct-2507-4bit"

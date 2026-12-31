@@ -48,7 +48,7 @@ https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
 - **Inference.** Local by default on vLLM/vLLM-Omni. Listen runs on vLLM (vllm-metal on a
   Mac) today; the Mac app runs its speech models on mlx-audio by default, which
   starts in seconds, with vLLM as a setting. vLLM-Omni is the planned runtime for a later Listen release,
-  and for speech output (Speak) and full duplex (Converse). Cloud models
+  and for speech output and barge-in (Speak). Cloud models
   are optional and need consent for each stage.
 - **Device boundary.** Personal data stays on the device. Only the
   selected audio or text leaves it, and only for stages you authorize.
@@ -128,7 +128,7 @@ Optional, all off by default. In the macOS app, the Notes & Tools tab sets the f
 - `OPENVOICE_MCP=host/mcp.example.json`: MCP tools, such as the example macOS server; actions ask before they run.
 - `OPENVOICE_NOTES=host/notes.example.json` (copy it and list your own folders): respond mode answers from your notes, read and embedded on this computer. Set it for `start_local.sh` too, which then starts the embedding server.
 - `OPENVOICE_STYLES=~/.openvoice/styles.json`: your own clean-up style per app or per kind of field (format in `docs/reference.md`).
-- `OPENVOICE_LABS=1`: features from later milestones, today speaker labels (setup in `host/README.md`).
+- `OPENVOICE_LABS=1`: features that are not finished yet, today speaker labels (setup in `host/README.md`) and computer use.
 
 `docs/reference.md` has the API and every setting; `.venv/bin/python -m pytest -q host` runs the tests.
 
@@ -139,6 +139,10 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
 - **Personal Host** (`host/`): streaming `/v1/listen`, clean-up, translation, voice answers with follow-ups, a local
   knowledge base and MCP tools that ask first.
 - **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and the Model tab: one dropdown per stage (a built-in model, one Ollama or LM Studio serves on this Mac, or another server), with its download, and the downloaded models to remove. A stage can go to your own server or a paid cloud model (any OpenAI-compatible server), only after you agree to what it sends there; its API key stays in the keychain ([cloud-provider](docs/subsystems/cloud-provider.md)).
+- **Talk window** (Speak, macOS app with the Rust host): talk with Agent aloud and talk over it. Settings → Talk, off by
+  default.
+- **Computer use** (See, Labs): Agent mode does tasks in the apps on your Mac. It asks before it starts and before it
+  uses each app.
 - **Release build** — Green pushes to `main` build candidates for [native verification](docs/verification/README.md).
 
 Not done yet: notarized builds and automatic updates, and the remaining Listen features in the app,
@@ -172,20 +176,21 @@ milestone can land early behind a Labs switch that is off by default.
      │       summary · local knowledge base · app-aware styles
      │       voice edits on selected text · local history · model manager
      │       hands-free listening · voice answers · tools that ask first (MCP)
-     │
-  MEETINGS   live transcription (mic + system audio) · speaker diarization
+     │       meetings: live transcription (mic + system audio) · speaker diarization
      │       live summary · linked minutes · meeting memory
      │       audio & video file transcription · consent first
      │
-  SPEAK      expressive reading: audiobooks, news, articles, email
+  SPEAK      talk with the agent aloud · barge-in: talk over it, it stops and answers
+     │       expressive reading: audiobooks, news, articles, email
      │       read selection & web pages · resume where you stopped
-     │       scheduled briefings · spoken answers · lexicon pronunciation
+     │       scheduled briefings · lexicon pronunciation
      │
-  SEE        multimodal input: voice + screen, images, video
+  SEE        computer use: the agent reads and works the apps on your Mac
+     │       multimodal input: voice + screen, images, video
      │       context fusion with the local knowledge base
      │       smart completion · live intent
      │
-  CONVERSE   full-duplex barge-in · cross-device handoff
+  CONVERSE   cross-device handoff
 ```
 
 Milestones are features, not platforms. OpenVoice starts on macOS
@@ -227,14 +232,12 @@ A voice input method: speak instead of type, in any app.
   speak.
 - **Voice answers with follow-ups.** Ask a question by voice and get a
   text answer. The session keeps the conversation, so follow-ups work.
-  Spoken answers arrive with TTS in Speak.
+  Spoken answers are in Speak's talk window.
 - **Tools that ask first.** OpenVoice is an MCP client. Read-only tools
   run directly; any other tool waits for a click or a spoken “yes”, and
   no answer counts as no.
 
-Platforms: macOS on Apple Silicon first; Windows and HarmonyOS next.
-
-### Meetings
+#### Meetings
 
 Keep up with a meeting while it is still happening.
 
@@ -255,10 +258,17 @@ Keep up with a meeting while it is still happening.
 - **Consent first.** A visible recording indicator, plus a reminder to
   get participants' consent before meeting mode starts.
 
+Platforms: macOS on Apple Silicon first; Windows and HarmonyOS next.
+
 ### Speak
 
-The agent reads to you in a natural, fitting voice.
+Talk with the agent aloud, and let it read to you in a natural, fitting voice.
 
+- **Talk with the agent.** A talk window where the agent answers with a
+  voice, holds the conversation and can use its tools. In the macOS
+  app: Settings → Talk, off by default.
+- **Barge-in.** The agent listens while it speaks. Say “stop”, “go back”
+  or “what does that mean?” and it stops at once, answers, then resumes.
 - **Expressive reading** of audiobooks (EPUB, TXT), news, articles,
   papers and email, with tone suited to headlines, body text, quotes
   and dialogue.
@@ -273,9 +283,11 @@ The agent reads to you in a natural, fitting voice.
 
 ### See
 
-Voice combined with what is on your screen, so the agent understands
-what you mean.
+The agent sees what is on your screen: it understands what you mean and
+can act in your apps.
 
+- **Computer use (Labs).** Agent mode does tasks in the apps on your
+  Mac. It asks before it starts a task and before it uses each app.
 - **Multimodal input.** Combine speech with the screen, images and
   video: “summarize this chart”, “reply to this email”, “what is wrong
   in this screenshot?”.
@@ -289,9 +301,6 @@ what you mean.
 
 ### Converse
 
-- **Full-duplex barge-in.** The agent listens while it speaks. Say
-  “stop”, “go back” or “what does that mean?” and it stops at once,
-  answers, then resumes.
 - **Cross-device handoff.** Continue long content on your phone from
   where the desktop stopped.
 

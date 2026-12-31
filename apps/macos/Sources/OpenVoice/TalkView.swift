@@ -314,7 +314,7 @@ struct TalkMark: View {
     }
 }
 
-/// The Labs tab: what talking is, whether it is ready, and the window.
+/// The Talk tab: what talking is, whether it is ready, and the window.
 struct TalkTab: View {
     @ObservedObject private var supervisor = HostSupervisor.shared
     @ObservedObject private var host = HostStatus.shared
@@ -335,7 +335,7 @@ struct TalkTab: View {
             if let problem = chat.problem {
                 Label(problem, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.orange)
             }
-            Text(tr("Labs: experimental. English works best.", "实验功能，目前英文效果最好。")).font(.caption).foregroundStyle(.secondary)
+            Text(tr("English works best.", "目前英文效果最好。")).font(.caption).foregroundStyle(.secondary)
         }
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

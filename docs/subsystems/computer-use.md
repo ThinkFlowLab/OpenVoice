@@ -1,6 +1,6 @@
 # Computer Use
 
-Status: Labs, on the Rust host only. Code: `host/macos-rust/src/desktop.rs` and `src/desktop/`: `task.rs` (the task loop), `policy.rs` (the checks), `client.rs` and `host/workers/desktop_worker.py` (the engine worker), `agent.rs` (the `do_on_mac` tool for `respond`). API: "Computer use (Labs)" in [reference.md](../reference.md).
+Status: See milestone, behind Labs, on the Rust host only. Code: `host/macos-rust/src/desktop.rs` and `src/desktop/`: `task.rs` (the task loop), `policy.rs` (the checks), `client.rs` and `host/workers/desktop_worker.py` (the engine worker), `agent.rs` (the `do_on_mac` tool for `respond`). API: "Computer use (Labs)" in [reference.md](../reference.md).
 
 **Owns:** letting Agent mode (respond) do a task in the apps on the user's Mac, step by step, with the user able to talk to it and stop it. **Depends on:** [voice-sessions](voice-sessions.md) for the `confirm` event and its answers, and [provider-router](provider-router.md) for the `cua` model route.
 
@@ -33,7 +33,7 @@ The engine's keys go to the app's active window. So a form is read and typed int
 |---|---|
 | Steps per task (model turns) | 30 |
 | Time per task, checked before each action; a question may still wait its own time past it | 300 s |
-| Time per engine call | 20 s; reading a file and a mail draft 40 s; a new document 50 s; a shortcut and a zip file 70 s. An action that runs out of its time in the worker may have been done: the task ends and says so |
+| Time per engine call | 20 s; quitting and hiding an app, copying a text and listing shortcuts 30 s; reading a file and a mail draft 40 s; a new document 50 s; a shortcut and a zip file 70 s. An action that runs out of its time in the worker may have been done: the task ends and says so |
 | Steps in a plan, and plans per task | 12, and 3 |
 | Actions per model reply | 6 |
 | Screen text sent to the model per step | 6,000 characters |
@@ -54,7 +54,7 @@ Whatever the user approved, these checks (`policy.rs`, which holds the lists) re
 
 - typing into a secure text field, or into an element whose role, name or identifier contains "password";
 - acting in OpenVoice, the engine's own helper app, System Settings or Keychain Access;
-- acting in a password manager or in an app that runs what is typed into it (a terminal, a script editor);
+- acting in a password manager or in an app that runs what is typed into it (a terminal, a script editor; by name, `NEVER_BUNDLES`: the terminal inside a code editor is not known);
 - answering a macOS permission or authentication dialog;
 - pressing a key that types one character (`press_key` "a"): text goes through `type_text`, which is checked against its field.
 
@@ -68,7 +68,7 @@ Every task asks. There is no setting that asks nothing: a tool that changes anyt
   - the task's plan;
   - each app the first time (`This session` lasts until the host stops, `Always` is kept by the app and sent back in `computer.apps`);
   - a click on a control or menu item that sends, buys, deletes, quits or moves to the Trash, or on one that the engine cannot identify;
-  - Return, Enter or a ⌘ or ⌃ shortcut in a messaging or mail app, or in a window titled like a compose window ("New Message", "Re:", "Fwd:", "Reply", ...);
+  - Return, Enter or a ⌘ or ⌃ shortcut in a messaging or mail app, or in a window titled like a compose window ("New Message", "Re:", "Fwd:", "Reply", ...); there also a text with a line break, typed or pasted;
   - in every app, Delete, Backspace and any ⌘ or ⌃ shortcut that is not on the list of harmless ones (`HARMLESS` in `policy.rs`: select all, copy, find, tabs, zoom, ...); the question names the key;
   - quitting an app, moving files, moving files to the Trash, and running one of the user's shortcuts;
   - a web or Zoom link the model writes after it has seen something of this Mac, when the site is not one the user named or the link's query has words that are not theirs: text on a page or in a file could have asked for it, to carry off what else was read. The question shows the site and the link. A site counts as named by its address, and then any path on it opens, but not on another site under it (with "google.com" said, script.google.com asks: strangers own pages there) nor on another port of it; or by its name alone ("YouTube"), and then only its front page and its search do, since everyday words can be the name of anyone's site;

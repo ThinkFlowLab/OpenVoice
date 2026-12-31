@@ -56,7 +56,12 @@ const RISKY_CJK: &[&str] = &[
     "废纸篓",
 ];
 
-const NEVER_PREFIXES: &[&str] = &["com.apple.systempreferences", "com.apple.keychainaccess"];
+const NEVER_PREFIXES: &[&str] = &[
+    "com.apple.systempreferences",
+    "com.apple.keychainaccess",
+    // Warp, a terminal: Stable, Preview, ...
+    "dev.warp.",
+];
 /// Password managers, system authentication prompts, and apps that run what
 /// is typed into them (a model must never run code). shortcut: named list,
 /// not a category check; extend when a new password manager/terminal shows up.
@@ -73,6 +78,11 @@ const NEVER_BUNDLES: &[&str] = &[
     "com.apple.terminal",
     "com.googlecode.iterm2",
     "com.apple.scripteditor2",
+    "com.mitchellh.ghostty",
+    "net.kovidgoyal.kitty",
+    "org.alacritty",
+    "com.github.wez.wezterm",
+    "co.zeit.hyper",
 ];
 /// macOS permission dialogs.
 const NEVER_PROCESSES: &[&str] = &["usernotificationcenter", "universalaccessauthwarn"];
@@ -141,7 +151,7 @@ const HARMLESS: &[&str] = &[
     "cmd+8",
     "cmd+9",
 ];
-const SENDS: &str = "This looks like it sends, buys or deletes something. Go ahead?";
+pub const SENDS: &str = "This looks like it sends, buys or deletes something. Go ahead?";
 const CHANGES: &str = "This key can change or delete something. Go ahead?";
 pub const PASTES: &str = "This pastes what is on the clipboard. Go ahead?";
 const MODIFIERS: &[(&str, &str)] = &[
@@ -226,14 +236,19 @@ fn key(text: &str) -> (HashSet<String>, String) {
     (parts.into_iter().collect(), key)
 }
 
-/// Why this action needs the user's yes, or None.
-fn risky(action: &str, target: &Target, text: &str) -> Option<&'static str> {
+/// Whether Return, or a line break in a text, can send a message here.
+pub fn sends(bundle_id: &str, window_title: &str) -> bool {
     // shortcut: a compose window is recognised by its title only; misses one
     // titled after its subject alone.
     static COMPOSE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)compose|reply|new message|(?:^|[^a-z])(?:re|fwd?):|写邮件|回复|新邮件")
             .unwrap()
     });
+    MESSAGING.contains(&bundle_id.to_lowercase().as_str()) || COMPOSE.is_match(window_title)
+}
+
+/// Why this action needs the user's yes, or None.
+fn risky(action: &str, target: &Target, text: &str) -> Option<&'static str> {
     if action.contains("click") {
         let labels = [target.name, target.identifier];
         let named = labels.iter().any(|label| {
@@ -266,8 +281,7 @@ fn risky(action: &str, target: &Target, text: &str) -> Option<&'static str> {
         if mods.contains(&"cmd") && key == "v" {
             return Some(PASTES);
         }
-        let messages = MESSAGING.contains(&target.bundle_id.to_lowercase().as_str())
-            || COMPOSE.is_match(target.window_title);
+        let messages = sends(target.bundle_id, target.window_title);
         if messages && (shortcut || key == "return" || key == "enter") {
             return Some(SENDS);
         }
@@ -379,6 +393,13 @@ mod tests {
             "com.apple.Terminal",
             "com.googlecode.iterm2",
             "com.apple.ScriptEditor2",
+            "dev.warp.Warp-Stable",
+            "dev.warp.Warp-Preview",
+            "com.mitchellh.ghostty",
+            "net.kovidgoyal.kitty",
+            "org.alacritty",
+            "com.github.wez.wezterm",
+            "co.zeit.hyper",
         ] {
             assert_eq!(
                 check("click", &app(bundle), &only(bundle), ""),

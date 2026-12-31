@@ -30,7 +30,7 @@ pub struct Worker {
     mt: Option<Route>,
     /// The embedding model's endpoint, while notes are on.
     embed: Option<Route>,
-    /// The voice (Labs until Speak): OPENVOICE_LABS=1 and OPENVOICE_TTS_URL.
+    /// The voice (Speak): still needs OPENVOICE_LABS=1, and OPENVOICE_TTS_URL.
     tts: Option<Route>,
     /// Labs: the model that drives the Mac.
     cua: Option<Route>,
@@ -891,6 +891,14 @@ impl Worker {
             language = match name.trim() {
                 "English" => "en",
                 "Chinese" => "zh",
+                label if work == Work::PairedFinal => {
+                    let code = crate::translate::source_code(label);
+                    if crate::translate::name(code).is_some() {
+                        code
+                    } else {
+                        language
+                    }
+                }
                 _ => language,
             };
         }
@@ -898,7 +906,13 @@ impl Worker {
         // other type is a malformed reply.
         match data.get("language") {
             None | Some(Value::Null) => (),
-            Some(Value::String(given)) if (1..=32).contains(&given.len()) => language = given,
+            Some(Value::String(given)) if (1..=32).contains(&given.len()) => {
+                language = if work == Work::PairedFinal {
+                    crate::translate::source_code(given)
+                } else {
+                    given
+                };
+            }
             Some(_) => return Err(FAILED),
         }
         // As Python's str.strip: the transcript without surrounding
@@ -1244,6 +1258,24 @@ impl Worker {
             .await
     }
 
+    /// As `chat_once`, with how likely each first token was (`logprobs`)
+    /// when the server can say.
+    pub async fn chat_once_sure(&self, body: Value) -> Option<Value> {
+        let mut sure = body.clone();
+        (sure["logprobs"], sure["top_logprobs"]) = (true.into(), 20.into());
+        let request = self
+            .chat
+            .as_ref()?
+            .request(&self.client, Method::POST, "/v1/chat/completions")
+            .header("Content-Type", "application/json")
+            .body(sure.to_string());
+        let response = request.send().await.ok()?;
+        if matches!(response.status().as_u16(), 400 | 422) {
+            return self.chat_once(body).await; // it does not know them
+        }
+        read_json(response, REPLY).await.ok()
+    }
+
     pub async fn chat_stream(&self, body: String) -> Option<reqwest::Response> {
         let route = self.chat.as_ref()?;
         let response = route
@@ -1320,7 +1352,10 @@ async fn response_json(
     request: reqwest::RequestBuilder,
     limit: usize,
 ) -> Result<Value, &'static str> {
-    let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
+    read_json(request.send().await.map_err(|_| UNAVAILABLE)?, limit).await
+}
+
+async fn read_json(mut response: reqwest::Response, limit: usize) -> Result<Value, &'static str> {
     match response.status().as_u16() {
         200 => (),
         503 => return Err(UNAVAILABLE),
@@ -1370,6 +1405,8 @@ fn host(url: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Work {
     Final,
+    /// A final that also needs language names and regional tags for translation.
+    PairedFinal,
     Partial,
 }
 

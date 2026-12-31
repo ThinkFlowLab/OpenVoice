@@ -33,7 +33,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 RATE = 24000
 FRAMES_PER_S = 12.5  # audio tokens the voice model writes per second of speech
@@ -156,6 +156,10 @@ class Chat(BaseModel):
     max_tokens: int = Field(default=512, ge=1)
     tools: list[dict] = Field(default_factory=list)
     stream: bool = False
+    # As OpenAI's, for the first token only and not in a stream: how sure a one-word answer is.
+    logprobs: bool = False
+    top_logprobs: int = Field(default=0, ge=0, le=20)
+    _top: list = PrivateAttr(default_factory=list)
 
 
 def longest(text):
@@ -284,7 +288,10 @@ def create_app(gpu, names, write, synthesize, transcriptions=None):
             message = dict(role="assistant", content=first)
             if calls.calls:
                 message["tool_calls"] = calls.calls
-            return {"object": "chat.completion", "model": req.model, "choices": [dict(index=0, message=message, finish_reason=end())]}
+            choice = dict(index=0, message=message, finish_reason=end())
+            if req._top:
+                choice["logprobs"] = {"content": [dict(req._top[0], top_logprobs=req._top)]}
+            return {"object": "chat.completion", "model": req.model, "choices": [choice]}
 
         def events():
             def event(delta, finish=None):
@@ -361,8 +368,14 @@ class Kept:
             self.all.pop(0)
 
 
+def likeliest(logprobs, n, tok, argsort):
+    """The n likeliest tokens, the first one first: `logprobs` holds one number for each token of the vocabulary."""
+    return [dict(token=tok.decode([i]), logprob=float(logprobs[i])) for i in argsort(-logprobs)[:n].tolist()]
+
+
 def writer(model, tok):
     """Qwen3 on mlx-lm. Keeps the work on the beginnings of the latest conversations, so a follow-up reads only what is new."""
+    import mlx.core as mx
     from mlx_lm import stream_generate
     from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
     from mlx_lm.sample_utils import make_sampler
@@ -378,6 +391,8 @@ def writer(model, tok):
         try:
             for r in stream_generate(model, tok, ids[same:], max_tokens=min(req.max_tokens, CONTEXT - len(ids)),
                                      sampler=make_sampler(temp=req.temperature), prompt_cache=cache):
+                if req.logprobs and req.top_logprobs and not req._top:
+                    req._top = likeliest(r.logprobs, req.top_logprobs, tok, mx.argsort)
                 if r.finish_reason != "stop":
                     tokens.append(r.token)
                 yield r.text, r.finish_reason

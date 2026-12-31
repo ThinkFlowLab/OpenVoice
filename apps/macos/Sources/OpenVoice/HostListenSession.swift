@@ -21,11 +21,11 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         case speechDropped
         /// The finished sentence: what to paste (in translate mode the
         /// translation) and what was heard; `notes`, the notes an Agent answer used.
-        case transcript(String, raw: String, notes: [String])
+        case transcript(String, raw: String, notes: [String], outputLanguage: String?)
         /// Translate: the sentence was heard (`raw`) but not translated
         /// (`translate_failed`); the host's `text` is then the untranslated
         /// sentence, which must not be pasted as a translation.
-        case translationFailed(raw: String)
+        case translationFailed(raw: String, outputLanguage: String?)
         /// Summary: what was heard (`raw`) couldn't be summarized
         /// (`summarize_failed`); the host's `text` is then the transcript,
         /// which must not be pasted as a summary.
@@ -38,7 +38,7 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         case confirmRequest(id: String, label: String, timeoutSeconds: Int)
         /// Agent: the user's spoken yes or no to a `confirmRequest`.
         case confirmAnswered
-        /// Labs: what happened in a talk (`voice`), instead of the events above.
+        /// What happened in a talk (`voice`), instead of the events above.
         case talk(TalkEvent)
         /// Labs: a computer-use task began (its text) / is about to take an action (the step's text).
         case taskStarted(String)
@@ -139,16 +139,16 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     /// `endSilenceMs`: how long a pause ends a sentence (200–2000).
     /// `dictionary`: words the speech model should expect, with their aliases
     /// (at most 500). `replacements`: the user's shortcuts (not sent in Agent).
-    /// `speed`: accurate or fast. `outputLanguage`: what translate mode
-    /// translates into. `history`: Agent's earlier exchanges, as
+    /// `speed`: accurate or fast. `outputLanguage`: the fixed target or the
+    /// first of two targets when `pairedLanguage` is set. `history`: Agent's earlier exchanges, as
     /// `{role, content}` (at most 20), so a question can follow up on them.
     /// `cleanUp`: Transcribe asks for the host's clean-up (see hostMode).
     /// `context`: where the text goes (AppContext).
     /// `form`: Summary's paragraph or bullets. `draft`: Agent writes the
     /// question down for the user to review (see hostMode).
-    /// `voice`: Labs, the session is a talk, and this plays its answers.
+    /// `voice`: the session is a talk, and this plays its answers.
     /// `computer`: Labs computer-use options (ComputerUseSettings.options), Agent only; the host refuses them in a talk.
-    init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, endSilenceMs: Int,
+    init(hostBaseURL: URL, mode: DictationMode, outputLanguage: String?, pairedLanguage: String? = nil, endSilenceMs: Int,
          dictionary: [Vocabulary.Term], replacements: [Vocabulary.Replacement] = [], speed: String, cleanUp: Bool, history: [[String: String]] = [],
          context: [String: String] = [:], form: String? = nil, pushToTalk: Bool = false, draft: Bool = false, voice: TalkAudio? = nil,
          computer: [String: Any]? = nil,
@@ -156,7 +156,9 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
         self.onEvent = onEvent
         self.voice = voice
         var options: [String: Any] = ["mode": Self.hostMode(mode, cleanUp: cleanUp, draft: draft), "language": "auto", "speed": speed]
-        if let outputLanguage {
+        if mode == .translate, let outputLanguage, let pairedLanguage {
+            options["translation_pair"] = [outputLanguage, pairedLanguage]
+        } else if let outputLanguage {
             options["output_language"] = outputLanguage
         }
         if !dictionary.isEmpty {
@@ -392,9 +394,13 @@ final class HostListenSession: NSObject, URLSessionWebSocketDelegate, @unchecked
     static func finalEvent(_ result: [String: Any]?) -> Event {
         let raw = result?["raw"] as? String ?? ""
         let warnings = result?["warnings"] as? [String] ?? []
-        if warnings.contains("translate_failed") { return .translationFailed(raw: raw) }
+        let outputLanguage = result?["output_language"] as? String
+        if warnings.contains("translate_failed") {
+            return .translationFailed(raw: raw, outputLanguage: outputLanguage)
+        }
         if warnings.contains("summarize_failed") { return .summaryFailed(raw: raw) }
-        return .transcript(result?["text"] as? String ?? "", raw: raw, notes: result?["notes"] as? [String] ?? [])
+        return .transcript(result?["text"] as? String ?? "", raw: raw, notes: result?["notes"] as? [String] ?? [],
+                           outputLanguage: outputLanguage)
     }
 
     /// What a `confirm` event's action would do, for the user:

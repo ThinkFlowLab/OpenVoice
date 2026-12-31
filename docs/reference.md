@@ -4,7 +4,7 @@ This is the only interface between OpenVoice clients (desktop input method, phon
 
 Machine-readable form of the HTTP part: [`openapi.yaml`](openapi.yaml). The one WebSocket, `/v1/listen`, is specified below only (OpenAPI has no WebSocket type).
 
-**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` are a Labs feature until the Meetings milestone, and `POST /v1/speak` until the Speak milestone. `talk` in `/v1/listen` is a Labs feature until Converse, in the macOS Rust host (`host/macos-rust`) only. How the host is built behind it: [subsystems/](subsystems/README.md).
+**Status:** all of this API is on `main` (`host/`). The speaker fields in `/v1/listen` and `POST /v1/speak` are Labs features. `talk` in `/v1/listen` is part of the Speak milestone, in the macOS Rust host (`host/macos-rust`) only; the host still needs `OPENVOICE_LABS=1` for it. How the host is built behind it: [subsystems/](subsystems/README.md).
 
 ## Principles
 
@@ -34,9 +34,10 @@ Without a token, the host serves only this machine's own pages: a request whose 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `request_id` | string (≤ 64) | generated | Client-generated id. Repeating a finished id within 10 minutes returns the same result (safe retry). |
-| `mode` | `"transcribe"` \| `"polish"` \| `"translate"` \| `"respond"` \| `"summarize"` | `"polish"` | `transcribe` = recognition only (plus the user's own `replacements`, if sent). `polish` = recognition, then LLM clean-up (fillers, false starts, self-corrections such as "2 p.m. No, 3 p.m." → "3 p.m.", punctuation, formatting). `translate` = recognition, then translation of the **raw** transcript into `output_language`; `raw` keeps what was said. `summarize` = recognition, then a short summary in the language spoken (see Summarize mode). Reserved for later: `"rewrite"`, `"command"`. |
+| `mode` | `"transcribe"` \| `"polish"` \| `"translate"` \| `"respond"` \| `"summarize"` | `"polish"` | `transcribe` = recognition only (plus the user's own `replacements`, if sent). `polish` = recognition, then LLM clean-up (fillers, false starts, self-corrections such as "2 p.m. No, 3 p.m." → "3 p.m.", punctuation, formatting). `translate` = recognition, then translation of the **raw** transcript into the fixed or paired target; `raw` keeps what was said. `summarize` = recognition, then a short summary in the language spoken (see Summarize mode). Reserved for later: `"rewrite"`, `"command"`. |
 | `language` | string | `"auto"` | BCP-47 hint (`en`, `zh`, `zh-Hant`, `yue`, ...) or `auto`. Mixed Chinese-English is normal and needs no flag. |
-| `output_language` | string | none | Required for `translate`, rejected for other modes (`400 unsupported_option`). One of `capabilities.output_languages` (`en`, `zh`, `zh-Hant`, `yue`, `ja`, `ko`, `fr`, `de`, `es`, …). |
+| `output_language` | string | none | For `translate`, send exactly one of `output_language` and `translation_pair`. A fixed target is one of `capabilities.output_languages` (`en`, `zh`, `zh-Hant`, `yue`, `ja`, `ko`, `fr`, `de`, `es`, …). Optional for `respond`. |
+| `translation_pair` | two codes from different language families | none | For `translate` on the Rust host when advertised in `capabilities.translation_pairs`. Either order works. The first language is the fallback. |
 | `speed` | `"accurate"` \| `"fast"` | `"accurate"` | `fast` uses the 4-bit speech model: about 100 ms faster, slightly more errors on mixed Chinese-English. `400 unsupported_option` when `capabilities.speeds` lacks it. |
 | `clean_up` | boolean | `true` | For `translate`: drop hesitations (`um`, `uh`, `ah`, `er`, `hmm`, `呃`, `嗯`) from English and Chinese speech before translating (in other languages such words can mean something: German `er` is "he"), so the translation has none. Words that may mean something (`you know`, `那个`, repeats) stay. A spoken self-correction ("at 2 p.m. No, 3 p.m.", "John. Sorry, I mean Jake", "两点的会。不对，三点") is resolved by the clean-up model first, so only "3 p.m." is translated; that one extra call (~0.2–0.3 s) happens only when such a cue is heard. `false` translates every word; `raw` always keeps them. Ignored by other modes (`polish` always resolves self-corrections). |
 | `form` | `"paragraph"` \| `"bullets"` | `"paragraph"` | For `summarize`: one short paragraph, or lines starting with `- `. Rejected for other modes (`400 unsupported_option`). |
@@ -166,6 +167,33 @@ Apps read this at start and hide what is not available.
 
 Response: `200 DictateResult`, or an error as above. This is the whole MVP: record until the hotkey is released, send, insert `text`.
 
+### Paired translation
+
+Choose any pair listed in `translation_pairs` by the Rust host's
+`GET /v1/capabilities`. For `/v1/listen` or `/v1/dictate`, send the two
+language codes in either order. For example, to translate between French
+and German, use these options.
+
+```json
+{"mode":"translate","language":"auto","translation_pair":["fr","de"]}
+```
+
+The host chooses one target per utterance. If it recognizes either language
+in the pair, it translates into the other. If the language is uncertain or
+outside the pair, it translates into the **first language**. Reverse the
+order to change the fallback. With voice detection off, the entire recording
+is one utterance.
+
+For direction selection, the host groups `zh`, `zh-Hans`, `zh-Hant` and `yue`
+into one family. A pair can include only one of these codes. With
+`["zh-Hant","en"]`, speech labeled `zh` goes to English and speech labeled
+`en-US` goes to Traditional Chinese. The output keeps the selected code.
+
+For a nonempty transcript, `output_language` reports the chosen target even
+on `translate_failed`. See the [Rust direction rules](../host/macos-rust/README.md#paired-translation)
+for mixed speech and the limits of language detection. The Python host
+requires a fixed `output_language`.
+
 ### Summarize mode
 
 - **`mode: "summarize"`** on `/v1/dictate` and `/v1/listen`: the transcript, without hesitations in English and Chinese, is summarized by the text model in the language spoken. `form` picks a paragraph or bullets; dictionary terms keep their spelling; `replacements` apply to the summary. `output_language` is rejected.
@@ -269,6 +297,12 @@ Summarize typed, pasted or selected text with the same model, prompt and checks 
 
 Translate typed, pasted or selected text. JSON body `{"text": "...", "output_language": "en", "dictionary": [DictTerm], "request_id": "..."}` (text ≤ 8000 characters). Returns `{"request_id", "source", "text", "output_language", "warnings", "timings_ms", "models"}`. Dictionary terms are kept as spelled. If the model gives no usable translation, the response is `502 mt_failed` (retryable): there is no recording to keep here.
 
+With [paired translation](#paired-translation), replace `output_language` with
+`translation_pair` and optionally supply the source `language`. For example,
+`{"text":"Bonjour","translation_pair":["fr","de"],"language":"fr"}` targets
+German. With `language` omitted or `auto`, the host infers the language from
+the text. The built-in detector recognizes English and Chinese only.
+
 ### `POST /v1/speak` (Labs)
 
 Read text aloud, for example a voice answer from respond mode. JSON body `{"text": "...", "language": "en", "voice": "ryan"}`:
@@ -335,7 +369,7 @@ This is the one streaming route (#47). The client streams the microphone. The ho
 
 `start_ms` and `end_ms` are positions in the session's audio, in milliseconds from its first audio byte. They include the ~256 ms kept from before speech started, so `start_ms` to `end_ms` is exactly the audio the host recognised.
 
-`speaker` on `transcript` and `final` is a Labs feature until Meetings (see Speaker labels below).
+`speaker` on `transcript` and `final` is a Labs feature (see Speaker labels below).
 
 **Order.**
 - For each utterance: `speech_start`, any `partial`s, then `speech_end` or `speech_dropped`; later `transcript`, any `tool`/`confirm`/`delta`, then `final` or `error`.
@@ -387,8 +421,8 @@ In respond mode the session keeps the conversation (20 turns) for the life of th
 | Event | Fields | What the client does |
 |---|---|---|
 | `say` | `utterance`, `text`, `aside`? | the voice starts on this piece of the answer: show it, as it is said. `aside: true`: words that are no part of the answer ("One moment.") |
-| `voice_pause` | | falls silent now, and keeps what is queued |
-| `voice_resume` | `heard` | plays on: "yeah" or "okay" was no interruption |
+| `voice_pause` | | turns the voice down now, or falls silent, and keeps what is queued |
+| `voice_resume` | `heard` | plays on: it was no interruption ("yeah", "okay"), or was said to someone else |
 | `voice_stop` | | drops what is queued, which can be nothing, and ends the pause: what comes next plays at full volume |
 | `interrupted` | `utterance`, `joined` | the user talked over the answer; `utterance` is the new turn. `joined: true`: the answer came too early, and what the user says is the rest of the same request, with the same `utterance` |
 | `tool_done` | `utterance`, `name`, `ok` | a lookup or action has ended; `ok: false` when it failed |
@@ -396,7 +430,7 @@ In respond mode the session keeps the conversation (20 turns) for the life of th
 What differs from a session without `talk`:
 - `final` ends an answer's text, not its voice. The answer's `say` events and audio, and an `error` with `tts_failed`, can come after it, so do not let go of the utterance at `final`.
 - `transcript`, `delta` and `final` can come again for the same `utterance`, with more words, when the user went on after a pause: they replace the first.
-- `speech_dropped` has only `utterance`, and can follow `speech_end`: nothing was said (a cough), or "go ahead" repeated a yes.
+- `speech_dropped` has only `utterance`, and can follow `speech_end`: nothing was said (a cough), it was said to someone else, or "go ahead" repeated a yes.
 - A `confirm` is also asked aloud. While the question plays, words that are its own (the microphone catching the voice) do not answer it. A spoken reply to it gets `speech_start` and `transcript` with `answer`, and no `speech_end`. Words that are neither yes nor no decline it and are the next utterance: after the `speech_start` the reply began with, they get `speech_start` and `speech_end` again with the new number.
 - A failed answer is an `error` with `utterance`; `tts_failed` when it could not be spoken, which can come after the answer's `final`. The session goes on.
 
@@ -438,6 +472,6 @@ Listen runs on vLLM (on a GPU) and vllm-metal (on a Mac), both OpenAI-compatible
 ## Out of scope for the Listen milestone (reserved)
 
 - Speech output (TTS) beyond the Labs `POST /v1/speak`: streamed audio, expressive reading and the director, in the Speak milestone (`docs/subsystems/tts-director.md`).
-- Full-duplex conversation beyond the Labs `talk` in `/v1/listen`: the Converse milestone (`docs/subsystems/full-duplex.md`).
+- Cross-device handoff: the Converse milestone (`docs/cross-device-handoff.md`).
 - `mode: "rewrite"` and `mode: "command"` (reserved).
 - User accounts, sync and history on the server.

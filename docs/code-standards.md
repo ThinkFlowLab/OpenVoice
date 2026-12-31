@@ -11,7 +11,7 @@ What every OpenVoice PR carries and what reviewers check before approving. The p
   - a subsystem change updates its doc in [subsystems/](subsystems/README.md), describing the code as merged, never an API that doesn't exist yet;
   - `README.md` and `README.zh-CN.md` change together (CI checks this). Other docs are English only; an older Chinese page such as `product-definition.zh-CN.md` may stay, and the English page is the reference.
 - **Description:** what changes and why, a **Checked:** section saying what was actually run (tests, a live run, on which machine), `Closes #N` for its issue, and `Depends on #N` in a stack.
-- **Label and milestone:** one of the existing labels, and the milestone the feature belongs to (Listen, Meetings, Speak, See, Converse). Later-milestone work lands behind `OPENVOICE_LABS=1`.
+- **Label and milestone:** one of the existing labels, and the milestone the feature belongs to (Listen, Speak, See, Converse). Unfinished work lands behind `OPENVOICE_LABS=1`.
 - **Commits:** the subject starts with the area (`host:`, `docs:`, `ci:`, `apps/macos:`) and says what changes; the body says why.
 
 ## Host (Python)

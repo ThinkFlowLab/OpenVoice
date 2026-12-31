@@ -184,10 +184,9 @@ fn control_within(frame: Message, limit: usize) -> Result<Value> {
 pub(crate) enum Mode {
     Transcribe,
     Polish,
-    /// `target`: a code from `translate::LANGUAGES`.
     Translate {
         clean_up: bool,
-        target: &'static str,
+        target: translate::Target,
     },
     Summarize(summary::Form),
     /// The Agent: the text model answers, with tools.
@@ -201,7 +200,7 @@ pub(crate) struct Start {
     /// `speakers: true`: each sentence gets its speaker's label (Labs).
     speakers: bool,
     /// `talk: true`: the answers are spoken, and the user can talk over
-    /// them (Labs until Converse).
+    /// them (Speak; the host still needs OPENVOICE_LABS=1).
     talk: bool,
     options: Options,
 }
@@ -349,7 +348,7 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             | "history" | "context" | "computer" => false,
             "form" => !summarizing,
             "output_language" => !translating && !responding,
-            "clean_up" => !translating,
+            "clean_up" | "translation_pair" => !translating,
             _ => true,
         })
     }) {
@@ -370,20 +369,14 @@ pub(crate) fn options(given: Option<&Value>, worker: Option<&Worker>) -> Result<
             Mode::Summarize(form)
         }
         _ if translating && worker.is_some_and(Worker::can_translate) => {
-            // As Python: a malformed tag is invalid; a missing, empty or
-            // unknown target is a supported option this host lacks.
-            let given = match value.get("output_language") {
-                None => return Err(UNSUPPORTED),
-                Some(tag) => tag.as_str().ok_or(BAD)?,
-            };
-            if !given.is_empty() && !context::valid_language(given) {
-                return Err(BAD);
-            }
-            let target = translate::LANGUAGES
-                .iter()
-                .find(|(code, _)| *code == given)
-                .map(|(code, _)| *code)
-                .ok_or(UNSUPPORTED)?;
+            let target = translate::Target::parse(
+                value.get("output_language"),
+                value.get("translation_pair"),
+            )
+            .map_err(|error| match error {
+                translate::PairError::Invalid => BAD,
+                translate::PairError::Unsupported => UNSUPPORTED,
+            })?;
             let clean_up = match value.get("clean_up") {
                 None => true,
                 Some(flag) => flag.as_bool().ok_or(BAD)?,
@@ -1403,12 +1396,19 @@ pub(crate) async fn process(
         (String::new(), options.language.clone(), json!({}))
     } else {
         let prompt = options.dictionary.prompt_with(&waiter.session_terms());
+        let work = match options.mode {
+            Mode::Translate {
+                target: translate::Target::Pair { .. },
+                ..
+            } => Work::PairedFinal,
+            _ => Work::Final,
+        };
         let recognition = worker.recognize(
             pcm,
             options.fast,
             prompt.as_deref(),
             &options.language,
-            Work::Final,
+            work,
         );
         match waiter.wait(recognition).await? {
             Ok(heard) => heard,
@@ -1453,6 +1453,7 @@ pub(crate) async fn process(
             timings[key] = ms.clone();
         }
     }
+    let mut resolved_target = None;
     let mut tool_calls = None;
     let mut found: Option<Vec<crate::notes::Hit>> = None;
     let mut looked = 0;
@@ -1485,6 +1486,10 @@ pub(crate) async fn process(
         "polish"
     } else if let Mode::Translate { clean_up, target } = options.mode {
         if !raw.is_empty() {
+            let code = target.resolve(raw, &language);
+            if matches!(target, translate::Target::Pair { .. }) {
+                resolved_target = Some(code);
+            }
             // Python's flow: the raw transcript is translated, not a cleaned
             // one. Only clear hesitations go first, in English and Chinese
             // ("er" is a German word), and a spoken self-correction is
@@ -1511,7 +1516,7 @@ pub(crate) async fn process(
             let source = options.replacements.apply(&source);
             let kept = options.replacements.kept(&source);
             let candidate = waiter
-                .wait(worker.translate(&source, target, &options.dictionary, &kept))
+                .wait(worker.translate(&source, code, &options.dictionary, &kept))
                 .await?;
             timings["translate"] = json!(started.elapsed().as_millis());
             match candidate {
@@ -1575,6 +1580,9 @@ pub(crate) async fn process(
         "request_id":options.id,"raw":heard,"text":text,"mode":mode,"language":language,
         "warnings":warnings,"models":models,"timings_ms":timings
     });
+    if let Some(code) = resolved_target {
+        result["output_language"] = json!(code);
+    }
     if tool_calls.is_some() {
         respond::noted(&mut result, found.as_deref(), looked);
     }

@@ -202,7 +202,7 @@ def create_app(transport=None, vad_factory=None, mcp=None, speaker_factory=None)
     # Respond-mode lookups send their query off the device: opt-in only (Local First, AGENTS.md).
     tools_on = os.getenv("OPENVOICE_TOOLS") == "1"
     styles_path = os.getenv("OPENVOICE_STYLES")  # the user's per-app and per-field styles (design: app-aware styles)
-    # Later-milestone features land behind Labs, off by default (AGENTS.md): speaker labels until Meetings.
+    # Unfinished features land behind Labs, off by default (AGENTS.md): speaker labels until meetings in Listen.
     labels_on = os.getenv("OPENVOICE_LABS") == "1" and (speaker_factory is not None or diarizer.available())
     speaker_factory = speaker_factory or (lambda: diarizer.DiarSession(diarizer.load()))
     speak_on = os.getenv("OPENVOICE_LABS") == "1" and "tts" in urls  # speech output, until Speak

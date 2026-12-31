@@ -19,8 +19,8 @@ A maintainer gives each issue:
 
 - **one label:** `bug`, `enhancement` or `documentation`; `known-limit` puts it in the release notes' Known limits.
   `good first issue` and `help wanted` mark work open to anyone.
-- **a milestone**, for a feature: Listen, Meetings, Speak, See or Converse, from the README's release plan. Work for a
-  later milestone lands behind the Labs switch ([AGENTS.md](../AGENTS.md)).
+- **a milestone**, for a feature: Listen, Speak, See or Converse, from the README's release plan. Unfinished work
+  lands behind the Labs switch ([AGENTS.md](../AGENTS.md)).
 
 To take an issue, say so in a comment. Read the comments first: someone may already be on it.
 

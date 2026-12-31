@@ -150,7 +150,7 @@ kbd { font-size: 0.85em; background: #1c2130; border: 1px solid #2f3647; border-
 .art-note svg { margin-top: 2px; stroke: var(--muted); }
 
 .roadmap-title { margin-top: 56px; font-size: 1.25rem; }
-.roadmap { list-style: none; padding: 0; margin: 18px 0 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; counter-reset: m; }
+.roadmap { list-style: none; padding: 0; margin: 18px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; counter-reset: m; }
 .roadmap li { position: relative; padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; gap: 4px; }
 .roadmap li span { color: var(--muted); font-size: 0.9rem; }
 .roadmap li em { font-style: normal; font-size: 0.78rem; color: var(--muted); margin-top: auto; padding-top: 8px; }

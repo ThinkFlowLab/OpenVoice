@@ -25,16 +25,17 @@ Guidance for agents working in this repo.
 - Features are planned as milestones in the `README.md` release plan:
   - Listen: voice input, filler clean-up, translation,
     summary, local knowledge base, hands-free listening, voice answers
-    (text output) and MCP tools that ask before acting.
-  - Meetings: diarization and minutes.
-  - Speak: TTS and expressive reading.
-  - See: multimodal input.
-  - Converse: full-duplex barge-in and cross-device handoff.
+    (text output), MCP tools that ask before acting, and meetings
+    (diarization and minutes).
+  - Speak: talking with Agent aloud with barge-in (the talk window),
+    and expressive reading.
+  - See: computer use, and multimodal input.
+  - Converse: cross-device handoff.
 - Milestones are features, not platforms. macOS comes first; Windows
   and HarmonyOS follow, starting with Listen; iOS and Android later.
-- Work for a later milestone may land early, but only behind a Labs
-  switch that is off by default. TTS stays behind it until Speak, and
-  full duplex until Converse.
+- Work that isn't finished may land early, but only behind a Labs
+  switch that is off by default. The talk window has left Labs (D-013);
+  speaker labels and computer use stay behind it until they are done.
 - Audio streams to the host only over the `/v1/listen` WebSocket (#47).
   Don't add a second streaming endpoint: extend `/v1/listen` instead
   (push-to-talk is its `vad: {"model": "off"}` option).

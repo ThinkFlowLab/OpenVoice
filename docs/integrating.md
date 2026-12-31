@@ -126,7 +126,7 @@ Measured on an M1 Max, with live speech:
 - a spoken "no" is understood about 0.2 s after it ends
 - 8 of 8 tool-choice cases picked the right tool, or no tool for ordinary questions (`host/eval`)
 
-## Who is speaking (Meetings, behind Labs)
+## Who is speaking (meetings, behind Labs)
 
 Speaker labels are behind a Labs switch that is off by default (setup in `host/README.md`).
 - When `GET /v1/capabilities` shows `listen.speakers: true`, send `"speakers": true` in the listen `start` message. Each `transcript` and `final` then carries `speaker: {id, score, also?}`. Voices are `S1`, `S2`, … within a session.

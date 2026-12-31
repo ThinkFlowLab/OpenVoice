@@ -1,6 +1,6 @@
 # Full-Duplex
 
-Status: Labs, off by default, until the Converse milestone. In the macOS Rust host (`host/macos-rust`, `src/listen/converse.rs` and `src/talk.rs`); the Python host does not have it. The macOS app uses it in its talk window (Settings → Labs, off by default). The protocol is in the [reference](../reference.md#websocket-get-v1listen-the-streaming-route) ("Talking").
+Status: Speak milestone, off by default. In the macOS Rust host (`host/macos-rust`, `src/listen/converse.rs` and `src/talk.rs`); the Python host does not have it. The macOS app uses it in its talk window (Settings → Talk, off by default). The protocol is in the [reference](../reference.md#websocket-get-v1listen-the-streaming-route) ("Talking").
 
 **Owns:** talking with the Agent. The answers of a respond-mode session are spoken, and the user can talk over them. **Not a mode of its own:** it is Agent with a voice, so the same questions, tools, confirmations and history.
 
@@ -21,7 +21,7 @@ What did not change: sessions without `"talk": true` behave as before, there is 
 - **A speech server:** `OPENVOICE_TTS_URL` names an OpenAI-compatible `/v1/audio/speech` server that streams 24 kHz mono 16-bit PCM for `{"response_format": "pcm", "stream": true}`. `host/workers/start_local.sh` starts none on a Mac yet ([model-workers](model-workers.md)).
 - **The speech and text models** the Agent already uses. The fast speech model is used when the host has one.
 - **A client** that plays the voice, reports what it played and removes its own playback from the microphone.
-- **Labs:** the host runs with `OPENVOICE_LABS=1`. `GET /v1/capabilities` then shows `listen.talk: true`, and a client sends `"talk": true` in `start`, in respond mode. Without the speech server, `start` gets `speak_off`.
+- **`OPENVOICE_LABS=1`:** the host still needs it for the voice; the macOS app sets it when Talk is on. `GET /v1/capabilities` then shows `listen.talk: true`, and a client sends `"talk": true` in `start`, in respond mode. Without the speech server, `start` gets `speak_off`.
 
 ## When a turn ends
 
@@ -31,7 +31,7 @@ The host finds turns with the same voice detector as dictation, with its own tim
 |---|---|
 | 160 ms | The host starts on the answer: recognition, then the text model. Nothing is shown, spoken or done yet. |
 | 400 ms | The answer is shown and spoken. |
-| 1200 ms | The same, when the words sound unfinished ("Can you tell me about", "and"). |
+| 1200 ms | The same, when the words sound unfinished ("Can you tell me about", "and") or only announce something ("By the way,", "Oh, before I forget,"). |
 
 If the user goes on before then, the answer is thrown away unseen, and both parts are heard again as one request. The same holds when the user talks over the first second of an answer: it came too early.
 
@@ -39,10 +39,22 @@ If the user goes on before then, the answer is thrown away unseen, and both part
 
 ## Talking over the voice
 
-- The voice is turned down as soon as speech is detected, about 0.1 s after it starts (`voice_pause`).
-- After 0.5 s, or when the user stops, the words decide. "Yeah", "okay", no words at all, or the voice's own words caught by the microphone: it goes on where it paused (`voice_resume`). Anything else stops it (`voice_stop`, `interrupted`) and is the next request.
-- While the user keeps talking, the words are read again every 0.3 s; after 3 s of nothing but such sounds, the voice goes on.
+- The voice is turned down as soon as speech is detected, about 0.1 s after it starts (`voice_pause`). If the sound lasts another 0.3 s, the macOS app holds the voice in silence; a cough only dips it, without a hole in the sentence.
+- After 0.5 s, or when the user stops, the words decide. "Yeah", "okay", no words at all, or the voice's own words caught by the microphone: it goes on where it paused (`voice_resume`). Other words stop it (`voice_stop`, `interrupted`) and are the next request, unless they were said to someone else (below).
+- While the user keeps talking, the words are read again every 0.3 s; after 3 s of such sounds, or of talk to someone else, the voice goes on. What the user says is still heard to its end (the last 15 s of it), and a request in it stops the voice then.
 - The conversation keeps an interrupted answer only as far as it was heard. The client reports what it played (`played`), so the model is never told it said something the user did not hear.
+
+## Said to someone else
+
+The microphone stays open, so it also hears the user talking to someone in the room, a phone call or the TV. The text model is asked one short question about each thing it hears: reply to it, or ignore it? It sees the last exchanges, as far as the user heard them. The first words of a talk are asked about too, since a TV may be on when it is opened.
+
+- **Over the voice:** asked once there are five words or the speech has ended. Two words ("Can you") could be said to anyone. If it was for someone else, the voice goes on (`voice_resume`).
+- **After the voice:** if it was for someone else, there is no answer (`speech_dropped`), and it is not kept in the conversation.
+- **Asked twice before it is ignored:** what the model would ignore in the talk is asked about once more by itself, and kept if the model is sure. In a talk it took "Skip this song" for speech to someone else. This uses the text server's `logprobs`; a server without them answers by the word alone.
+- **Not before 0.6 s of quiet:** a remark of two sentences is judged whole. "Yeah" and "okay" let the voice go on at once.
+- **"Stop", "wait", "hang on"** and the like always stop the voice, without asking the model.
+- **When in doubt, it is for us:** the first words of a talk are ignored only when the model is clear that they are not. Also when the model fails or takes over a second. It goes by the words alone, so a remark that could be a request ("What time are we leaving?") can still get an answer.
+- **Half sentences stay on this machine:** a text model on another one is asked only once the user has stopped.
 
 ## The voice
 
@@ -137,7 +149,7 @@ MiniCPM-o 5.5 does not say why it falls silent. After words over its voice it wa
 | [MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5-gguf) (35B, mixture of experts) | 69 GB (BF16); Apache-2.0 | Labs, as above |
 | [LLaDA3.0-Live](https://huggingface.co/inclusionAI/LLaDA3.0-Live) (7.9B, mixture of experts) | 22 GB; Apache-2.0 | Labs, as above |
 
-The last two were run at full size against the three models above, on a Mac Studio (M3 Ultra, 96 GB, macOS 27.2.1) on 30 December 2026. Best in bold.
+The last two were run at full size against the talk pipeline above (recognition, text and voice: "Three models" below), on a Mac Studio (M3 Ultra, 96 GB, macOS 27.2.1) on 30 December 2026. Best in bold.
 
 **Real voices:** 30 recordings of 12 people, from Full-Duplex-Bench v3. They are full of hesitations on purpose.
 
@@ -158,7 +170,7 @@ The last two were run at full size against the three models above, on a Mac Stud
 | An interruption ends to its answer starts | **0.57 s** | 0.90 s | 2.67 s |
 | Went on after "yeah"* | 7 of 9 | 2 of 10 | **10 of 10** |
 | Conversations with answers off the topic* | **0 of 10** | 3 of 10 | **0 of 10** |
-| Memory in use, about | **7 GB** | 41 GB | 75 GB |
+| Memory in use, about | **7 GiB** | 41 GiB | 70 GiB |
 
 \* Judged once, by a language model that read the answers, so approximate.
 
@@ -166,12 +178,34 @@ The last two were run at full size against the three models above, on a Mac Stud
 
 **How it was measured:**
 
-- One client played the recordings as the microphone in real time and timed all three the same way: sound louder than 0.008 RMS, in steps of 10 ms. No echo, no room, no tools connected.
-- Replies are timed only where the voice was silent when the user finished: 30, 24 and 25 of the 30 recordings.
-- The three models are the ones under [Speed](#speed), on the host of 4d223d4. The real voices were run with the fix of #413; without it one synthetic conversation could not be timed.
+- One client played the recordings as the microphone in real time and timed them all the same way: sound louder than 0.008 RMS, in steps of 10 ms. No echo, no room, no tools connected.
+- Replies are timed only where the voice was silent when the user finished: 30, 24 and 25 of the 30 recordings. On the 21 that all three could be timed on, the medians are 0.67, 0.87 and 2.13 s.
+- The three models are the ones under [Speed](#speed), on the host of 4d223d4. The real voices were run with the fix of #413; without it one synthetic conversation could not be timed, so its "yeah" is left out (7 of 9).
 - LLaDA3.0-Live ran in a community [MLX port](https://github.com/flyfishxu/llada3-live-mlx) (18f9890) with the original weights (a6f6eff). It was also told to answer in English, in one or two sentences, and not to ask for account details, as it did so in most answers before.
-- MiniCPM-o 5.5 ran in [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (93d0246) with the settings its guide gives, and what it had sent was played to the end after an interruption.
+- MiniCPM-o 5.5 ran in [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (93d0246) with the settings its guide gives, and what it had sent was played to the end after an interruption. The time to silence therefore includes that playback: it compares whole systems, not how fast each model notices.
 - These are not Full-Duplex-Bench scores: the benchmark grades tool use.
+
+**On vllm-omni.** Both live models were also run on GN100 servers (Linux, NVIDIA GB10) at full size: LLaDA3.0-Live with its maker's own server, MiniCPM-o 5.5 with llama.cpp-omni, and both with [vllm-omni](https://github.com/vllm-project/vllm-omni). MiniCPM-o 5.5 was run there in its maker's 4-bit version (AWQ) too. OpenVoice does not speak vllm-omni's protocol; this only shows whether the engine changes the picture. The same recordings, client and medians as above, 30 and 31 December 2026, one run each. The better engine for each model at full size in bold.
+
+| | LLaDA3.0-Live, own server | LLaDA3.0-Live, vllm-omni | MiniCPM-o 5.5, llama.cpp-omni | MiniCPM-o 5.5, vllm-omni | MiniCPM-o 5.5 in 4-bit, vllm-omni |
+|---|---:|---:|---:|---:|---:|
+| Real voices: the first of the answer (middle half) | **1.09 s** (0.94–1.27) | 1.56 s (1.36–2.47) | 2.08 s (1.84–2.24) | **1.96 s** (1.73–2.51) | 1.84 s (1.68–2.01) |
+| Real voices: answers more than 7 s late | **0 of 30** | 5 of 30 | 0 of 30 | 0 of 30 | 0 of 30 |
+| Real voices: spoke before the user was done | 17 of 30 | **1 of 30** | **10 of 30** | 11 of 30 | 11 of 30 |
+| Real voices: answered the right request* | 22 of 30 | **28 of 30** | 27 of 30 | **28 of 30** | 28 of 30 |
+| Synthetic voices: the first of the answer | **1.12 s** | 1.16 s | 2.31 s | **2.10 s** | 2.15 s |
+| Synthetic voices: silent after an interruption | 0.14 s (2 timed) | 0.27 s | 2.86 s | **2.69 s** | 2.56 s |
+| Synthetic voices: answers the interruption | 1.09 s (2 timed) | 0.97 s | 2.41 s | **2.16 s** | 2.27 s |
+| Synthetic voices: answers off the topic* | 7 of 10 | **5 of 10** | 0 of 10 | 0 of 10 | 0 of 10 |
+| Memory in use, about | **28 GiB** | 44 GiB | **69 GiB** | 79 GiB | 35 GiB |
+
+- MiniCPM-o 5.5 is about the same on both, and in 4-bit about the same as at full size with less than half the memory. LLaDA3.0-Live waits for the user on vllm-omni, but answers later and sometimes very late; its server itself keeps listening through the pauses. The reason is not known.
+- vllm-omni for MiniCPM-o 5.5: 43cab3ef with vLLM 0.36.0, weights 360ce87c, stopping for the user switched on; the first answer after a start took about 14 s and is left out. For LLaDA3.0-Live: the open pull request [vllm-omni#13425](https://github.com/vllm-project/vllm-omni/pull/13425) (362cc722). The 4-bit version ([AWQ](https://huggingface.co/openbmb/MiniCPM-o-5_5-AWQ), a1b37521) does not load in that vllm-omni as published: it needed local changes to the names of its layers, partly those of the open [vllm#79203](https://github.com/vllm-project/vllm/pull/79203), and the full version's reference voice. Part of vllm-omni's memory is a setting.
+- LLaDA3.0-Live's own server is its maker's (978590d). MiniCPM-o 5.5's speech encoder only starts on this GPU with `MTMD_BACKEND_DEVICE=CUDA0`.
+
+**In about 8 GiB.** MiniCPM-o 5.5 with its experts in about 3.4 bits (`mix_q3gud_im`) and read from the SSD as needed (`--moe-slot-bank 256 --moe-decode-window 48`), on llama.cpp-omni on the Mac Studio, 31 December 2026, one run of the ten synthetic conversations (two repeated, as another test overlapped them): 2.62 s to the first of the answer, 2.91 s to silence after an interruption and 2.59 s to answer it, with no answers off the topic*. In 4-bit with everything in memory (25.5 GiB) the first two were 2.45 and 2.48 s. The process used at most 7.9 GiB, or 10.4 GiB with the model files macOS keeps loaded, and nothing was swapped. A Mac with 16 GB, which is slower, has not been tried.
+
+**With tools.** MiniCPM-o 5.5 in 4-bit (`Q4_K_M`) on llama.cpp-omni, on the Mac Studio, with two made-up tools that the test client gave to llama.cpp-omni directly (OpenVoice gives a live model none): it still kept up with real time (at most 0.71 s of the engine's time for each second of sound, 0.24 s without tools), with three gaps of 0.2 to 0.4 s in seven answers that used a tool and none in the same seven without tools, for a player that starts 0.2 s late. A player that starts at once has three with tools and six without. It chose the right tool in all seven, got one order number wrong, made one more call with an invented number, and did not say the result in two.
 
 ## Echo
 

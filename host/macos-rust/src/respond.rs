@@ -340,15 +340,137 @@ async fn asks_for_mac(worker: &Worker, raw: &str) -> Option<bool> {
     let question = format!(
         "Does this request ask for something to be done on the user's Mac now, in an app (opening, quitting or using one; searching, writing, filling in or sending something there), rather than asking a question or making a remark? Answer yes or no.\n\nRequest: {raw}"
     );
-    let body = json!({"model": worker.models().llm, "temperature": 0, "max_tokens": 3,
-                      "messages": [{"role": "user", "content": question}]});
-    let reply = worker.chat_once(body).await?;
-    let said = reply["choices"][0]["message"]["content"].as_str()?;
-    let said = said.trim_matches(crate::noise::space).to_lowercase();
+    let said = word(worker, json!([{"role": "user", "content": question}])).await?;
     if said.starts_with("yes") {
         Some(true)
     } else if said.starts_with("no") {
         Some(false)
+    } else {
+        None
+    }
+}
+
+/// The text model's answer to a question that takes one word.
+async fn word(worker: &Worker, messages: Value) -> Option<String> {
+    let body = json!({"model": worker.models().llm, "temperature": 0, "max_tokens": 3,
+                      "messages": messages});
+    let reply = worker.chat_once(body).await?;
+    let said = reply["choices"][0]["message"]["content"].as_str()?;
+    Some(said.trim_matches(crate::noise::space).to_lowercase())
+}
+
+// "Was that said to the assistant?" got a no for most requests that were;
+// "reply or ignore" does not.
+const FOR_US: &str = "A voice assistant's microphone stays on during a conversation. You get the conversation and what was \
+heard next. Should the assistant reply to it, or ignore it?\nreply: anything the user could be saying to \
+a voice assistant. Telling the voice what to do: stop, hang on, wait while I do something, say that \
+again, speak up. A question or request about any topic, also one that has nothing to do with the \
+conversation so far, such as a reminder. An answer, a correction, or a remark about what it said or about \
+the user's own situation.\nignore: speech meant for someone else. The user talking to a person or a pet \
+nearby, a phone call, other people talking, TV or radio, or the user muttering to themselves. The \
+assistant is only a voice, with no body, family, office or day of its own: asking it to fetch, hold, open \
+or come, or what it did or will do, is meant for a person. So is speech that starts by calling someone by \
+name.\nIf it could be either, reply. Answer with one word: reply or ignore.";
+// Without the conversation: for the first words of a talk, and once more
+// for what would be ignored in one. In a talk the 4B took "Skip this song"
+// or "Text Marcus that the parcel came" for speech to someone else.
+const ALONE: &str = "A voice assistant's microphone stays on during a conversation. You get the conversation and what was \
+heard next. Should the assistant reply to it, or ignore it?\nreply: anything the user could be saying to \
+a voice assistant, on any topic, also one that has nothing to do with the conversation so far.\n- An \
+order that a phone, a computer or a smart speaker could carry out: play, pause, skip, mute, turn on, set, \
+open, close, remind, add, move, text, call, email someone. Also when this assistant can't do it.\n- A \
+question, or a request for advice, facts or words.\n- Telling the voice what to do: stop, hang on, wait \
+while I do something, say that again, speak up.\n- An answer, a correction, or a remark about what it \
+said or about the user's own situation.\nignore: speech meant for someone else. The user talking to a \
+person or a pet nearby, a phone call, other people talking, a broadcast, or the user muttering to \
+themselves. The assistant is only a voice, with no body, family, office or day of its own: what needs \
+hands or legs, such as fetching, holding, passing or coming, and what it did or will do, is meant for a \
+person. So is speech that calls someone by name to talk to them; naming someone to text, call or ask \
+about is not.\nIf it could be either, reply. Answer with one word: reply or ignore.";
+/// How much rather "reply" than "ignore" it must be: for the first words,
+/// where a no leaves the user without any answer, and to take back a no.
+const FIRST: f64 = -4.0;
+const SURE: f64 = 9.0;
+
+/// Whether `heard`, picked up by a microphone that stays open during
+/// `talk` (user and assistant messages, the latest last), was said to the
+/// assistant, rather than to someone in the room, on the phone or on TV.
+/// True when the model does not say within a second: the user is never
+/// ignored because a model failed.
+pub async fn for_us(worker: &Worker, talk: &[Value], heard: &str) -> bool {
+    let said: Vec<String> = talk
+        .iter()
+        .filter_map(|m| {
+            let who = match m["role"].as_str()? {
+                "user" => "User",
+                "assistant" => "Assistant",
+                _ => return None,
+            };
+            let text = m["content"].as_str().filter(|text| !text.is_empty())?;
+            Some(format!("{who}: {text}"))
+        })
+        .collect();
+    // The last three exchanges say what it is about.
+    let recent = said[said.len().saturating_sub(6)..].join("\n");
+    let alone = || {
+        let question = format!(
+            "(The user has just turned the assistant on. Nothing was said to it yet.)\n\nHeard next: \"{heard}\"\n\
+If it could be either, ignore."
+        );
+        leaning(worker, ALONE, question)
+    };
+    let question = format!("{recent}\n\nHeard next: \"{heard}\"");
+    let ours = async {
+        if said.is_empty() {
+            return alone().await.is_none_or(|sure| sure > FIRST);
+        }
+        leaning(worker, FOR_US, question)
+            .await
+            .is_none_or(|sure| sure > 0.0)
+            || alone().await.is_none_or(|sure| sure > SURE)
+    };
+    tokio::time::timeout(Duration::from_secs(1), ours)
+        .await
+        .unwrap_or(true)
+}
+
+/// How much rather the text model says "reply" than "ignore", by its first
+/// token; all or nothing when the server gives only the word, or refuses
+/// `logprobs`. `None` for anything else, or no answer.
+async fn leaning(worker: &Worker, system: &str, question: String) -> Option<f64> {
+    let body = json!({"model": worker.models().llm, "temperature": 0, "max_tokens": 3,
+                      "messages": [{"role": "system", "content": system},
+                                   {"role": "user", "content": question}]});
+    let reply = worker.chat_once_sure(body).await?;
+    let choice = &reply["choices"][0];
+    let top = choice["logprobs"]["content"][0]["top_logprobs"].as_array();
+    let sure = |word: &str| {
+        let tokens = top.into_iter().flatten();
+        let named = tokens.filter(|t| {
+            t["token"]
+                .as_str()
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case(word))
+        });
+        named.filter_map(|t| t["logprob"].as_f64()).reduce(f64::max)
+    };
+    // One that is not among the likeliest is less likely than all of them.
+    let least = || {
+        let tokens = top.into_iter().flatten();
+        tokens
+            .filter_map(|t| t["logprob"].as_f64())
+            .reduce(f64::min)
+    };
+    match (sure("reply"), sure("ignore")) {
+        (Some(reply), Some(ignore)) => return Some(reply - ignore),
+        (Some(reply), None) => return Some(reply - least()?),
+        (None, Some(ignore)) => return Some(least()? - ignore),
+        (None, None) => {}
+    }
+    let said = choice["message"]["content"].as_str()?.trim().to_lowercase();
+    if said.starts_with("reply") {
+        Some(f64::INFINITY)
+    } else if said.starts_with("ignore") {
+        Some(f64::NEG_INFINITY)
     } else {
         None
     }
@@ -963,6 +1085,11 @@ with only that request, even if you could answer it yourself.";
     } else {
         system += " You have no tools that act on the computer: asked to set a reminder, open something, send a \
 message or run a shortcut, say you can't do that here, and never claim it is done.";
+        if request.spoken.is_some() {
+            // Many of the 4B's spoken refusals said only that it can't.
+            system += " When you can't do or look up what is asked, say so in a few words, then give one short, \
+practical way the user can do it themselves.";
+        }
     }
     let language = request.output_language.and_then(crate::translate::name);
     if let Some(name) = language {

@@ -300,6 +300,71 @@ struct HostListenSessionTests {
         #expect(vad["model"] as? String == "off")
         #expect(vad["end_silence_ms"] == nil)
     }
+
+    /// Exercise the JSON receive path: only ordinary dictation suppresses a
+    /// numbered replay, and the set belongs to one HostListenSession.
+    @Test @MainActor func numberedFinalReplaysAreScopedToDictationConnections() async throws {
+        let first = #"{"type":"final","utterance":41,"result":{"text":"Again.","raw":"again"}}"#
+        let second = #"{"type":"final","utterance":42,"result":{"text":"Again.","raw":"again"}}"#
+        let unnumbered = #"{"type":"final","result":{"text":"Again.","raw":"again"}}"#
+
+        let dictation = try await receiveFinals(mode: .transcribe, voice: nil, frames: [first, first, second, unnumbered])
+        #expect(transcriptLines(dictation) == Array(repeating: "again|Again.", count: 3))
+
+        let agent = try await receiveFinals(mode: .respond, voice: nil, frames: [first, first])
+        #expect(transcriptLines(agent) == Array(repeating: "again|Again.", count: 2))
+
+        // TalkAudio is deliberately not started: this exercises Talk routing
+        // without opening a microphone or audio device.
+        let talk = try await receiveFinals(mode: .respond, voice: TalkAudio(), frames: [first, first])
+        #expect(talkAnswerLines(talk) == Array(repeating: "again|Again.", count: 2))
+
+        let nextConnection = try await receiveFinals(mode: .transcribe, voice: nil, frames: [first])
+        #expect(transcriptLines(nextConnection) == ["again|Again."])
+    }
+
+    @MainActor
+    private func receiveFinals(mode: DictationMode, voice: TalkAudio?, frames: [String]) async throws -> [HostListenSession.Event] {
+        let host = try SlowHost()
+        defer { host.shutdown() }
+        let port = try await host.start()
+        let captured = CapturedListenEvents()
+        let session = HostListenSession(hostBaseURL: URL(string: "http://127.0.0.1:\(port)")!, mode: mode,
+                                        outputLanguage: nil, endSilenceMs: 512, dictionary: [], speed: "accurate",
+                                        cleanUp: false, voice: voice) { captured.values.append($0) }
+        defer { session.cancel() }
+
+        try await host.waitForClient()
+        try host.open()
+        try await waitFor("start frame") { !host.received.isEmpty }
+        try host.send(#"{"type":"ready","request_id":"test"}"#)
+        try await waitFor("ready event") { captured.values.contains(.ready) }
+        for frame in frames { try host.send(frame) }
+        try host.send(#"{"type":"done"}"#, endsSession: true)
+        try host.close()
+        try await waitFor("done after final frames") { captured.values.contains(.done) }
+        return captured.values
+    }
+
+    private func transcriptLines(_ events: [HostListenSession.Event]) -> [String] {
+        events.compactMap { event in
+            guard case .transcript(let text, let raw, _) = event else { return nil }
+            return "\(raw)|\(text)"
+        }
+    }
+
+    private func talkAnswerLines(_ events: [HostListenSession.Event]) -> [String] {
+        events.compactMap { event in
+            guard case .talk(let talkEvent) = event,
+                  case .answered(_, let question, let answer, _) = talkEvent else { return nil }
+            return "\(question)|\(answer)"
+        }
+    }
+}
+
+@MainActor
+private final class CapturedListenEvents {
+    var values: [HostListenSession.Event] = []
 }
 
 /// Observe callbacks through delegate release and drain any already posted

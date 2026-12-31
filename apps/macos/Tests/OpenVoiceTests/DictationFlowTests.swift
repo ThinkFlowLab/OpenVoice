@@ -11,11 +11,12 @@ struct DictationFlowTests {
         #expect(DictationController.joined("It works.", "很好。") == "It works.很好。")
     }
 
-    @Test @MainActor func bothNewSettingsKeepTodaysBehaviourByDefault() {
-        let defaults = UserDefaults.standard
-        guard defaults.object(forKey: "holdToTalk") == nil, defaults.object(forKey: "insertMode") == nil else { return }
-        #expect(AppSettings.shared.holdToTalk == false)
-        #expect(AppSettings.shared.insertMode == .asYouSpeak)
+    @Test @MainActor func bothNewSettingsKeepTodaysBehaviourByDefault() throws {
+        try withTestDefaults { defaults in
+            let settings = AppSettings(defaults: defaults)
+            #expect(settings.holdToTalk == false)
+            #expect(settings.insertMode == .asYouSpeak)
+        }
     }
 
     @Test @MainActor func aHoldWhoseKeyUpWasMissedEndsWhenTheKeyIsFoundUp() async {

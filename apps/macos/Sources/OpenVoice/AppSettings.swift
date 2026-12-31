@@ -55,10 +55,11 @@ enum InsertMode: String {
 /// by the views that show them, and used only on the main actor.
 @MainActor
 final class AppSettings: ObservableObject {
-    static let shared = AppSettings()
+    static let shared = AppSettings(defaults: .standard)
+    private let defaults: UserDefaults
 
     @Published var appLanguage: AppLanguage {
-        didSet { UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage) }
+        didSet { defaults.set(appLanguage.rawValue, forKey: Keys.appLanguage) }
     }
 
     /// The host: the one inside the app (HostSupervisor), or one already
@@ -74,39 +75,39 @@ final class AppSettings: ObservableObject {
     /// The key that starts and stops dictation. Left Option by default:
     /// every Mac keyboard has one.
     @Published var transcribeHotkey: HotkeyOption {
-        didSet { UserDefaults.standard.set(transcribeHotkey.rawValue, forKey: Keys.transcribeHotkey) }
+        didSet { defaults.set(transcribeHotkey.rawValue, forKey: Keys.transcribeHotkey) }
     }
 
     /// The key that starts and stops Translate. Left Command by default:
     /// a tap on its own (see HotkeyMonitor) never collides with ⌘ shortcuts.
     @Published var translateHotkey: HotkeyOption {
-        didSet { UserDefaults.standard.set(translateHotkey.rawValue, forKey: Keys.translateHotkey) }
+        didSet { defaults.set(translateHotkey.rawValue, forKey: Keys.translateHotkey) }
     }
 
     /// The key that starts and stops Agent. Left Control by default.
     @Published var respondHotkey: HotkeyOption {
-        didSet { UserDefaults.standard.set(respondHotkey.rawValue, forKey: Keys.respondHotkey) }
+        didSet { defaults.set(respondHotkey.rawValue, forKey: Keys.respondHotkey) }
     }
 
     /// Whether Agent, started with text selected in another app, rewrites
     /// that text ("shorter", "more formal") and pastes the result over it.
     @Published var editSelection: Bool {
-        didSet { UserDefaults.standard.set(editSelection, forKey: Keys.editSelection) }
+        didSet { defaults.set(editSelection, forKey: Keys.editSelection) }
     }
 
     /// The key that starts and stops Summary. Right Option by default: a
     /// tap on Shift alone switches input sources in Chinese input methods.
     @Published var summaryHotkey: HotkeyOption {
-        didSet { UserDefaults.standard.set(summaryHotkey.rawValue, forKey: Keys.summaryHotkey) }
+        didSet { defaults.set(summaryHotkey.rawValue, forKey: Keys.summaryHotkey) }
     }
 
     @Published var summaryForm: SummaryForm {
-        didSet { UserDefaults.standard.set(summaryForm.rawValue, forKey: Keys.summaryForm) }
+        didSet { defaults.set(summaryForm.rawValue, forKey: Keys.summaryForm) }
     }
 
     /// The fixed target, or the first language of a pair and its fallback.
     @Published var targetLanguage: String {
-        didSet { UserDefaults.standard.set(targetLanguage, forKey: Keys.targetLanguage) }
+        didSet { defaults.set(targetLanguage, forKey: Keys.targetLanguage) }
     }
 
     /// The second language of a pair, or nil for a fixed target.
@@ -117,7 +118,7 @@ final class AppSettings: ObservableObject {
     /// How long a pause ends a sentence: the host's `vad.end_silence_ms`.
     /// Shorter pastes sooner but can cut a slow speaker off mid-sentence.
     @Published var endSilenceMs: Int {
-        didSet { UserDefaults.standard.set(endSilenceMs, forKey: Keys.endSilenceMs) }
+        didSet { defaults.set(endSilenceMs, forKey: Keys.endSilenceMs) }
     }
 
     /// Whether the permissions walkthrough was closed once; until then it
@@ -125,32 +126,32 @@ final class AppSettings: ObservableObject {
     /// Whether History keeps what was dictated. Off by default: like the
     /// host, the app stores nothing unless asked to.
     @Published var keepHistory: Bool {
-        didSet { UserDefaults.standard.set(keepHistory, forKey: Keys.keepHistory) }
+        didSet { defaults.set(keepHistory, forKey: Keys.keepHistory) }
     }
 
     /// How many days History keeps an entry; 0 keeps it until it is
     /// deleted (the default). History also keeps at most its latest 2000
     /// unpinned entries.
     @Published var historyKeepDays: Int {
-        didSet { UserDefaults.standard.set(historyKeepDays, forKey: Keys.historyKeepDays) }
+        didSet { defaults.set(historyKeepDays, forKey: Keys.historyKeepDays) }
     }
 
     @Published var hasCompletedOnboarding: Bool {
-        didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
+        didSet { defaults.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
     }
 
     /// Whether the three mode hotkeys start and stop listening. Off, modes
     /// are started from the menu bar dropdown and stopped with the card's
     /// Stop button (or Esc). On by default.
     @Published var useHotkeys: Bool {
-        didSet { UserDefaults.standard.set(useHotkeys, forKey: Keys.useHotkeys) }
+        didSet { defaults.set(useHotkeys, forKey: Keys.useHotkeys) }
     }
 
     /// Whether the model servers keep running after the app quits, so the
     /// next launch uses them instead of loading them again (#212). Off by
     /// default: they hold several GB of memory until logout.
     @Published var keepModelsLoaded: Bool {
-        didSet { UserDefaults.standard.set(keepModelsLoaded, forKey: Keys.keepModelsLoaded) }
+        didSet { defaults.set(keepModelsLoaded, forKey: Keys.keepModelsLoaded) }
     }
 
     nonisolated static func keepModelsLoaded(in defaults: UserDefaults) -> Bool {
@@ -163,28 +164,28 @@ final class AppSettings: ObservableObject {
     /// Holding a hotkey talks while it is held (push-to-talk). Off by
     /// default: ⌘, a default hotkey, is often held before a shortcut.
     @Published var holdToTalk: Bool {
-        didSet { UserDefaults.standard.set(holdToTalk, forKey: Keys.holdToTalk) }
+        didSet { defaults.set(holdToTalk, forKey: Keys.holdToTalk) }
     }
 
     @Published var insertMode: InsertMode {
-        didSet { UserDefaults.standard.set(insertMode.rawValue, forKey: Keys.insertMode) }
+        didSet { defaults.set(insertMode.rawValue, forKey: Keys.insertMode) }
     }
 
     @Published var cleanUp: Bool {
-        didSet { UserDefaults.standard.set(cleanUp, forKey: Keys.cleanUp) }
+        didSet { defaults.set(cleanUp, forKey: Keys.cleanUp) }
     }
 
     /// Whether a question spoken to Agent goes into the Agent window's box,
     /// to check and edit before it is asked, instead of being asked at once.
     /// Off by default.
     @Published var agentDraft: Bool {
-        didSet { UserDefaults.standard.set(agentDraft, forKey: Keys.agentDraft) }
+        didSet { defaults.set(agentDraft, forKey: Keys.agentDraft) }
     }
 
     /// Used only when the host has the fast model (HostStatus.fastAvailable).
     @Published var speechSpeed: SpeechSpeed {
         didSet {
-            UserDefaults.standard.set(speechSpeed.rawValue, forKey: Keys.speechSpeed)
+            defaults.set(speechSpeed.rawValue, forKey: Keys.speechSpeed)
             if speechSpeed != oldValue { HostSupervisor.shared.applySpeed() }
         }
     }
@@ -193,7 +194,7 @@ final class AppSettings: ObservableObject {
     @Published var speechModel: SpeechModel {
         didSet {
             guard speechModel != oldValue else { return }
-            UserDefaults.standard.set(speechModel.rawValue, forKey: SpeechModel.defaultsKey)
+            defaults.set(speechModel.rawValue, forKey: SpeechModel.defaultsKey)
             HostSupervisor.shared.applySpeechModel()
         }
     }
@@ -202,7 +203,7 @@ final class AppSettings: ObservableObject {
     @Published var speechRuntime: SpeechRuntime {
         didSet {
             guard speechRuntime != oldValue else { return }
-            UserDefaults.standard.set(speechRuntime.rawValue, forKey: SpeechRuntime.defaultsKey)
+            defaults.set(speechRuntime.rawValue, forKey: SpeechRuntime.defaultsKey)
             HostSupervisor.shared.applySpeechModel()
         }
     }
@@ -213,7 +214,7 @@ final class AppSettings: ObservableObject {
         didSet {
             guard HostSupervisor.appliesChoice(hostImplementation, was: oldValue,
                                                fellBack: HostSupervisor.shared.rustHostFellBack) else { return }
-            UserDefaults.standard.set(hostImplementation.rawValue, forKey: HostImplementation.defaultsKey)
+            defaults.set(hostImplementation.rawValue, forKey: HostImplementation.defaultsKey)
             HostSupervisor.shared.applyHostImplementation()
         }
     }
@@ -222,7 +223,7 @@ final class AppSettings: ObservableObject {
     /// (HostSupervisor.carrying). Off by default.
     @Published var agentTalk: Bool {
         didSet {
-            UserDefaults.standard.set(agentTalk, forKey: Keys.agentTalk)
+            defaults.set(agentTalk, forKey: Keys.agentTalk)
             guard agentTalk != oldValue else { return }
             if !agentTalk { TalkChat.shared.close() }  // ends a talk, and its open microphone
             HostSupervisor.shared.applyTalk()
@@ -232,7 +233,7 @@ final class AppSettings: ObservableObject {
     /// Labs: Agent operating Mac apps (Settings → Labs). Off by default.
     @Published var computerUse: ComputerUseSettings {
         didSet {
-            UserDefaults.standard.set(try? JSONEncoder().encode(computerUse), forKey: Keys.computerUse)
+            defaults.set(try? JSONEncoder().encode(computerUse), forKey: Keys.computerUse)
             // The engine path is applied when committed (Settings → Labs), not on each keystroke.
             if computerUse.enabled != oldValue.enabled { HostSupervisor.shared.applyNotesAndTools() }
         }
@@ -267,8 +268,8 @@ final class AppSettings: ObservableObject {
         static let computerUse = "computerUse"
     }
 
-    private init() {
-        let defaults = UserDefaults.standard
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
         appLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.appLanguage) ?? "") ?? .english
         let transcribe = HotkeyOption(rawValue: defaults.string(forKey: Keys.transcribeHotkey) ?? "") ?? .leftOption
         let translate = Self.free(HotkeyOption(rawValue: defaults.string(forKey: Keys.translateHotkey) ?? "") ?? .leftCommand,
@@ -299,9 +300,9 @@ final class AppSettings: ObservableObject {
         agentDraft = defaults.bool(forKey: Keys.agentDraft)
         agentTalk = defaults.bool(forKey: Keys.agentTalk)
         speechSpeed = SpeechSpeed(rawValue: defaults.string(forKey: Keys.speechSpeed) ?? "") ?? .accurate
-        speechModel = SpeechModel.chosen
-        speechRuntime = SpeechRuntime.chosen
-        hostImplementation = HostImplementation.chosen
+        speechModel = SpeechModel.choice(in: defaults)
+        speechRuntime = SpeechRuntime.choice(in: defaults)
+        hostImplementation = HostImplementation.choice(in: defaults)
         computerUse = defaults.data(forKey: Keys.computerUse).flatMap { try? JSONDecoder().decode(ComputerUseSettings.self, from: $0) } ?? ComputerUseSettings()
     }
 

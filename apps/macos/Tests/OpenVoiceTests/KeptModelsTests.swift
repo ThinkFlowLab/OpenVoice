@@ -26,11 +26,12 @@ import Testing
         #expect(KeptModels.load(from: file.appendingPathExtension("missing"), version: "0.1.190") == nil)
     }
 
-    @MainActor @Test func keepingModelsLoadedIsOffByDefault() {
-        let defaults = UserDefaults(suiteName: "kept-\(UUID().uuidString)")!
-        #expect(AppSettings.keepModelsLoaded(in: defaults) == false)
-        defaults.set(true, forKey: "keepModelsLoaded")
-        #expect(AppSettings.keepModelsLoaded(in: defaults) == true)
+    @MainActor @Test func keepingModelsLoadedIsOffByDefault() throws {
+        try withTestDefaults { defaults in
+            #expect(AppSettings.keepModelsLoaded(in: defaults) == false)
+            defaults.set(true, forKey: "keepModelsLoaded")
+            #expect(AppSettings.keepModelsLoaded(in: defaults) == true)
+        }
     }
 
     /// After a restart a kept process ID can belong to another program: it is neither ended nor adopted.

@@ -56,8 +56,10 @@ enum SpeechModel: String, CaseIterable, Identifiable {
 
     /// The user's choice; readable off the main actor, where the supervisor
     /// works out how to start a server.
-    nonisolated static var chosen: SpeechModel {
-        SpeechModel(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .qwen
+    nonisolated static var chosen: SpeechModel { choice(in: .standard) }
+
+    nonisolated static func choice(in defaults: UserDefaults) -> SpeechModel {
+        SpeechModel(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .qwen
     }
 }
 
@@ -74,8 +76,10 @@ enum SpeechRuntime: String, CaseIterable, Identifiable {
 
     static let defaultsKey = "speechRuntime"
 
-    nonisolated static var chosen: SpeechRuntime {
-        SpeechRuntime(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .mlx
+    nonisolated static var chosen: SpeechRuntime { choice(in: .standard) }
+
+    nonisolated static func choice(in defaults: UserDefaults) -> SpeechRuntime {
+        SpeechRuntime(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .mlx
     }
 }
 
@@ -91,7 +95,9 @@ enum HostImplementation: String, CaseIterable, Identifiable {
 
     static let defaultsKey = "hostImplementation"
 
-    nonisolated static var chosen: HostImplementation {
-        HostImplementation(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .rust
+    nonisolated static var chosen: HostImplementation { choice(in: .standard) }
+
+    nonisolated static func choice(in defaults: UserDefaults) -> HostImplementation {
+        HostImplementation(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .rust
     }
 }

@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import Carbon.HIToolbox
 import Testing
 @testable import OpenVoice
 
@@ -6,18 +7,19 @@ import Testing
 struct DictationSessionTests {
     // Keep the callback after its transport dies, like work already queued for the main actor.
     @MainActor private final class Trace {
+        let options: DictationController.SessionOptions
         let receive: DictationController.Receive
         weak var owner: Connection?
         var capturing = false
         var actions: [String] = []
-        var finals = HostListenSession.Finals()
 
-        init(_ receive: @escaping DictationController.Receive) { self.receive = receive }
+        init(_ options: DictationController.SessionOptions, _ receive: @escaping DictationController.Receive) {
+            self.options = options
+            self.receive = receive
+        }
 
-        func final(_ number: Int, _ text: String, raw: String = "spoken") {
-            if let event = finals.event(utterance: number, result: ["text": text, "raw": raw]) {
-                receive(event)
-            }
+        func final(_ text: String, raw: String = "spoken") {
+            receive(.transcript(text, raw: raw, notes: []))
         }
     }
 
@@ -44,6 +46,12 @@ struct DictationSessionTests {
         func cancel() { trace.actions.append("cancel") }
     }
 
+    private struct Paste: Equatable {
+        let text: String
+        let delete: Int
+        let fallback: String?
+    }
+
     @MainActor private final class Probe: DictationOverlay {
         var canStop = false
         var mode: DictationMode?
@@ -60,6 +68,20 @@ struct DictationSessionTests {
         var talk = false
         var sessions: [Trace] = []
         var usage: [Bool] = []
+        var usable = true
+        var starting = false
+        var wait: HostSupervisor.Wait?
+        var fast = false
+        var requestedFast: [Bool] = []
+        var target: InsertTarget?
+        var targetReads = 0
+        var input: DictationController.InputEvent?
+        var installs = 0
+        var removals = 0
+        var endings = 0
+        var refreshes = 0
+        var attempts: [Paste] = []
+        var pasteWorks = true
         var pasted: [String] = []
         var copied: [String] = []
         let settings: AppSettings
@@ -78,6 +100,7 @@ struct DictationSessionTests {
         }
 
         func expectNoOutput() {
+            #expect(attempts.isEmpty)
             #expect(pasted.isEmpty)
             #expect(copied.isEmpty)
             #expect(history.entries.isEmpty)
@@ -87,6 +110,8 @@ struct DictationSessionTests {
 
     private func exercise(_ body: (DictationController, Probe) throws -> Void) throws {
         try withTestDefaults { defaults in
+            // Seed before init. Changing speed afterwards would notify the real supervisor.
+            defaults.set(SpeechSpeed.fast.rawValue, forKey: "speechSpeed")
             let settings = AppSettings(defaults: defaults)
             settings.holdToTalk = true
             settings.insertMode = .asYouSpeak
@@ -99,27 +124,54 @@ struct DictationSessionTests {
             }
             let p = Probe(settings: settings, directory: directory)
             let controller = DictationController(inputs: .init(
-                settings: settings, history: p.history, overlay: p,
-                open: { receive in
-                    let trace = Trace(receive)
+                settings: settings, history: { p.history }, overlay: p,
+                talkIsLive: { p.talk }, hostUsable: { p.usable }, hostStarting: { p.starting },
+                walkthrough: { nil }, translationKey: { false }, fastAvailable: { p.fast },
+                wait: { _, fast in
+                    p.requestedFast.append(fast)
+                    return p.wait
+                },
+                context: { ["app": "Fixture"] },
+                source: { HistorySource(session: UUID(), app: "Fixture", appID: nil) },
+                selection: { nil }, vocabulary: { ([], []) },
+                open: { options, receive in
+                    let trace = Trace(options, receive)
                     p.sessions.append(trace)
                     let connection = Connection(trace, fails: p.fails)
                     trace.owner = connection
                     return connection
                 },
-                talkIsLive: { p.talk }, usage: { p.usage.append($0) },
-                paste: { text, delete, fallback in
-                    #expect(delete == 0)
-                    #expect(fallback == text)
-                    p.pasted.append(text)
-                    return true
+                usage: { p.usage.append($0) },
+                stopTask: { p.sessions.last?.actions.append("stopTask") },
+                endTranslation: { p.endings += 1 }, refresh: { p.refreshes += 1 },
+                target: { _ in p.targetReads += 1; return p.target },
+                paste: { _, text, delete, fallback in
+                    if p.target == nil {
+                        #expect(delete == 0)
+                        #expect(fallback == text)
+                    }
+                    p.attempts.append(Paste(text: text, delete: delete, fallback: fallback))
+                    if p.pasteWorks { p.pasted.append(text) }
+                    return p.pasteWorks
                 },
-                copy: { p.copied.append($0) }
+                copy: { p.copied.append($0) }, offerAccess: { _ in nil },
+                monitor: { notify in
+                    p.installs += 1
+                    p.input = notify
+                    return p.installs
+                },
+                removeMonitor: { token in
+                    #expect((token as? Int) == p.installs)
+                    p.removals += 1
+                    p.input = nil
+                }
             ))
             defer {
                 if controller.status == .listening || controller.status == .finishing {
                     p.sessions.last?.receive(.failed("test cleanup"))
                 }
+                #expect(p.input == nil)
+                #expect(p.installs == p.removals)
                 for trace in p.sessions {
                     #expect(!trace.capturing)
                     #expect(trace.owner == nil)
@@ -148,7 +200,7 @@ struct DictationSessionTests {
             #expect(next.capturing)
             failed.receive(.failed("late"))
             #expect(controller.status == .listening)
-            next.final(1, "Recovered.")
+            next.final("Recovered.")
             next.receive(.done)
             #expect(controller.status == .idle)
             #expect(p.pasted == ["Recovered."])
@@ -171,6 +223,11 @@ struct DictationSessionTests {
         try exercise { controller, p in
             controller.hold(.transcribe, .start)
             let old = try #require(p.sessions.first)
+            #expect(old.options.pushToTalk)
+            #expect(old.options.mode == .transcribe)
+            #expect(old.options.speed == "accurate")
+            #expect(old.options.context == ["app": "Fixture"])
+            #expect(p.requestedFast == [false])
             old.receive(.partial("one"))
             old.receive(.partial("two"))
             #expect(p.card == .live("two"))
@@ -185,9 +242,10 @@ struct DictationSessionTests {
             controller.toggle(.transcribe)
             try #require(p.sessions.count == 2)
             let current = p.sessions[1]
+            #expect(!current.options.pushToTalk)
             current.receive(.partial("current"))
             old.receive(.partial("stale"))
-            old.final(1, "Old.")
+            old.final("Old.")
             old.receive(.failed("old failure"))
             old.receive(.done)
             #expect(p.card == .live("current"))
@@ -196,7 +254,7 @@ struct DictationSessionTests {
             #expect(current.actions == ["start"])
             #expect(p.usage == [true, false, true])
             p.expectNoOutput()
-            current.final(1, "New.")
+            current.final("New.")
             current.receive(.done)
             #expect(controller.status == .idle)
             #expect(p.usage == [true, false, true, false])
@@ -215,38 +273,63 @@ struct DictationSessionTests {
             controller.toggle(.transcribe)
             #expect(controller.status == .finishing)
             #expect(!a.capturing)
-            #expect(a.actions == ["start", "release", "stop"])
+            #expect(a.actions == ["start", "stopTask", "release", "stop"])
             #expect(p.usage == [true])
-            a.final(1, "Again.")
-            a.final(2, "Again.")
+            a.final("Again.")
+            a.final("Again.")
             #expect(p.pasted == ["Again.", "Again."])
-            a.final(1, "Again.")
             a.receive(.done)
             a.receive(.done)
             a.receive(.failed("late"))
-            a.final(3, "Too late.")
+            a.final("Too late.")
             #expect(controller.status == .idle)
-            #expect(a.actions == ["start", "release", "stop", "cancel"])
+            #expect(a.actions == ["start", "stopTask", "release", "stop", "cancel"])
             #expect(p.usage == [true, false])
             #expect(p.pasted == ["Again.", "Again."])
             #expect(p.copied.isEmpty)
             let entries = try p.saved()
             #expect(entries.map(\.text) == p.pasted)
             let id = try #require(entries.first?.session)
-            #expect(entries.allSatisfy { $0.session == id })
+            #expect(entries.allSatisfy { $0.session == id && $0.app == "Fixture" })
+            #expect(p.endings == 1)
+            #expect(p.refreshes == 1)
+            controller.toggle(.transcribe)
+            try #require(p.sessions.count == 2)
+            let next = p.sessions[1]
+            a.receive(.done)
+            a.receive(.failed("old"))
+            a.final("Late.")
+            #expect(next.capturing)
+            #expect(p.usage == [true, false, true])
+            next.final("Next.")
+            next.receive(.done)
+            #expect(p.pasted == ["Again.", "Again.", "Next."])
+            let saved = try p.saved()
+            #expect(saved.count == 3)
+            let nextID = try #require(saved.first?.session)
+            #expect(nextID != id)
+            #expect(p.usage == [true, false, true, false])
         }
     }
 
     @Test(arguments: [true, false])
     func summaryPreservesSpeechOnFailure(success: Bool) throws {
         try exercise { controller, p in
+            p.settings.summaryForm = .bullets
+            p.fast = true
             controller.toggle(.summarize)
             let a = try #require(p.sessions.first)
+            #expect(a.options.mode == .summarize)
+            #expect(a.options.speed == "fast")
+            #expect(a.options.form == "bullets")
+            #expect(a.options.context == ["app": "Fixture"])
+            #expect(!a.options.pushToTalk)
+            #expect(p.requestedFast == [true])
             a.receive(.partial("preview"))
             controller.toggle(.summarize)
             p.expectNoOutput()
             if success {
-                a.final(1, "Brief.", raw: " Full speech. ")
+                a.final("Brief.", raw: " Full speech. ")
             } else {
                 a.receive(.summaryFailed(raw: " Full speech. "))
             }
@@ -267,7 +350,7 @@ struct DictationSessionTests {
             p.settings.keepHistory = false
             controller.toggle(.transcribe)
             let a = try #require(p.sessions.first)
-            a.final(1, "Private.")
+            a.final("Private.")
             a.receive(.done)
             #expect(p.pasted == ["Private."])
             #expect(p.copied.isEmpty)
@@ -280,7 +363,7 @@ struct DictationSessionTests {
         try exercise { controller, p in
             controller.toggle(.transcribe)
             let a = try #require(p.sessions.first)
-            a.final(1, "Saved.")
+            a.final("Saved.")
             a.receive(.partial("unfinished"))
             a.receive(.failed("offline"))
             a.receive(.done)
@@ -290,6 +373,148 @@ struct DictationSessionTests {
             #expect(p.pasted == ["Saved."])
             #expect(p.copied.isEmpty)
             #expect(try p.saved().map(\.text) == ["Saved."])
+        }
+    }
+
+    enum Refusal: CaseIterable { case offline, starting, loading }
+
+    @Test(arguments: Refusal.allCases)
+    func unavailableHostNeverAcquiresUsage(reason: Refusal) throws {
+        try exercise { controller, p in
+            p.usable = reason == .loading
+            p.starting = reason == .starting
+            if reason == .loading { p.wait = .loading(.asr) }
+            controller.toggle(.transcribe)
+            #expect(controller.status == .idle)
+            #expect(p.sessions.isEmpty)
+            #expect(p.usage.isEmpty)
+            #expect(p.requestedFast == (reason == .loading ? [false] : []))
+            let card = try #require(p.card)
+            guard case .error(let message) = card else {
+                Issue.record("Missing refusal message")
+                return
+            }
+            switch reason {
+            case .offline: #expect(message == tr("The host isn't running: see Settings → Host.", "主机没有运行：见「设置 → 主机」。"))
+            case .starting: #expect(message == tr("The host is still starting; try again in a moment.", "主机还在启动，请稍后再试。"))
+            case .loading: #expect(message == DictationController.describe(.loading(.asr)))
+            }
+            p.expectNoOutput()
+        }
+    }
+
+    enum Movement: CaseIterable { case sameField, unknown, app, field, input }
+
+    @Test(arguments: Movement.allCases)
+    func cursorControlsTheNextPaste(movement: Movement) throws {
+        try exercise { controller, p in
+            let field = AXUIElementCreateApplication(42)
+            p.target = InsertTarget(pid: 42, element: field)
+            controller.toggle(.transcribe)
+            let a = try #require(p.sessions.first)
+            let first = "I went to the store."
+            let second = "And bought milk."
+            a.final(first)
+            let notify = try #require(p.input)
+            switch movement {
+            case .sameField:
+                notify(.keyDown, 9, true)
+                notify(.keyDown, UInt16(kVK_Escape), false)
+            case .unknown: p.target = InsertTarget(pid: 42, element: nil)
+            case .app: p.target = InsertTarget(pid: 43, element: field)
+            case .field: p.target = InsertTarget(pid: 42, element: AXUIElementCreateApplication(43))
+            case .input: notify(.leftMouseDown, nil, false)
+            }
+            a.final(second)
+            let expected = switch movement {
+            case .sameField: Paste(text: ", and bought milk.", delete: 1, fallback: second)
+            case .unknown: Paste(text: " And bought milk.", delete: 0, fallback: second)
+            default: Paste(text: second, delete: 0, fallback: second)
+            }
+            #expect(p.attempts == [Paste(text: first, delete: 0, fallback: first), expected])
+            #expect(p.installs == 1)
+            a.receive(.done)
+            #expect(p.removals == 1)
+            #expect(p.copied.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func failedPasteOffersTheWholeSentenceAndAllowsRecovery(cjk: Bool) throws {
+        try exercise { controller, p in
+            p.target = InsertTarget(pid: 42, element: AXUIElementCreateApplication(42))
+            controller.toggle(.transcribe)
+            let a = try #require(p.sessions.first)
+            let first = "I went to the store."
+            let second = cjk ? "牛奶。" : "And bought milk."
+            a.final(first)
+            let reads = p.targetReads
+            p.pasteWorks = false
+            a.final(second)
+            #expect(p.targetReads == reads + 1)
+            #expect(p.pasted == [first])
+            #expect(controller.status == .listening)
+            let card = try #require(p.card)
+            guard case .error(let message) = card else {
+                Issue.record("Missing paste failure message")
+                return
+            }
+            #expect(message.hasSuffix(second))
+            p.pasteWorks = true
+            a.final("Recovered.")
+            a.receive(.done)
+            try #require(p.attempts.count == 3)
+            #expect(p.attempts[0] == Paste(text: first, delete: 0, fallback: first))
+            let failed = cjk ? Paste(text: second, delete: 0, fallback: second)
+                             : Paste(text: ", and bought milk.", delete: 1, fallback: second)
+            #expect(p.attempts[1] == failed)
+            #expect(p.attempts[2].fallback == "Recovered.")
+            #expect(p.attempts[2].delete == 0)
+            #expect(p.pasted.map { $0.trimmingCharacters(in: .whitespaces) } == [first, "Recovered."])
+            #expect(p.copied.isEmpty)
+            let saved = try p.saved()
+            #expect(saved.map(\.text) == ["Recovered.", second, first])
+            // Keep the observed spacing visible without defining a new recovery policy.
+            print("Paste recovery (same field): \(p.attempts), target reads: \(p.targetReads), saved: \(saved.map(\.text))")
+        }
+    }
+
+    enum Confirmation: CaseIterable { case same, moved, unknown, failedSession }
+
+    @Test(arguments: Confirmation.allCases)
+    func confirmUsesTheOriginalTarget(scenario: Confirmation) throws {
+        try exercise { controller, p in
+            p.settings.insertMode = .afterConfirm
+            p.target = InsertTarget(pid: 42, element: scenario == .unknown ? nil : AXUIElementCreateApplication(42))
+            controller.toggle(.transcribe)
+            let a = try #require(p.sessions.first)
+            a.final("I went to the store.")
+            a.final("And bought milk.")
+            #expect(p.attempts.isEmpty)
+            let draft = "I went to the store, and bought milk."
+            if scenario == .failedSession {
+                a.receive(.failed("offline"))
+                #expect(controller.status == .error("offline"))
+            } else {
+                a.receive(.done)
+                #expect(controller.status == .idle)
+            }
+            #expect(p.attempts.isEmpty)
+            #expect(p.copied.isEmpty)
+            if scenario == .moved {
+                p.target = InsertTarget(pid: 42, element: AXUIElementCreateApplication(43))
+            }
+            controller.toggle(.transcribe)
+            #expect(p.sessions.count == 1)
+            #expect(p.usage == [true, false])
+            if scenario == .moved {
+                #expect(p.attempts.isEmpty)
+                #expect(p.copied == [draft])
+            } else {
+                #expect(p.attempts == [Paste(text: draft, delete: 0, fallback: nil)])
+                #expect(p.copied.isEmpty)
+            }
+            #expect(try p.saved().count == 2)
         }
     }
 }

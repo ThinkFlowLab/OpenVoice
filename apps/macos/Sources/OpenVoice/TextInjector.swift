@@ -258,15 +258,15 @@ struct InsertTarget {
     let pid: pid_t
     let element: AXUIElement?
 
-    @MainActor static func current() -> InsertTarget? {
-        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+    @MainActor static func current(matching pid: pid_t?) -> InsertTarget? {
+        guard let app = NSWorkspace.shared.frontmostApplication, pid == nil || app.processIdentifier == pid else { return nil }
         return InsertTarget(pid: app.processIdentifier, element: TextInjector.focusedElement(of: app.processIdentifier))
     }
 
     /// Whether the same app and the same element have focus now.
-    @MainActor var hasFocus: Bool {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
-        switch (element, TextInjector.focusedElement(of: pid)) {
+    @MainActor func matches(_ current: InsertTarget?) -> Bool {
+        guard let current, current.pid == pid else { return false }
+        switch (element, current.element) {
         case (nil, nil): return true
         case let (start?, now?): return CFEqual(start, now)
         default: return false

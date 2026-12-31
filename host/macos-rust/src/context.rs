@@ -205,14 +205,40 @@ const ENGLISH: &[&str] = &[
     "has", "had", "if", "what", "when", "where", "how", "please", "just", "there", "here",
 ];
 
-/// "zh" or "en" when the transcript shows it, as Python's
-/// `prompts.spoken_language`, for a recognizer that names no language.
-pub fn spoken_language(text: &str) -> Option<&'static str> {
+fn script_counts(text: &str) -> (usize, usize) {
     let han_count = text.chars().filter(|&c| han(c)).count();
     let latin_runs = text
         .split(|c: char| !c.is_ascii_alphabetic())
         .filter(|s| !s.is_empty())
         .count();
+    (han_count, latin_runs)
+}
+
+/// "zh" or "en" when the transcript shows it, as Python's
+/// `prompts.spoken_language`, for a recognizer that names no language.
+pub fn spoken_language(text: &str) -> Option<&'static str> {
+    language_from_counts(text, script_counts(text))
+}
+
+/// The pair and source are language families here, so all Chinese scripts
+/// share the mixed English and Chinese rule. Keep a label outside the pair.
+pub(crate) fn translation_language<'a>(text: &str, language: &'a str, pair: [&str; 2]) -> &'a str {
+    if language == "auto" {
+        return spoken_language(text).unwrap_or("auto");
+    }
+    if matches!(pair, ["en", "zh"] | ["zh", "en"]) && pair.contains(&language) {
+        let counts @ (han, latin) = script_counts(text);
+        if han > 0 && latin > 0 {
+            return language_from_counts(text, counts).unwrap_or("auto");
+        }
+    }
+    language
+}
+
+fn language_from_counts(
+    text: &str,
+    (han_count, latin_runs): (usize, usize),
+) -> Option<&'static str> {
     if han_count > 0 && han_count >= latin_runs {
         return Some("zh");
     }

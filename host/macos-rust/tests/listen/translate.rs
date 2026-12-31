@@ -134,6 +134,7 @@ impl Mt {
         let result = &value["result"];
         assert_eq!(result["request_id"], "case");
         assert_eq!(result["mode"], "translate");
+        assert!(result.get("output_language").is_none());
         assert_eq!(result["language"], lang);
         assert!(result["raw"] == raw && result["text"] == expected.unwrap_or(raw));
         let mut warnings = Vec::new();
@@ -169,6 +170,189 @@ impl Mt {
     }
 }
 
+fn pair_input() -> Value {
+    let mut value = start();
+    value["options"] = json!({"mode":"translate","translation_pair":["en","zh"]});
+    value
+}
+
+#[test]
+fn pair_switches_in_one_session() {
+    check_pair_session(
+        ["en", "zh"],
+        [
+            (
+                "Please send the file",
+                "en",
+                "zh",
+                "Simplified Chinese",
+                "请发文件",
+            ),
+            ("请发文件", "zh", "en", "English", "Please send the file"),
+        ],
+    );
+}
+
+#[test]
+fn traditional_chinese_pair_switches_on_recognizer_labels() {
+    check_pair_session(
+        ["zh-Hant", "en"],
+        [
+            ("请发文件", "zh", "en", "English", "Send the file"),
+            (
+                "Send the file",
+                "en",
+                "zh-Hant",
+                "Traditional Chinese",
+                "請發文件",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn french_german_pair_uses_recognizer_labels() {
+    check_pair_session(
+        ["fr", "de"],
+        [
+            ("Bonjour", "fr", "de", "German", "Hallo"),
+            ("Hallo", "de", "fr", "French", "Bonjour"),
+        ],
+    );
+}
+
+#[test]
+fn paired_json_language_overrides_the_prefix_and_is_normalized() {
+    let t = Mt::launch(false);
+    for label in ["english", "en-US"] {
+        let mut ws = send_audio(t.start(pair_input()), &[vec![1; 640]]);
+        reply(
+            t.host.upload(&[1; 640]),
+            200,
+            &json!({"text":"language Chinese<asr_text>Hello","language":label}).to_string(),
+        );
+        assert_eq!(event(&mut ws, "transcript")["language"], "en");
+        reply(
+            t.pending_into("Hello", "Simplified Chinese"),
+            200,
+            &completion("你好", "stop"),
+        );
+        let result = &event(&mut ws, "final")["result"];
+        assert_eq!(result["language"], "en");
+        assert_eq!(result["output_language"], "zh");
+        done(&mut ws);
+    }
+    t.idle();
+}
+
+#[test]
+fn pair_reads_the_language_in_a_recognizer_prefix() {
+    let t = Mt::launch(false);
+    let mut value = pair_input();
+    value["options"]["translation_pair"] = json!(["fr", "de"]);
+    let mut ws = send_audio(t.start(value), &[vec![1; 640]]);
+    reply(
+        t.host.upload(&[1; 640]),
+        200,
+        r#"{"text":"language French<asr_text>Bonjour"}"#,
+    );
+    assert_eq!(event(&mut ws, "transcript")["language"], "fr");
+    reply(
+        t.pending_into("Bonjour", "German"),
+        200,
+        &completion("Hallo", "stop"),
+    );
+    assert_eq!(event(&mut ws, "final")["result"]["output_language"], "de");
+    done(&mut ws);
+    t.idle();
+}
+
+fn check_pair_session(pair: [&str; 2], cases: [(&str, &str, &str, &str, &str); 2]) {
+    let t = Mt::launch(false);
+    let mut value = pair_input();
+    value["options"]["translation_pair"] = json!(pair);
+    value["vad"]["model"] = json!("level");
+    let mut ws = t.start(value);
+    let audio = [(-6000i16).to_le_bytes().repeat(16 * 300), vec![0; 32 * 600]].concat();
+    for (index, (raw, language, target, name, translated)) in cases.into_iter().enumerate() {
+        let n = index + 1;
+        ws.send(Message::binary(audio.clone())).unwrap();
+        assert_eq!(event(&mut ws, "speech_start")["utterance"], n);
+        assert_eq!(event(&mut ws, "speech_end")["utterance"], n);
+        let (asr, _) = request(&t.host.stub, "/v1/audio/transcriptions", 1 << 22);
+        reply(
+            asr,
+            200,
+            &json!({"text":raw,"language":language}).to_string(),
+        );
+        assert_eq!(event(&mut ws, "transcript")["language"], language);
+        reply(
+            t.pending_into(raw, name),
+            200,
+            &completion(translated, "stop"),
+        );
+        let final_event = event(&mut ws, "final");
+        assert_eq!(final_event["utterance"], n);
+        let result = &final_event["result"];
+        assert_eq!(result["language"], language);
+        assert_eq!(result["output_language"], target);
+        assert_eq!(result["text"], translated);
+    }
+    stop(&mut ws);
+    done(&mut ws);
+    t.idle();
+}
+
+#[test]
+fn pair_dictate_and_failure() {
+    let t = Mt::launch(false);
+    let pcm = dictate::speech(1000);
+    let mut options = pair_input()["options"].clone();
+    options["translation_pair"] = json!(["zh", "en"]);
+    for (reply_text, expected, warnings) in [
+        ("", "你好", json!(["translate_failed"])),
+        ("Hello", "Hello", json!([])),
+    ] {
+        let body = dictate::form(Some(&dictate::wav(&pcm, 1)), Some(&options.to_string()));
+        let addr = t.host.addr;
+        let client = std::thread::spawn(move || dictate::post(addr, &body));
+        reply(
+            t.host.upload(&pcm),
+            200,
+            r#"{"text":"你好","language":"zh"}"#,
+        );
+        reply(
+            t.pending_into("你好", "English"),
+            200,
+            &completion(reply_text, "stop"),
+        );
+        let (status, result) = client.join().unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(result["output_language"], "en");
+        assert_eq!(result["text"], expected);
+        assert_eq!(result["warnings"], warnings);
+    }
+    t.idle();
+}
+
+#[test]
+fn pair_uses_speech_before_replacements() {
+    let t = Mt::launch(false);
+    let mut value = pair_input();
+    value["options"]["replacements"] = json!([{"say":"team","write":"项目团队"}]);
+    let mut ws = t.recognize("team", "en", value);
+    t.discover();
+    let (stream, body) = request(&t.mt, "/v1/chat/completions", 1 << 20);
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    let prompt = payload["messages"][0]["content"].as_str().unwrap();
+    assert!(prompt.contains("into Simplified Chinese."));
+    assert!(prompt.ends_with("项目团队"));
+    reply(stream, 200, &completion("项目团队", "stop"));
+    assert_eq!(event(&mut ws, "final")["result"]["output_language"], "zh");
+    done(&mut ws);
+    t.idle();
+}
+
 #[test]
 fn every_python_target_and_no_implicit_polish() {
     let t = Mt::launch(true);
@@ -179,6 +363,14 @@ fn every_python_target_and_no_implicit_polish() {
     );
     assert_eq!(caps["output_languages"].as_array().unwrap().len(), 35);
     assert_eq!(caps["output_languages"][0], "ar");
+    let pairs = caps["translation_pairs"].as_array().unwrap();
+    assert!(pairs.contains(&json!(["en", "zh"])));
+    assert!(pairs.contains(&json!(["de", "fr"])));
+    // The four Chinese codes cannot be distinguished reliably from speech.
+    assert_eq!(pairs.len(), 35 * 34 / 2 - 6);
+    assert!(pairs.contains(&json!(["en", "zh-Hant"])));
+    assert!(!pairs.contains(&json!(["zh", "zh-Hans"])));
+    assert!(!pairs.contains(&json!(["yue", "zh-Hant"])));
     // Only clear hesitations go first; "I mean" and repeats are left to
     // the translation unless the speaker corrected themselves.
     for (raw, source, cleanup) in [
@@ -273,12 +465,39 @@ fn rejects_unsupported_targets_and_options_before_upload() {
         reject(&t.host, value, code);
     }
     let mut value = input();
+    for (pair, code) in [
+        (json!(null), "bad_request"),
+        (json!(["en"]), "bad_request"),
+        (json!(["en", 4]), "bad_request"),
+        (json!(["en", "z"]), "bad_request"),
+        (json!(["en", "en"]), "unsupported_option"),
+        (json!(["zh", "zh-Hans"]), "unsupported_option"),
+        (json!(["zh-Hant", "yue"]), "unsupported_option"),
+        (json!(["en", "xx"]), "unsupported_option"),
+    ] {
+        let mut request = pair_input();
+        request["options"]["translation_pair"] = pair;
+        reject(&t.host, request, code);
+    }
+    value["options"]["translation_pair"] = json!(["en", "fr"]);
+    reject(&t.host, value, "unsupported_option");
+    let mut value = pair_input();
+    value["options"]["mode"] = json!("respond");
+    let agent = Mt::launch(true);
+    reject(&agent.host, value, "unsupported_option");
+    agent.idle();
+    let mut value = input();
     value["vad"]["partials"] = json!("true");
     reject(&t.host, value, "bad_request");
     let mut value = input();
     value["options"]["clean_up"] = json!("false");
     reject(&t.host, value, "bad_request");
     let disabled = Polish::launch();
+    assert!(
+        capabilities(&disabled.host)
+            .get("translation_pairs")
+            .is_none()
+    );
     assert!(
         capabilities(&disabled.host)
             .get("output_languages")

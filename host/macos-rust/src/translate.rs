@@ -45,6 +45,102 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("zh-Hant", "Traditional Chinese"),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Target {
+    Fixed(&'static str),
+    Pair {
+        first: &'static str,
+        second: &'static str,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) enum PairError {
+    Invalid,
+    Unsupported,
+}
+
+impl Target {
+    pub(crate) fn parse(
+        output: Option<&serde_json::Value>,
+        pair: Option<&serde_json::Value>,
+    ) -> Result<Self, PairError> {
+        match (output, pair) {
+            (Some(value), None) => Ok(Self::Fixed(language_code(value)?)),
+            (None, Some(value)) => {
+                let Some([first, second]) = value.as_array().map(Vec::as_slice) else {
+                    return Err(PairError::Invalid);
+                };
+                let first = language_code(first)?;
+                let second = language_code(second)?;
+                if language_family(first) == language_family(second) {
+                    return Err(PairError::Unsupported);
+                }
+                Ok(Self::Pair { first, second })
+            }
+            _ => Err(PairError::Unsupported),
+        }
+    }
+
+    pub(crate) fn resolve(self, source: &str, language: &str) -> &'static str {
+        let (first, second) = match self {
+            Self::Fixed(code) => return code,
+            Self::Pair { first, second } => (first, second),
+        };
+        let families = [language_family(first), language_family(second)];
+        let spoken =
+            crate::context::translation_language(source, language_family(language), families);
+        // The first language is also the fallback for unknown or unrelated speech.
+        if spoken == families[0] { second } else { first }
+    }
+}
+
+fn language_code(value: &serde_json::Value) -> Result<&'static str, PairError> {
+    let tag = value.as_str().ok_or(PairError::Invalid)?;
+    if !tag.is_empty() && !crate::context::valid_language(tag) {
+        return Err(PairError::Invalid);
+    }
+    LANGUAGES
+        .iter()
+        .find(|(code, _)| *code == tag)
+        .map(|(code, _)| *code)
+        .ok_or(PairError::Unsupported)
+}
+
+/// Preserve specific codes such as yue and zh-Hant in the transcript.
+/// For a regional tag, use the primary code if the host supports it.
+pub(crate) fn source_code(label: &str) -> &str {
+    if let Some(code) = code_for_name(label) {
+        return code;
+    }
+    if let Some((primary, _)) = label.split_once('-')
+        && crate::context::valid_language(label)
+        && name(label).is_none()
+        && name(primary).is_some()
+    {
+        return primary;
+    }
+    label
+}
+
+/// A recognizer can report Chinese for any of the four Chinese targets.
+pub(crate) fn language_family(code: &str) -> &str {
+    match code {
+        "zh" | "zh-Hans" | "zh-Hant" | "yue" => "zh",
+        code => code,
+    }
+}
+
+fn code_for_name(name: &str) -> Option<&'static str> {
+    if name.eq_ignore_ascii_case("Chinese") {
+        return Some("zh");
+    }
+    LANGUAGES
+        .iter()
+        .find(|(_, label)| label.eq_ignore_ascii_case(name))
+        .map(|(code, _)| *code)
+}
+
 /// The language's name, for a supported target code.
 pub fn name(target: &str) -> Option<&'static str> {
     LANGUAGES
@@ -83,6 +179,82 @@ mod tests {
 
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../tests/fixtures/polish-parity.json")).unwrap()
+    }
+
+    #[test]
+    fn every_pair_resolves_in_both_directions() {
+        for &(first, _) in LANGUAGES {
+            for &(second, _) in LANGUAGES {
+                let pair = serde_json::json!([first, second]);
+                let target = Target::parse(None, Some(&pair));
+                if language_family(first) == language_family(second) {
+                    assert!(matches!(target, Err(PairError::Unsupported)));
+                    continue;
+                }
+                let target = target.unwrap();
+                assert_eq!(target.resolve("test", first), second);
+                assert_eq!(target.resolve("test", second), first);
+                assert_eq!(target.resolve("123", "auto"), first);
+                assert_eq!(target.resolve("test", "und"), first);
+            }
+        }
+    }
+
+    #[test]
+    fn chinese_pair_variants_match_the_spoken_language_and_keep_the_target_script() {
+        for chinese in ["zh", "zh-Hans", "zh-Hant", "yue"] {
+            let pair = Target::Pair {
+                first: chinese,
+                second: "en",
+            };
+            for spoken in ["zh", "zh-Hans", "zh-Hant", "yue"] {
+                assert_eq!(
+                    pair.resolve("你好", spoken),
+                    "en",
+                    "{chinese} with {spoken}"
+                );
+                assert_eq!(pair.resolve("Please send it to me 文件", spoken), chinese);
+            }
+            let reversed = Target::Pair {
+                first: "en",
+                second: chinese,
+            };
+            assert_eq!(reversed.resolve("请发文件 now", "en"), "en");
+            assert_eq!(reversed.resolve("你好", "auto"), "en");
+        }
+    }
+
+    #[test]
+    fn pair_direction() {
+        let pair = Target::Pair {
+            first: "en",
+            second: "zh",
+        };
+        assert_eq!(pair.resolve("Hello world", "en"), "zh");
+        assert_eq!(pair.resolve("你好", "zh"), "en");
+        assert_eq!(pair.resolve("你好 OK yes", "en"), "en");
+        assert_eq!(pair.resolve("Please send it to me 文件", "zh"), "zh");
+        assert_eq!(
+            pair.resolve("请把这份文件发给我 by email, merci", "auto"),
+            "en"
+        );
+        assert_eq!(pair.resolve("Bonjour", "fr"), "en");
+        assert_eq!(pair.resolve("你好 bonjour", "fr"), "en");
+        let other = Target::Pair {
+            first: "zh",
+            second: "en",
+        };
+        assert_eq!(other.resolve("Hello world", "auto"), "zh");
+        assert_eq!(other.resolve("Send the 文件 now", "auto"), "zh");
+        assert_eq!(other.resolve("请发文件 now", "auto"), "en");
+        assert_eq!(other.resolve("Please send it to me 文件", "auto"), "zh");
+        assert_eq!(Target::Fixed("fr").resolve("你好", "zh"), "fr");
+        let french = Target::Pair {
+            first: "fr",
+            second: "en",
+        };
+        assert_eq!(french.resolve("你好 OK", "en"), "fr");
+        assert_eq!(french.resolve("你好 OK", "zh"), "fr");
     }
 
     #[test]

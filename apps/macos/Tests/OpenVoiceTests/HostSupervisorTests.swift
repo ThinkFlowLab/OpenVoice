@@ -131,8 +131,21 @@ struct HostSupervisorTests {
         #expect(!HostSupervisor.isOurs(python + "bin/python3.12", python: nil, rustHost: rust))
     }
 
+    @Test func pairSupportComesFromTheConnectedHost() {
+        let fixed = Data(#"{"contract":"0.7","modes":["translate"]}"#.utf8)
+        let paired = Data(#"{"contract":"0.7","modes":["translate"],"translation_pairs":[["fr","de"]]}"#.utf8)
+        let empty = Data(#"{"contract":"0.7","modes":["translate"],"translation_pairs":[]}"#.utf8)
+        #expect(HostSupervisor.hostProbe(fixed).pairs.isEmpty)
+        let pairs = HostSupervisor.hostProbe(paired).pairs
+        #expect(pairs["fr"] == ["de"])
+        #expect(pairs["de"] == ["fr"])
+        #expect(pairs["en"] == nil)
+        #expect(HostSupervisor.hostProbe(empty).pairs.isEmpty)
+        #expect(HostSupervisor.hostProbe(Data(#"{"translation_pairs":[["fr","de"]]}"#.utf8)) == .other)
+    }
+
     @Test func onlyAnOpenVoiceHostsCapabilitiesPass() {
-        func passes(_ json: String) -> Bool { HostSupervisor.isOpenVoiceHost(Data(json.utf8)) }
+        func passes(_ json: String) -> Bool { HostSupervisor.hostProbe(Data(json.utf8)).isOurs }
         #expect(passes(#"{"contract": "0.7", "modes": ["polish", "raw"], "speeds": ["accurate"]}"#))
         #expect(!passes(#"{"status": "ok"}"#))
         #expect(!passes(#"{"contract": "", "modes": ["polish"]}"#))
@@ -175,6 +188,20 @@ struct HostSupervisorTests {
         #expect(try String(contentsOf: url, encoding: .utf8) == "0123456789")
         HostSupervisor.trim(url, to: 4)
         #expect(try String(contentsOf: url, encoding: .utf8) == "6789")
+    }
+
+    @MainActor @Test func aReplacedHostCannotPublishItsLateProbe() async {
+        let supervisor = HostSupervisor { _ in }
+        let ready = await supervisor.probeReadiness(.host) { _ in
+            await Task.yield()
+            supervisor.approvalRemoved()
+            let replacementReady = await supervisor.probeReadiness(.host) { _ in .ours(["fr": ["de"]]) }
+            #expect(replacementReady)
+            return .ours(["en": ["zh"]])
+        }
+        #expect(!ready)
+        #expect(supervisor.state == .running)
+        #expect(supervisor.translationPairs == ["fr": ["de"]])
     }
 
     /// Restarts wait for a typed question as they do for a session, and the end of one does not end the other.

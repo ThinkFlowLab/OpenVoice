@@ -51,12 +51,19 @@ target language (Settings → Translation, English by default) and the
 translation is pasted. If the host can't translate a sentence, nothing
 is pasted: the card shows what was heard.
 
+With the Rust host, choose a second language in Settings → Translation to
+translate both ways. Tap the hotkey and pause between sentences. Each
+sentence goes into the other language. If you speak a third language or
+OpenVoice is unsure, it uses the first language. Choose None for the
+second language to use a fixed target.
+
 The Translate window opens beside it the first time, without taking focus,
 and shows each sentence of this run next to its translation, the untranslated
 ones too. Once closed, it stays closed until you choose Translate Window in
 the menu bar.
 Once listening stops, the pencil next to a sentence lets you correct it;
-Return sends it to `POST /v1/translate` again. The new translation is
+Return sends it to `POST /v1/translate` again with that sentence's original
+target language. The new translation is
 copied, not pasted (the old one is already in place), and added to
 History. An edit still open when Translate starts is closed, and Translate
 won't start while its window has focus, since the translation would be pasted

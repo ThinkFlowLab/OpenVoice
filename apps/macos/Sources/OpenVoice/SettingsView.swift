@@ -71,15 +71,7 @@ struct SettingsView: View {
             }
 
             Section(tr("Translation", "翻译")) {
-                Picker(tr("Translate to", "翻译目标语言"), selection: $settings.targetLanguage) {
-                    ForEach(LanguagePreset.all, id: \.code) { preset in
-                        Text(preset.label).tag(preset.code)
-                    }
-                }
-                Text(tr("The language the Translate hotkey above translates into.",
-                        "上方「翻译」热键会把语音翻译成这个语言。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                TranslationSettings()
             }
 
             Section(tr("Summary", "摘要")) {

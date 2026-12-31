@@ -344,6 +344,13 @@ fn capabilities(worker: Option<&worker::Worker>, jobs: &jobs::Jobs) -> Json<Valu
         if mt {
             let codes: Vec<&str> = translate::LANGUAGES.iter().map(|(code, _)| *code).collect();
             response["output_languages"] = json!(codes);
+            let pairs: Vec<_> = codes
+                .iter()
+                .enumerate()
+                .flat_map(|(i, first)| codes[i + 1..].iter().map(move |second| [first, second]))
+                .filter(|[a, b]| translate::language_family(a) != translate::language_family(b))
+                .collect();
+            response["translation_pairs"] = json!(pairs);
         }
         return Json(response);
     }

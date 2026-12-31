@@ -10,7 +10,17 @@ struct HotkeyOptionTests {
         #expect(HotkeyOption(rawValue: "leftOption") == .leftOption)
         #expect(HotkeyOption.leftOption.rawValue == "leftOption")
         #expect(HotkeyOption.leftOption.isModifierTap)
-        #expect(HotkeyOption.allCases.count == 8)
+        #expect(HotkeyOption.allCases.count == 9)
+    }
+
+    /// The Fn/Globe tap: saved by name, shown like the other taps, and kept
+    /// last in `allCases` so defaults saved before it existed keep their order.
+    @Test func theFnTapIsSavedShownAndLast() {
+        #expect(HotkeyOption(rawValue: "fn") == .fn)
+        #expect(HotkeyOption.fn.isModifierTap)
+        #expect(HotkeyOption.fn.modifierFlag == .function)
+        #expect(HotkeyOption.fn.displayName.contains("Fn"))
+        #expect(HotkeyOption.allCases.last == .fn)
     }
 
     @Test func aShortcutIsSavedAndShownLikeOtherMacApps() throws {
@@ -85,6 +95,43 @@ struct HotkeyRecordingTests {
         _ = capture.flags(keyCode: UInt16(kVK_RightOption), held: [.option])
         #expect(capture.flags(keyCode: UInt16(kVK_RightOption), held: []) == .choose(.rightOption))
         #expect(capture.key(keyCode: UInt16(kVK_Escape), held: [], name: "") == .cancel)
+    }
+
+    /// Fn tapped on its own records the Fn tap (#278).
+    @Test func aFnTapOnItsOwnIsRecorded() {
+        var capture = HotkeyCapture()
+        #expect(capture.flags(keyCode: UInt16(kVK_Function), held: [.function]) == .nothing)
+        #expect(capture.flags(keyCode: UInt16(kVK_Function), held: []) == .choose(.fn))
+    }
+
+    /// Fn with another modifier, key or click records nothing: the system or
+    /// the app in front has that combination. An F key stays recordable, since
+    /// on keyboards where F5 alone is a media key, Fn+F5 is how F5 arrives.
+    @Test func aFnCombinationRecordsNothing() {
+        var capture = HotkeyCapture()
+        _ = capture.flags(keyCode: UInt16(kVK_Function), held: [.function])
+        #expect(capture.flags(keyCode: UInt16(kVK_Option), held: [.option, .function]) == .nothing)
+        #expect(capture.key(keyCode: UInt16(kVK_ANSI_A), held: [.function], name: "A") == .refuse)
+        #expect(capture.key(keyCode: UInt16(kVK_LeftArrow), held: [.function], name: "←") == .refuse)
+        let f5 = HotkeyOption.shortcut(keyCode: UInt16(kVK_F5), modifiers: [], key: "F5")!
+        #expect(capture.key(keyCode: UInt16(kVK_F5), held: [.function], name: "F5") == .choose(f5))
+        #expect(capture.flags(keyCode: UInt16(kVK_Function), held: []) == .nothing)
+    }
+
+    /// The undocumented global preference's values, read conservatively:
+    /// never set is the system default, and anything unknown counts as taken.
+    @Test func theGlobeActionIsReadConservatively() {
+        #expect(GlobeAction.of(fnUsageType: nil) == .emojiPicker)
+        #expect(GlobeAction.of(fnUsageType: 0) == .emojiPicker)
+        #expect(GlobeAction.of(fnUsageType: 1) == .inputSource)
+        #expect(GlobeAction.of(fnUsageType: 2) == .dictationPressTwice)
+        #expect(GlobeAction.of(fnUsageType: 3) == .dictationHold)
+        #expect(GlobeAction.of(fnUsageType: 4) == .doNothing)
+        #expect(GlobeAction.of(fnUsageType: 5) == .unknown)
+        #expect(!GlobeAction.doNothing.conflicts)
+        for taken: GlobeAction in [.emojiPicker, .inputSource, .dictationPressTwice, .dictationHold, .unknown] {
+            #expect(taken.conflicts)
+        }
     }
 
     /// One field records at a time, and ending it lets the hotkeys work again.

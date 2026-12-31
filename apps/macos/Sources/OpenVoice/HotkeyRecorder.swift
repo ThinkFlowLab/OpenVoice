@@ -9,7 +9,7 @@ struct HotkeyCapture {
     private var pressed: UInt16?
 
     mutating func flags(keyCode: UInt16, held: NSEvent.ModifierFlags) -> Outcome {
-        let held = held.intersection([.shift, .control, .option, .command])
+        let held = held.intersection([.shift, .control, .option, .command, .function])
         defer { if held.isEmpty { pressed = nil } }
         guard let tap = HotkeyOption.allCases.first(where: { $0.keyCode == keyCode }) else {
             pressed = nil
@@ -25,11 +25,16 @@ struct HotkeyCapture {
     }
 
     /// A key: a shortcut, Esc to cancel, or refused. Any key ends a modifier tap, refused or not.
+    /// Fn held with a key (Fn+A, Fn+←) is refused: the system or the app in front has that
+    /// combination. An F key stays recordable: on keyboards where F5 alone is a media key,
+    /// Fn+F5 is how F5 arrives.
     mutating func key(keyCode: UInt16, held: NSEvent.ModifierFlags, name: String) -> Outcome {
         pressed = nil
-        let held = held.intersection([.shift, .control, .option, .command])
-        if keyCode == UInt16(kVK_Escape), held.isEmpty { return .cancel }
-        return HotkeyOption.shortcut(keyCode: keyCode, modifiers: held, key: name).map { .choose($0) } ?? .refuse
+        let held = held.intersection([.shift, .control, .option, .command, .function])
+        if keyCode == UInt16(kVK_Escape), held.isDisjoint(with: [.shift, .control, .option, .command]) { return .cancel }
+        if held == .function, !HotkeyOption.isFunctionKey(keyCode) { return .refuse }
+        return HotkeyOption.shortcut(keyCode: keyCode, modifiers: held.subtracting(.function), key: name)
+            .map { .choose($0) } ?? .refuse
     }
 
     /// A click, or a shortcut the system took before the app saw its key: the modifier held isn't a tap.
@@ -136,6 +141,15 @@ final class HotkeyRecorder: ObservableObject {
             problem = (mode, tr("macOS already uses \(name) (System Settings → Keyboard → Keyboard Shortcuts). Choose another.",
                                 "macOS 已在使用 \(name)（系统设置 → 键盘 → 键盘快捷键）。请换一个。"))
             return end()
+        }
+        // The system acts on the Fn/Globe key itself, so it can't be a hotkey until "Press 🌐
+        // key to" is Do Nothing (#278).
+        if option == .fn {
+            let action = GlobeAction.system()
+            if action.conflicts {
+                problem = (mode, action.conflictText)
+                return end()
+            }
         }
         if option.isStandardCommand, confirming != option {
             confirming = option

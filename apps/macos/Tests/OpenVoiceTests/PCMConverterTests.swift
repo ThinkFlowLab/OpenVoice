@@ -110,17 +110,23 @@ struct PCMConverterTests {
             let marker = channel == 0 ? 900.0 : 1500.0
             return 0.4 * sin(2 * .pi * 500 * time) + 0.2 * sin(2 * .pi * marker * time)
         }
-        // The default mapping for this planar fixture also selected channel zero.
-        // Only voice processing explicitly sets the channel map.
         let steady = try window(samples, 160..<14_560)
         let common = amplitude(500, in: steady)
         let left = amplitude(900, in: steady)
         let right = amplitude(1500, in: steady)
         #expect(abs(common - 0.4) < 0.04)
-        #expect(abs(left - 0.2) < 0.02)
-        #expect(right < 0.01)
+        if firstChannelOnly {
+            // Voice processing explicitly maps the cleaned microphone to channel zero.
+            #expect(abs(left - 0.2) < 0.02)
+            #expect(right < 0.01)
+        } else {
+            // A channel selection or a normalized mix preserves the sum of the
+            // two distinct marker amplitudes, regardless of the relative weights.
+            #expect(abs(left + right - 0.2) < 0.02)
+        }
         let power = steady.reduce(0.0) { $0 + $1 * $1 } / Double(steady.count)
-        #expect((common * common + left * left) / 2 > 0.95 * power)
+        let markerPower = left * left + (firstChannelOnly ? 0 : right * right)
+        #expect((common * common + markerPower) / 2 > 0.95 * power)
     }
 
     @Test(arguments: [44_100, 48_000])

@@ -32,6 +32,23 @@ struct TalkTests {
         #expect(voice.played == 8200)
     }
 
+    /// Someone who talks on over it gets silence, and it then goes on from the same place.
+    @Test func aLongPauseHoldsTheVoiceAndLosesNothing() {
+        var voice = VoiceQueue()
+        voice.add(samples(16384, 20000))
+        voice.pause()
+        _ = play(&voice, VoiceQueue.patience + 2000)
+        let held = voice.played
+        #expect(play(&voice, 48000).allSatisfy { $0 == 0 })
+        #expect(voice.played == held && !voice.isEmpty)
+        voice.resume()
+        #expect(abs(play(&voice, 4000).last! - 0.5) < 0.01)
+        #expect(voice.played == held + 4000)
+        // The next pause begins with the voice turned down again.
+        voice.pause()
+        #expect(abs(play(&voice, 4000).last! - 0.5 * VoiceQueue.quiet) < 0.01)
+    }
+
     @Test func whatIsDroppedIsNotPlayed() {
         var voice = VoiceQueue()
         voice.add(samples(16384, 1000))

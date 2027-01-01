@@ -16,11 +16,33 @@ OpenVoice 从语音输入法做起：在任何应用里开口说话，光标处�
 Local First：语音偏好与知识库存在本地，不上传云端；
 云端大模型按阶段可选接入，由用户自行权衡隐私与效果。
 
+## 动态
+
+- **2026-12-31** · **对话模式在 Full-Duplex-Bench v1.5 上排名第一**：总分 0.92，32 个系统中最高（[测评结果](#测评)）。
+- **2026-12-31** · **[0.1.513](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.513)**：对话模式移出 Labs，支持双向翻译，电脑操作（Labs）的引擎随 app 附带。
+- **2026-12-30** · **四个里程碑**：听、说、看、对话（[D-013](docs/decisions/D-013-roadmap-regrouped.md)）。
+- **2026-12-25** · **[0.1.369](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.369)**：默认运行 Rust host。
+
 ## 演示
 
 OpenVoice 宣传短片：
 
 https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
+
+## 测评
+
+**对话，Full-Duplex-Bench v1.5。** 和 OpenVoice 对话时可以随时插话，它能听懂你的意思：你打断，它就停下；你只是“嗯嗯”附和、和屋里的人说话，或者开着电视，它会继续说。0.1.513 取得 32 个系统中最高的总分。用同一个评审模型打分，0.1.369 为 0.48，0.1.513 为 0.94。
+
+<p align="center">
+  <a href="docs/subsystems/full-duplex.md#full-duplex-bench-v15">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/full-duplex-bench-dark.zh-CN.svg">
+      <img alt="Full-Duplex-Bench v1.5 总分：OpenVoice 0.1.513 0.92，Qwen-Audio-3.1-Realtime 0.91，MiniCPM-o 5.5 (API) 0.88，DuplexOne 0.82，GPT-Live-1 0.80，MiniCPM-o 4.5 0.79，Nova Sonic 0.78，Gemini 3.1 Flash Live 0.76，GPT-Realtime-2 0.50，OpenVoice 0.1.369 0.48，GPT-4o Realtime 0.39" src="docs/full-duplex-bench.zh-CN.svg" width="720">
+    </picture>
+  </a>
+</p>
+
+领先 0.91 的幅度在误差范围内，测试语音均为合成语音：[测评方法](docs/subsystems/full-duplex.md#full-duplex-bench-v15)。
 
 ## 架构
 
@@ -116,7 +138,7 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 
 - **Personal Host**（`host/`）：流式 `/v1/listen`、口语清理、翻译、可追问的语音问答、本地知识库，以及执行前先确认的 MCP 工具。
 - **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及模型标签页：每个阶段一个下拉菜单（内置模型、本机 Ollama 或 LM Studio 提供的模型，或其他服务器），旁边可下载，并可删除已下载的模型。某个阶段可以发送到你自己的服务器或付费云端模型（任何兼容 OpenAI 的服务器），但需你先同意发送的内容；API 密钥保存在钥匙串中（[cloud-provider](docs/subsystems/cloud-provider.md)）。
-- **对话窗口**（“说”，macOS app，需 Rust host）：与 Agent 语音对话，可以随时打断。在设置 → 对话中开启，默认关闭。
+- **对话窗口**（“说”，macOS app，需 Rust host）：与 Agent 语音对话，可以随时打断。在设置 → 对话中开启，默认关闭。在 Full-Duplex-Bench v1.5 上取得 32 个系统中最高的总分（[测评](#测评)）。
 - **电脑操作**（“看”，Labs）：Agent 模式在你 Mac 上的应用里完成任务。开始任务前、使用每个应用前都会先询问。
 - **发布构建**：`main` 通过 CI 后生成候选版本，按[真机验证流程](docs/verification/README.md)检查。
 
@@ -201,7 +223,7 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 用语音和 Agent 对话，并用自然、贴切的声音读给你听。
 
 - **与 Agent 对话**：在对话窗口里，Agent 用语音回答，保留上下文，也能使用它的工具。macOS app 中在设置 → 对话开启，默认关闭。
-- **打断插话**：Agent 边说边听。说“停”“上一段”或“这是什么意思？”，它立即停下、回答，然后继续。
+- **打断插话**：Agent 边说边听。说“停”“上一段”或“这是什么意思？”，它立即停下、回答，然后继续。你只是“嗯嗯”附和、在和屋里别人说话，或者背景里开着电视，它都能分辨，继续说下去。
 
 - **情感化朗读**：有声书（EPUB、TXT）、新闻、文章、论文和邮件，标题、正文、引文和对话各用合适的语气。
 - **什么都能读**：朗读当前选中的内容或整个网页。
@@ -241,7 +263,7 @@ Agent 看得见屏幕上的内容：理解你真正的意思，也能在你的�
   <img src="docs/assets/openvoice-dev-group-wechat-qr.png" alt="OpenVoice 开发者交流群微信二维码" width="280">
 </p>
 
-<p align="center"><sub>二维码有效期至 2026 年 12 月 25 日。如已过期，请在
+<p align="center"><sub>二维码有效期至 2027 年 1 月 7 日。如已过期，请在
 <a href="https://github.com/ThinkFlowLab/OpenVoice/issues">Issues</a> 中索取新的二维码。</sub></p>
 
 如果 OpenVoice 对你有帮助，欢迎在 GitHub 上[点个 Star](https://github.com/ThinkFlowLab/OpenVoice)。

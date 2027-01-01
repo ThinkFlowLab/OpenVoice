@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 610" width="800" height="610" font-family="'Inter','Segoe UI','Helvetica Neue','PingFang SC','Noto Sans CJK SC',Arial,sans-serif" role="img" aria-labelledby="t d">
+<title id="t">OpenVoice 在 Full-Duplex-Bench v1.5 上排名第一</title>
+<desc id="d">OpenVoice 0.1.513: 0.92; Qwen-Audio-3.1-Realtime: 0.91; MiniCPM-o 5.5 (API): 0.88; DuplexOne: 0.82; GPT-Live-1: 0.80; MiniCPM-o 4.5: 0.79; Nova Sonic: 0.78; Gemini 3.1 Flash Live: 0.76; GPT-Realtime-2: 0.50; OpenVoice 0.1.369*: 0.48; GPT-4o Realtime: 0.39. 各系统为已发表分数，由 GPT-4o 评判。OpenVoice 的 95% 区间为 0.90–0.95，领先 0.91 的幅度在误差内。 * 由 Qwen3.8-27B 评判，它给 0.1.513 的分数为 0.94。图中列出已发表的 31 个系统中的 9 个。</desc>
+<rect x="0.5" y="0.5" width="799" height="609" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+<text x="24" y="40" font-size="22" font-weight="700" fill="#0F172A">OpenVoice 在 Full-Duplex-Bench v1.5 上排名第一</text>
+<text x="24" y="64" font-size="14" fill="#64748B">总分 0–1：被打断时停下；听到“嗯嗯”、旁人对话或电视声时继续说。</text>
+<text x="24" y="132" font-size="52" font-weight="700" fill="#4F46E5">0.92</text>
+<text x="148" y="110" font-size="17" font-weight="600" fill="#0F172A">32 个系统中总分最高</text>
+<text x="148" y="132" font-size="14" fill="#64748B">在 Mac Studio 上测得 · 0.1.369 为 0.48（同一评审下 0.1.513 为 0.94）</text>
+<line x1="262" y1="168" x2="262" y2="502" stroke="#E2E8F0" stroke-width="1"/>
+<text x="262" y="518" font-size="11" fill="#64748B" text-anchor="middle">0</text>
+<line x1="372.0" y1="168" x2="372.0" y2="502" stroke="#E2E8F0" stroke-width="1"/>
+<text x="372.0" y="518" font-size="11" fill="#64748B" text-anchor="middle">0.25</text>
+<line x1="482.0" y1="168" x2="482.0" y2="502" stroke="#E2E8F0" stroke-width="1"/>
+<text x="482.0" y="518" font-size="11" fill="#64748B" text-anchor="middle">0.5</text>
+<line x1="592.0" y1="168" x2="592.0" y2="502" stroke="#E2E8F0" stroke-width="1"/>
+<text x="592.0" y="518" font-size="11" fill="#64748B" text-anchor="middle">0.75</text>
+<line x1="702.0" y1="168" x2="702.0" y2="502" stroke="#E2E8F0" stroke-width="1"/>
+<text x="702.0" y="518" font-size="11" fill="#64748B" text-anchor="middle">1</text>
+<text x="250" y="190" font-size="13" font-weight="700" fill="#0F172A" text-anchor="end">OpenVoice 0.1.513</text>
+<path d="M262,176 h400.8 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-400.8 z" fill="#4F46E5"/>
+<text x="674.8" y="190" font-size="13" font-weight="700" fill="#0F172A">0.92</text>
+<text x="250" y="220" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">Qwen-Audio-3.1-Realtime</text>
+<path d="M262,206 h396.4 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-396.4 z" fill="#94A3B8"/>
+<text x="670.4" y="220" font-size="13" font-weight="400" fill="#0F172A">0.91</text>
+<text x="250" y="250" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">MiniCPM-o 5.5 (API)</text>
+<path d="M262,236 h383.2 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-383.2 z" fill="#94A3B8"/>
+<text x="657.2" y="250" font-size="13" font-weight="400" fill="#0F172A">0.88</text>
+<text x="250" y="280" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">DuplexOne</text>
+<path d="M262,266 h356.8 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-356.8 z" fill="#94A3B8"/>
+<text x="630.8" y="280" font-size="13" font-weight="400" fill="#0F172A">0.82</text>
+<text x="250" y="310" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">GPT-Live-1</text>
+<path d="M262,296 h348.0 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-348.0 z" fill="#94A3B8"/>
+<text x="622.0" y="310" font-size="13" font-weight="400" fill="#0F172A">0.80</text>
+<text x="250" y="340" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">MiniCPM-o 4.5</text>
+<path d="M262,326 h343.6 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-343.6 z" fill="#94A3B8"/>
+<text x="617.6" y="340" font-size="13" font-weight="400" fill="#0F172A">0.79</text>
+<text x="250" y="370" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">Nova Sonic</text>
+<path d="M262,356 h339.2 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-339.2 z" fill="#94A3B8"/>
+<text x="613.2" y="370" font-size="13" font-weight="400" fill="#0F172A">0.78</text>
+<text x="250" y="400" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">Gemini 3.1 Flash Live</text>
+<path d="M262,386 h330.4 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-330.4 z" fill="#94A3B8"/>
+<text x="604.4" y="400" font-size="13" font-weight="400" fill="#0F172A">0.76</text>
+<text x="250" y="430" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">GPT-Realtime-2</text>
+<path d="M262,416 h216.0 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-216.0 z" fill="#94A3B8"/>
+<text x="490.0" y="430" font-size="13" font-weight="400" fill="#0F172A">0.50</text>
+<text x="250" y="460" font-size="13" font-weight="400" fill="#64748B" text-anchor="end">OpenVoice 0.1.369*</text>
+<path d="M262,446 h207.2 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-207.2 z" fill="#94A3B8"/>
+<text x="481.2" y="460" font-size="13" font-weight="400" fill="#0F172A">0.48</text>
+<text x="250" y="490" font-size="13" font-weight="400" fill="#0F172A" text-anchor="end">GPT-4o Realtime</text>
+<path d="M262,476 h167.6 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-167.6 z" fill="#94A3B8"/>
+<text x="441.6" y="490" font-size="13" font-weight="400" fill="#0F172A">0.39</text>
+<text x="24" y="546" font-size="11.5" fill="#64748B">各系统为已发表分数，由 GPT-4o 评判。OpenVoice 的 95% 区间为 0.90–0.95，领先 0.91 的幅度在误差内。</text>
+<text x="24" y="564" font-size="11.5" fill="#64748B">* 由 Qwen3.8-27B 评判，它给 0.1.513 的分数为 0.94。图中列出已发表的 31 个系统中的 9 个。</text>
+<text x="24" y="582" font-size="11.5" fill="#64748B">498 段对话，均为合成语音 · github.com/ThinkFlowLab/OpenVoice</text>
+</svg>

@@ -6,7 +6,7 @@
 <text x="24" y="64" font-size="14" fill="#94A3B8">总分 0–1：被打断时停下；听到“嗯嗯”、旁人对话或电视声时继续说。</text>
 <text x="24" y="132" font-size="52" font-weight="700" fill="#818CF8">0.92</text>
 <text x="148" y="110" font-size="17" font-weight="600" fill="#E5E7EB">32 个系统中总分最高</text>
-<text x="148" y="132" font-size="14" fill="#94A3B8">0.1.369 为 0.48 · 在 Mac Studio 上测得</text>
+<text x="148" y="132" font-size="14" fill="#94A3B8">在 Mac Studio 上测得 · 0.1.369 为 0.48（同一评审下 0.1.513 为 0.94）</text>
 <line x1="262" y1="168" x2="262" y2="502" stroke="#263049" stroke-width="1"/>
 <text x="262" y="518" font-size="11" fill="#94A3B8" text-anchor="middle">0</text>
 <line x1="372.0" y1="168" x2="372.0" y2="502" stroke="#263049" stroke-width="1"/>

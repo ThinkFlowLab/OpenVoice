@@ -18,7 +18,7 @@ Local First：语音偏好与知识库存在本地，不上传云端；
 
 ## 动态
 
-- **2026-12-31** · **对话模式在 Full-Duplex-Bench v1.5 上排名第一**：总分 0.92，32 个系统中最高，此前为 0.48（[测评结果](#测评)）。
+- **2026-12-31** · **对话模式在 Full-Duplex-Bench v1.5 上排名第一**：总分 0.92，32 个系统中最高（[测评结果](#测评)）。
 - **2026-12-31** · **[0.1.513](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.513)**：对话模式移出 Labs，支持双向翻译，电脑操作（Labs）的引擎随 app 附带。
 - **2026-12-30** · **四个里程碑**：听、说、看、对话（[D-013](docs/decisions/D-013-roadmap-regrouped.md)）。
 - **2026-12-25** · **[0.1.369](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.369)**：默认运行 Rust host。
@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
 
 ## 测评
 
-**对话，Full-Duplex-Bench v1.5。** 和 OpenVoice 对话时可以随时插话，它能听懂你的意思：你打断，它就停下；你只是“嗯嗯”附和、和屋里的人说话，或者开着电视，它会继续说。0.1.513 取得 32 个系统中最高的总分，0.1.369 为 0.48。
+**对话，Full-Duplex-Bench v1.5。** 和 OpenVoice 对话时可以随时插话，它能听懂你的意思：你打断，它就停下；你只是“嗯嗯”附和、和屋里的人说话，或者开着电视，它会继续说。0.1.513 取得 32 个系统中最高的总分。用同一个评审模型打分，0.1.369 为 0.48，0.1.513 为 0.94。
 
 <p align="center">
   <a href="docs/subsystems/full-duplex.md#full-duplex-bench-v15">

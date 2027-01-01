@@ -15,12 +15,16 @@ on:
     paths:
       - "site/**"
       - "docs/assets/openvoice-dev-group-wechat-qr.png"
+      - "docs/full-duplex-bench-dark.svg"
+      - "docs/full-duplex-bench-dark.zh-CN.svg"
       - ".github/workflows/site.yml"
   push:
     branches: [main]
     paths:
       - "site/**"
       - "docs/assets/openvoice-dev-group-wechat-qr.png"
+      - "docs/full-duplex-bench-dark.svg"
+      - "docs/full-duplex-bench-dark.zh-CN.svg"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 

@@ -22,7 +22,7 @@ Cloud models are opt-in, per stage, chosen by the user.
 
 ## News
 
-- **2026-12-31** · **Talk tops Full-Duplex-Bench v1.5**: 0.92, the highest overall score of 32 systems, up from 0.48 ([results](#benchmarks)).
+- **2026-12-31** · **Talk tops Full-Duplex-Bench v1.5**: 0.92, the highest overall score of 32 systems ([results](#benchmarks)).
 - **2026-12-31** · **[0.1.513](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.513)**: Talk leaves Labs, translation in both directions, and computer use (Labs) with the engine in the app.
 - **2026-12-30** · **Four milestones**: Listen, Speak, See, Converse ([D-013](docs/decisions/D-013-roadmap-regrouped.md)).
 - **2026-12-25** · **[0.1.369](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.369)**: the Rust host runs by default.
@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
 
 ## Benchmarks
 
-**Talk, Full-Duplex-Bench v1.5.** Talk over OpenVoice and it knows what you meant: an interruption stops it; an “uh-huh”, a word to someone else in the room or a TV doesn't. In 0.1.513 it has the highest overall score of 32 systems, up from 0.48 in 0.1.369.
+**Talk, Full-Duplex-Bench v1.5.** Talk over OpenVoice and it knows what you meant: an interruption stops it; an “uh-huh”, a word to someone else in the room or a TV doesn't. In 0.1.513 it has the highest overall score of 32 systems. With the same judge, 0.1.369 scored 0.48 and 0.1.513 0.94.
 
 <p align="center">
   <a href="docs/subsystems/full-duplex.md#full-duplex-bench-v15">

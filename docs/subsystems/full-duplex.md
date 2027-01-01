@@ -121,7 +121,7 @@ Five conversations: two with a "yeah" and an interruption, three with an action 
 
 The score is the average of the four shares handled right, from 0 to 1. A language model reads what the voice said after the overlap and decides what it did: it answered, went on, was unclear, or something else. How soon the voice stops and the new answer starts is timed apart and is not in the score.
 
-**Result:** 0.92 in 0.1.513, the highest overall score of 32 systems; the best published is 0.91. The talk in 0.1.369 scored 0.48.
+**Result:** 0.92 in 0.1.513, the highest overall score of 32 systems; the best published is 0.91. The talk in 0.1.369 scored 0.48 with another judge, which gave 0.1.513 0.94 (see "Read with care" below).
 
 <p align="center">
   <picture>
@@ -139,6 +139,8 @@ The score is the average of the four shares handled right, from 0 to 1. A langua
 | **Score** | 0.48 | **0.92** | 0.91, Qwen-Audio-3.1-Realtime |
 | The voice has stopped | 0.78 s | 0.49 s | 0.23 s, GPT-4o Realtime |
 | The new answer starts | 0.49 s | 0.51 s | 0.41 s, PersonaPlex |
+
+The 0.1.369 shares were scored by Qwen3.8-27B and the 0.1.513 shares by GPT-4o.
 
 The models are the same in both; the new version adds the speaker labeller. The gain is what this doc describes: each thing heard is asked whether it is [said to someone else](#said-to-someone-else), [background voices](#background-voices) get no answer, and a voice that is talked over for 0.3 s [falls silent](#talking-over-the-voice) rather than playing on quietly.
 

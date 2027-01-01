@@ -6,7 +6,7 @@
 <text x="24" y="64" font-size="14" fill="#94A3B8">Overall score, 0 to 1: stop when interrupted; keep going for “uh-huh”, side talk and a TV.</text>
 <text x="24" y="132" font-size="52" font-weight="700" fill="#818CF8">0.92</text>
 <text x="148" y="110" font-size="17" font-weight="600" fill="#E5E7EB">Highest overall score of 32 systems</text>
-<text x="148" y="132" font-size="14" fill="#94A3B8">Up from 0.48 in 0.1.369 · measured on a Mac Studio</text>
+<text x="148" y="132" font-size="14" fill="#94A3B8">Measured on a Mac Studio · 0.1.369: 0.48 (same judge: 0.1.513 0.94)</text>
 <line x1="262" y1="168" x2="262" y2="502" stroke="#263049" stroke-width="1"/>
 <text x="262" y="518" font-size="11" fill="#94A3B8" text-anchor="middle">0</text>
 <line x1="372.0" y1="168" x2="372.0" y2="502" stroke="#263049" stroke-width="1"/>

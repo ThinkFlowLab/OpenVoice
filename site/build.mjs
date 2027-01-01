@@ -197,7 +197,7 @@ export function renderPage(lang, releases) {
     .join('');
 
   const roadmap = t.roadmap
-    .map((m) => `<li class="${m.now ? 'now' : ''}"><strong>${m.name}</strong><span>${m.body}</span><em>${m.now ? t.now : t.soon}</em></li>`)
+    .map((m) => `<li class="${m.now ? 'now' : m.labs ? 'labs' : ''}"><strong>${m.name}</strong><span>${m.body}</span><em>${m.now ? t.now : m.labs ? t.labs : t.soon}</em></li>`)
     .join('');
 
   const models = t.models

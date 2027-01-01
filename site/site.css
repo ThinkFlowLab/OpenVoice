@@ -165,6 +165,8 @@ kbd { font-size: 0.85em; background: #1c2130; border: 1px solid #2f3647; border-
 .roadmap li em { font-style: normal; font-size: 0.78rem; color: var(--muted); margin-top: auto; padding-top: 8px; }
 .roadmap li.now { border-color: transparent; background: linear-gradient(var(--card), var(--card)) padding-box, linear-gradient(120deg, var(--indigo), var(--cyan)) border-box; border: 1px solid transparent; }
 .roadmap li.now em { color: var(--cyan-2); }
+.roadmap li.labs { border-style: dashed; border-color: rgb(129 140 248 / 0.55); }
+.roadmap li.labs em { color: #818cf8; }
 
 .table { margin-top: 28px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
 table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }

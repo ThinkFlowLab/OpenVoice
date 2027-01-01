@@ -52,7 +52,8 @@ A maintainer fast-forwards `main` to `dev`. After CI builds the candidate, follo
 [release procedure](verification/README.md). Publication triggers a site rebuild.
 
 **News.** A release with big changes, a strong result (a benchmark, a tech report) or a change of direction gets one
-dated line at the top of the README's News, in both `README.md` and `README.zh-CN.md`: a bold headline and a link.
+dated line at the top of the README's News, in both `README.md` and `README.zh-CN.md`, and in the site's `news`
+(`site/messages.mjs`, both languages): a bold headline and a link.
 Not every release: one with only fixes gets none. Results with a chart or a table go under Benchmarks, and the News
 line links there. News keeps five lines; the oldest then moves to `docs/news.md`.
 

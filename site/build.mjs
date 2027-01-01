@@ -204,6 +204,11 @@ export function renderPage(lang, releases) {
     .map((m) => `<tr><td>${m.role}</td><td>${m.model}</td><td class="num">${m.size}</td></tr>`)
     .join('');
 
+  const news = t.news
+    .map((n) => `<li><time datetime="${n.date}">${n.date}</time><strong>${n.title}</strong><span>${n.body}</span></li>`)
+    .join('');
+  const chart = `../assets/full-duplex-bench-dark${lang === 'en' ? '' : '.zh-CN'}.svg`;
+
   const steps = t.steps.map((s) => `<li>${s}</li>`).join('');
   const reqs = t.reqs.map((s) => `<li>${s}</li>`).join('');
   const docs = t.docs
@@ -276,6 +281,7 @@ export function renderPage(lang, releases) {
     <div class="wrap hero-inner">
       <img class="mark" src="../assets/openvoice-mark.svg" alt="" width="88" height="88">
       ${badge}
+      <a class="news-pill" href="#benchmarks"><span>${t.newsPill.tag}</span>${t.newsPill.text} →</a>
       <h1>${t.heroTitle}</h1>
       <p class="lead">${t.heroLead}</p>
       ${liveDemo(t)}
@@ -298,6 +304,15 @@ export function renderPage(lang, releases) {
           <p>${fill(t.videoFallback, {src: videoSrc})}</p>
         </video>
       </div>
+    </div>
+  </section>
+
+  <section id="benchmarks" class="section bench">
+    <div class="wrap">
+      <h2>${t.benchTitle}</h2>
+      <p class="sub">${t.benchLead}</p>
+      <figure class="bench-chart"><img src="${chart}" alt="${esc(t.benchAlt)}" width="800" height="610" loading="lazy"></figure>
+      <p class="sub small">${fill(t.benchNote, vars)}</p>
     </div>
   </section>
 
@@ -367,6 +382,9 @@ python3 -m venv .venv
   <section id="releases" class="section">
     <div class="wrap">
       <h2>${t.releasesTitle}</h2>
+      <h3 class="roadmap-title">${t.newsTitle}</h3>
+      <ol class="news">${news}</ol>
+      <h3 class="roadmap-title">${t.releasesListTitle}</h3>
       <p class="sub">${t.releasesLead}</p>
       <ul class="releases">${releaseList}</ul>
       <p><a class="btn ghost" href="${REPO_URL}/releases">${t.releasesAll} →</a></p>
@@ -438,6 +456,9 @@ export async function build(out, releases) {
   await mkdir(out, {recursive: true});
   await cp(join(here, 'assets'), join(out, 'assets'), {recursive: true});
   await cp(join(root, 'docs/assets/openvoice-dev-group-wechat-qr.png'), join(out, 'assets/openvoice-dev-group-wechat-qr.png'));
+  for (const chart of ['full-duplex-bench-dark.svg', 'full-duplex-bench-dark.zh-CN.svg']) {
+    await cp(join(root, 'docs', chart), join(out, 'assets', chart));
+  }
   await cp(join(here, 'site.css'), join(out, 'site.css'));
   await cp(join(here, 'site.js'), join(out, 'site.js'));
   await writeFile(join(out, '.nojekyll'), '');

@@ -20,11 +20,33 @@ device.
 Local First: voice preferences and knowledge stay on the device.
 Cloud models are opt-in, per stage, chosen by the user.
 
+## News
+
+- **2026-12-31** · **Talk tops Full-Duplex-Bench v1.5**: 0.92, the highest overall score of 32 systems, up from 0.48 ([results](#benchmarks)).
+- **2026-12-31** · **[0.1.513](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.513)**: Talk leaves Labs, translation in both directions, and computer use (Labs) with the engine in the app.
+- **2026-12-30** · **Four milestones**: Listen, Speak, See, Converse ([D-013](docs/decisions/D-013-roadmap-regrouped.md)).
+- **2026-12-25** · **[0.1.369](https://github.com/ThinkFlowLab/OpenVoice/releases/tag/macos-v0.1.369)**: the Rust host runs by default.
+
 ## Demo
 
 A short introduction to OpenVoice (in Chinese):
 
 https://github.com/user-attachments/assets/8395649d-22b1-4378-92f7-8fbd332ea80a
+
+## Benchmarks
+
+**Talk, Full-Duplex-Bench v1.5.** Talk over OpenVoice and it knows what you meant: an interruption stops it; an “uh-huh”, a word to someone else in the room or a TV doesn't. In 0.1.513 it has the highest overall score of 32 systems, up from 0.48 in 0.1.369.
+
+<p align="center">
+  <a href="docs/subsystems/full-duplex.md#full-duplex-bench-v15">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/full-duplex-bench-dark.svg">
+      <img alt="Full-Duplex-Bench v1.5 overall scores: OpenVoice 0.1.513 0.92, Qwen-Audio-3.1-Realtime 0.91, MiniCPM-o 5.5 (API) 0.88, DuplexOne 0.82, GPT-Live-1 0.80, MiniCPM-o 4.5 0.79, Nova Sonic 0.78, Gemini 3.1 Flash Live 0.76, GPT-Realtime-2 0.50, OpenVoice 0.1.369 0.48, GPT-4o Realtime 0.39" src="docs/full-duplex-bench.svg" width="720">
+    </picture>
+  </a>
+</p>
+
+The lead over 0.91 is within chance, and the voices are computer-made: [how it was measured](docs/subsystems/full-duplex.md#full-duplex-bench-v15).
 
 ## Architecture
 
@@ -140,7 +162,8 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
   knowledge base and MCP tools that ask first.
 - **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and the Model tab: one dropdown per stage (a built-in model, one Ollama or LM Studio serves on this Mac, or another server), with its download, and the downloaded models to remove. A stage can go to your own server or a paid cloud model (any OpenAI-compatible server), only after you agree to what it sends there; its API key stays in the keychain ([cloud-provider](docs/subsystems/cloud-provider.md)).
 - **Talk window** (Speak, macOS app with the Rust host): talk with Agent aloud and talk over it. Settings → Talk, off by
-  default.
+  default. The highest overall score of 32 systems on Full-Duplex-Bench v1.5, with every model on the Mac
+  ([Benchmarks](#benchmarks)).
 - **Computer use** (See, Labs): Agent mode does tasks in the apps on your Mac. It asks before it starts and before it
   uses each app.
 - **Release build** — Green pushes to `main` build candidates for [native verification](docs/verification/README.md).
@@ -269,6 +292,8 @@ Talk with the agent aloud, and let it read to you in a natural, fitting voice.
   app: Settings → Talk, off by default.
 - **Barge-in.** The agent listens while it speaks. Say “stop”, “go back”
   or “what does that mean?” and it stops at once, answers, then resumes.
+  It tells that from an “uh-huh”, from talk to someone else in the room
+  and from a TV: it goes on then.
 - **Expressive reading** of audiobooks (EPUB, TXT), news, articles,
   papers and email, with tone suited to headlines, body text, quotes
   and dialogue.

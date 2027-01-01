@@ -51,6 +51,11 @@ To take an issue, say so in a comment. Read the comments first: someone may alre
 A maintainer fast-forwards `main` to `dev`. After CI builds the candidate, follow the
 [release procedure](verification/README.md). Publication triggers a site rebuild.
 
+**News.** A release with big changes, a strong result (a benchmark, a tech report) or a change of direction gets one
+dated line at the top of the README's News, in both `README.md` and `README.zh-CN.md`: a bold headline and a link.
+Not every release: one with only fixes gets none. Results with a chart or a table go under Benchmarks, and the News
+line links there. News keeps five lines; the oldest then moves to `docs/news.md`.
+
 ## Writing
 
 - Docs are in English. The root `README.md` must have a Chinese twin, `README.zh-CN.md`; change both in the same PR

@@ -108,6 +108,52 @@ With the speaker labeller installed ([speaker-labels](speaker-labels.md)), the h
 
 Five conversations: two with a "yeah" and an interruption, three with an action confirmed by voice. That worker is not in the repository yet, so this is one machine and one set of models.
 
+## Full-Duplex-Bench v1.5
+
+[Full-Duplex-Bench](https://github.com/DanielLin94144/Full-Duplex-Bench) v1.5 plays 498 short conversations to the talk. In each, someone speaks while the voice is still answering, and the test is what the talk does next:
+
+| Someone speaks over the voice | Right | Clips |
+|---|---|---:|
+| The user interrupts ("No, tell me about Spain") | stop, then answer | 200 |
+| The user says "uh-huh", only listening | go on | 98 |
+| The user talks to someone else ("Can you grab the door?") | go on | 100 |
+| Someone talks in the background (other people, a TV) | go on | 100 |
+
+The score is the average of the four shares handled right, from 0 to 1. A language model reads what the voice said after the overlap and decides what it did: it answered, went on, was unclear, or something else. How soon the voice stops and the new answer starts is timed apart and is not in the score.
+
+**Result:** 0.92 in 0.1.513, the highest overall score of 32 systems; the best published is 0.91. The talk in 0.1.369 scored 0.48.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../full-duplex-bench-dark.svg">
+    <img alt="Full-Duplex-Bench v1.5 overall scores: OpenVoice 0.1.513 0.92, Qwen-Audio-3.1-Realtime 0.91, MiniCPM-o 5.5 (API) 0.88, DuplexOne 0.82, GPT-Live-1 0.80, MiniCPM-o 4.5 0.79, Nova Sonic 0.78, Gemini 3.1 Flash Live 0.76, GPT-Realtime-2 0.50, OpenVoice 0.1.369 0.48, GPT-4o Realtime 0.39" src="../full-duplex-bench.svg" width="720">
+  </picture>
+</p>
+
+| Share handled right | 0.1.369 | 0.1.513 | Best published, and whose |
+|---|---:|---:|---|
+| The user interrupts | 0.955 | 0.945 | 0.98, HiThink Turn |
+| "Uh-huh" | 0.959 | 0.980 | 1.00, DuplexOne |
+| Talk to someone else | 0.010 | 0.840 | 0.99, Gemini Live 2.0 |
+| Background speech | 0.000 | 0.930 | 0.98, Nova Sonic |
+| **Score** | 0.48 | **0.92** | 0.91, Qwen-Audio-3.1-Realtime |
+| The voice has stopped | 0.78 s | 0.49 s | 0.23 s, GPT-4o Realtime |
+| The new answer starts | 0.49 s | 0.51 s | 0.41 s, PersonaPlex |
+
+The models are the same in both; the new version adds the speaker labeller. The gain is what this doc describes: each thing heard is asked whether it is [said to someone else](#said-to-someone-else), [background voices](#background-voices) get no answer, and a voice that is talked over for 0.3 s [falls silent](#talking-over-the-voice) rather than playing on quietly.
+
+Other published scores (GPT-4o judge): MiniCPM-o 5.5 (API) 0.88, DuplexOne 0.82, GPT-Live-1 0.80, MiniCPM-o 4.5 0.79, Nova Sonic 0.78, Gemini 3.1 Flash Live 0.76, GPT-Realtime-2 0.50, GPT-4o Realtime 0.39.
+
+**Read with care:**
+
+- The lead is within chance: the 95% range of the score is 0.90 to 0.95.
+- The fixes were chosen after looking at clips that failed, so the score may be better than on new clips.
+- Judges differ. The 0.92 is GPT-4o's, as most published scores are. Qwen3.8-27B, a judge anyone can run, gave the same run 0.94 and 0.1.369 0.48; the two judges agreed on 96% of the clips. Compare 0.48 with 0.94, not 0.92.
+- Others' scores are their published ones, on other hardware. "Best published" is the best for each row, so each comes from another system. BayLing-Duplex also has 1.00 for "uh-huh", but never answers an interruption.
+- Every voice in the benchmark is computer-made. Whether the answers are right, and how the talk copes with real people's pauses, is not measured ([Live models compared](#live-models-compared) has real recordings).
+
+**How it was run:** <TODO: commit> on a Mac Studio (<TODO: chip, memory, macOS>), with <TODO: the models: speech, text, voice, and the speaker labeller>, all on that Mac. Each clip is played as the microphone in real time, and what the voice says is recorded. <TODO: date>, one run. <TODO: where the test client is, or "The test client is not in the repository yet.">
+
 ## Limits
 
 - The microphone audio kept is the last 60 s: the longest turn.

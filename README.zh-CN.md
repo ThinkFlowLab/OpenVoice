@@ -138,7 +138,7 @@ API 和全部设置见 `docs/reference.md`；`.venv/bin/python -m pytest -q host
 
 - **Personal Host**（`host/`）：流式 `/v1/listen`、口语清理、翻译、可追问的语音问答、本地知识库，以及执行前先确认的 MCP 工具。
 - **macOS app**（`apps/macos`）：轻按快捷键听写、免手动收听、历史记录，以及模型标签页：每个阶段一个下拉菜单（内置模型、本机 Ollama 或 LM Studio 提供的模型，或其他服务器），旁边可下载，并可删除已下载的模型。某个阶段可以发送到你自己的服务器或付费云端模型（任何兼容 OpenAI 的服务器），但需你先同意发送的内容；API 密钥保存在钥匙串中（[cloud-provider](docs/subsystems/cloud-provider.md)）。
-- **对话窗口**（“说”，macOS app，需 Rust host）：与 Agent 语音对话，可以随时打断。在设置 → 对话中开启，默认关闭。在 Full-Duplex-Bench v1.5 上取得 32 个系统中最高的总分，所有模型都在本机运行（[测评](#测评)）。
+- **对话窗口**（“说”，macOS app，需 Rust host）：与 Agent 语音对话，可以随时打断。在设置 → 对话中开启，默认关闭。在 Full-Duplex-Bench v1.5 上取得 32 个系统中最高的总分（[测评](#测评)）。
 - **电脑操作**（“看”，Labs）：Agent 模式在你 Mac 上的应用里完成任务。开始任务前、使用每个应用前都会先询问。
 - **发布构建**：`main` 通过 CI 后生成候选版本，按[真机验证流程](docs/verification/README.md)检查。
 

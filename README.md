@@ -162,7 +162,7 @@ Listen is in progress on macOS (Apple Silicon). On `main` today:
   knowledge base and MCP tools that ask first.
 - **macOS app** (`apps/macos`): tap-to-dictate, hands-free listening, history, and the Model tab: one dropdown per stage (a built-in model, one Ollama or LM Studio serves on this Mac, or another server), with its download, and the downloaded models to remove. A stage can go to your own server or a paid cloud model (any OpenAI-compatible server), only after you agree to what it sends there; its API key stays in the keychain ([cloud-provider](docs/subsystems/cloud-provider.md)).
 - **Talk window** (Speak, macOS app with the Rust host): talk with Agent aloud and talk over it. Settings → Talk, off by
-  default. The highest overall score of 32 systems on Full-Duplex-Bench v1.5, with every model on the Mac
+  default. The highest overall score of 32 systems on Full-Duplex-Bench v1.5
   ([Benchmarks](#benchmarks)).
 - **Computer use** (See, Labs): Agent mode does tasks in the apps on your Mac. It asks before it starts and before it
   uses each app.

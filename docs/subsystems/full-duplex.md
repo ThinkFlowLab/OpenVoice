@@ -154,7 +154,7 @@ Other published scores (GPT-4o judge): MiniCPM-o 5.5 (API) 0.88, DuplexOne 0.82,
 - Others' scores are their published ones, on other hardware. "Best published" is the best for each row, so each comes from another system. BayLing-Duplex also has 1.00 for "uh-huh", but never answers an interruption.
 - Every voice in the benchmark is computer-made. Whether the answers are right, and how the talk copes with real people's pauses, is not measured ([Live models compared](#live-models-compared) has real recordings).
 
-**How it was run:** <TODO: commit> on a Mac Studio (<TODO: chip, memory, macOS>), with <TODO: the models: speech, text, voice, and the speaker labeller>, all on that Mac. Each clip is played as the microphone in real time, and what the voice says is recorded. <TODO: date>, one run. <TODO: where the test client is, or "The test client is not in the repository yet.">
+**How it was run:** <TODO: commit> on a Mac Studio (<TODO: chip, memory, macOS>), with <TODO: the models: speech, text, voice, and the speaker labeller, and where each ran>. Each clip is played as the microphone in real time, and what the voice says is recorded. <TODO: date>, one run. <TODO: where the test client is, or "The test client is not in the repository yet.">
 
 ## Limits
 

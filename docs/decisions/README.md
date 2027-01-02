@@ -16,7 +16,7 @@ the decision was made (an issue, a PR or a review) so the discussion can be read
 | [D-008](D-008-site-rebuild-after-release.md) | The release workflow starts the site rebuild on `main` | 2026-12-15 |
 | [D-009](D-009-ask-before-acting.md) | A tool that changes anything runs only after the user says yes | 2026-12-07 |
 | [D-010](D-010-native-gate.md) | Measure both dictation medians before publication | 2026-12-16 |
-| [D-011](D-011-open-factory.md) | Proposed Open Factory workflow description | Pending |
+| [D-011](D-011-open-factory.md) | Trial Open Factory as a description of the contributor workflow | 2027-01-02 |
 | [D-012](D-012-rust-macos.md) | Draft macOS Rust migration direction; choices and evidence pending | Pending |
 | [D-013](D-013-roadmap-regrouped.md) | Four milestones: Meetings joins Listen, barge-in joins Speak, computer use is See | 2026-12-30 |
 

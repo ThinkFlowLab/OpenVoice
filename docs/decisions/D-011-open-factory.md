@@ -1,6 +1,6 @@
 # D-011: Describe the contributor workflow with Open Factory
 
-**Status:** Proposed, pending maintainer review.
+**Status:** Accepted as a trial, 2027-01-02. Phase 2 is [#441](https://github.com/ThinkFlowLab/OpenVoice/issues/441).
 
 ## Context
 
@@ -25,7 +25,7 @@ For a local check, clone the spec at the revision in [CI](../../.github/workflow
 run `pip install -r .github/factory-requirements.txt` and
 `FACTORY_SCHEMAS=/path/to/open-factory-spec/schemas python -m pytest -q .github/test_factory.py`.
 
-Evaluate a review scorer and benchmark tasks pinned to OpenVoice commits in Phase 2.
+Evaluate a review scorer and benchmark tasks pinned to OpenVoice commits in Phase 2 ([#441](https://github.com/ThinkFlowLab/OpenVoice/issues/441)).
 Product settings, routing and MCP approvals remain separate decisions.
 
 ## Source
